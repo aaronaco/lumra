@@ -1,0 +1,3 @@
+# Leave some cores free while building.
+[build]
+jobs = 4
