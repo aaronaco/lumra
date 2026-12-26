@@ -1,6 +1,7 @@
 # Films a window that is minimised and restored: it has to go into its dock icon and come out of it. Then starts the
 # Calculator from the dock: its icon hops until the window is there. Everything runs over a cover with our own wallpaper.
-param([string]$Shots = '')
+# With -Hide the dock hides itself: it has to come out for the window and go away again.
+param([string]$Shots = '', [switch]$Hide)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\guard.ps1"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
@@ -11,16 +12,17 @@ Add-Type -Namespace MO -Name W -MemberDefinition '[DllImport("user32.dll")] publ
 Real-Pixels
 $dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-motion-$(Get-Date -Format yyyyMMddHHmmss)"
 New-Item -ItemType Directory $dir | Out-Null
-(Get-Content "$root\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false') | Set-Content "$dir\config.toml"
+(Get-Content "$root\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false').Replace('autohide = false', "autohide = $("$Hide".ToLower())") | Set-Content "$dir\config.toml"
 $calc = 'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App'; $calc | Set-Content "$dir\pins.txt"
 $env:MAC_SHELL_CONFIG = $dir; $bad = 0
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
 function Dock { Remove-Item "$dir\dock.txt" -ErrorAction SilentlyContinue; & $exe dock-list; for ($i = 0; $i -lt 60 -and -not (Test-Path "$dir\dock.txt"); $i++) { Start-Sleep -Milliseconds 10 }; Start-Sleep -Milliseconds 10; @(Get-Content "$dir\dock.txt" -ErrorAction SilentlyContinue) }
 function Wait-Ms($t) { $w = [Diagnostics.Stopwatch]::StartNew(); while ($w.ElapsedMilliseconds -lt $t) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 10 } }
+function Out-Now { [GD.W]::IsWindowVisible([GD.W]::FindWindow('MacShellWindow', 'mac-shell dock')) }
 # The middle and the width of everything yellow above the dock, in each of a row of quick pictures.
 function Film($ms, $name) {
-    $w = [Diagnostics.Stopwatch]::StartNew(); $all = @()
-    while ($w.ElapsedMilliseconds -lt $ms) { [Windows.Forms.Application]::DoEvents(); $p = New-Object Drawing.Bitmap 1920, 1200; $g = [Drawing.Graphics]::FromImage($p); $g.CopyFromScreen(0, 0, 0, 0, $p.Size); $g.Dispose(); $all += , @($w.ElapsedMilliseconds, $p) }
+    $w = [Diagnostics.Stopwatch]::StartNew(); $all = @(); $script:seen = @()
+    while ($w.ElapsedMilliseconds -lt $ms) { [Windows.Forms.Application]::DoEvents(); if (Out-Now) { $script:seen += $w.ElapsedMilliseconds }; $p = New-Object Drawing.Bitmap 1920, 1200; $g = [Drawing.Graphics]::FromImage($p); $g.CopyFromScreen(0, 0, 0, 0, $p.Size); $g.Dispose(); $all += , @($w.ElapsedMilliseconds, $p) }
     $n = 0
     foreach ($a in $all) {
         $s = New-Object Drawing.Bitmap 192, 120; $g = [Drawing.Graphics]::FromImage($s); $g.InterpolationMode = 'NearestNeighbor'; $g.DrawImage($a[1], 0, 0, 192, 120); $g.Dispose(); $l = 999; $r = -1; $t = 999; $b = -1
@@ -38,15 +40,18 @@ try {
     foreach ($top in -1, -2) { [void][GD.W]::SetWindowPos($f.Handle, [IntPtr]$top, 0, 0, 0, 0, 0x13) }
     Wait-Ms 900
     $mine = @{ Id = @($cover.Id, $PID) }; Assert-Covered 0 60 1900 1000 $mine
+    $before = Out-Now
     $tile = (Dock) -match 'windows=[1-9]' | ForEach-Object { if ($_ -match '^(.*?) \|.* x=(\d+)') { , @($Matches[1], [int]$Matches[2]) } } | Where-Object { $_[0] -match 'PowerShell|pwsh|Terminal' }
     $to = @($tile)[0]; if ($to -is [string]) { $to = $tile }
-    $f.WindowState = 'Minimized'; $v = @(Film 420 'down'); $m = @($v | Where-Object wide -gt 0); $end = $m[-1]
+    $f.WindowState = 'Minimized'; $v = @(Film $(if ($Hide) { 900 } else { 420 }) 'down'); $m = @($v | Where-Object wide -gt 0); $end = $m[-1]
     Check 'a minimised window shrinks towards its dock icon' ($v[-1].wide -eq 0 -and $end.wide -lt 600 -and [Math]::Abs($end.x - $to[1]) -lt [Math]::Abs(1450 - $to[1]) * 0.75 -and $end.y -gt 500) "icon $($to[0]) at $($to[1]), window from 1450,470 to $($end.x),$($end.y), $($end.wide) wide"
+    if ($Hide) { Check 'a hidden dock comes out for it and goes away again' (-not $before -and $seen.Count -gt 2 -and -not (Out-Now)) "there from $($seen[0]) to $($seen[-1]) ms of the film" }
     $way = @($m | Where-Object { $_.wide -lt 690 } | ForEach-Object { [Math]::Round(($_.x - 1450) / ($_.y - 470 + 0.001), 2) }); $want = [Math]::Round(($to[1] - 1450) / (1150 - 470), 2)
     Check 'and in a straight line to it' ($way.Count -and [Math]::Abs($way[-1] - $want) -lt 0.25) "direction $($way -join ' '), to the icon $want"
     Wait-Ms 300; $f.WindowState = 'Normal'; $v = @(Film 420 'up'); $m = @($v | Where-Object wide -gt 0)
     Check 'and comes back out of it' ($m[-1].wide -gt 680 -and [Math]::Abs($m[-1].x - 1450) -lt 12 -and $m[0].wide -lt 690 -and $m[0].y -gt 500) "first seen at $($m[0].x),$($m[0].y), $($m[0].wide) wide"
     $f.Close(); $f.Dispose(); Wait-Ms 300
+    if ($Hide) { & $exe dock-edge 1; Wait-Ms 600 }
     # the Calculator, started by a click on its icon
     $x = (Dock) -match 'Calculator' | ForEach-Object { if ($_ -match 'x=(\d+)') { [int]$Matches[1] } } | Select-Object -First 1
     $h = [GD.W]::FindWindow('MacShellWindow', 'mac-shell dock'); $r = New-Object MO.W+R; [void][MO.W]::GetWindowRect($h, [ref]$r); $at = [IntPtr]((($r.B - $r.T - 40) -shl 16) -bor ($x - $r.L))

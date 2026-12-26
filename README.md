@@ -1,8 +1,14 @@
 # mac-shell
 
-A light desktop for Windows 11 that looks like macOS 27: a menu bar, a glass dock, a search box, Control Center, Notification Center and app switching with Alt+Tab. One small Rust program, no web view, no graphics card needed, and nothing is injected into other programs.
+A light desktop for Windows 11 that looks like macOS 27: a menu bar with a Dynamic Island, a glass dock, a search box, Control Center, Notification Center, app switching with Alt+Tab and a settings window. One small Rust program, no web view, no graphics card needed, and nothing is injected into other programs.
 
-![Dark](docs/dark.jpg)
+![Dark, with the menu, Control Center and the dock put together from three pictures](docs/dark.jpg)
+
+![The same in light](docs/light.jpg)
+
+![The Dynamic Island with a song, the volume and the charger](docs/island.jpg)
+
+![Desktop Settings in light and dark](docs/settings.jpg)
 
 ![Notification Center in dark and light, with made-up notifications](docs/notifications.jpg)
 
@@ -18,16 +24,21 @@ cargo build --release
 
 ## Make it yours
 
-Open `%USERPROFILE%\.config\mac-shell\config.toml`, or choose **Customize This Desktop** in the ⌘ menu. Saved changes apply within about two seconds.
+Choose **Desktop Settings** in the ⌘ menu, the gear in Control Center, or **Dock Settings** after a right-click on the space between dock icons. Sliders show their effect while you drag them.
+
+Everything is kept in one text file, `%USERPROFILE%\.config\mac-shell\config.toml`. Edit it by hand if you like (**Settings File** in the window opens it); saved changes apply within about two seconds.
 
 | Setting | What it does |
 |---|---|
 | `look.theme` | `auto`, `light` or `dark` |
-| `look.glass` | 0 is clear, 1 is strongly tinted (like the macOS 27 slider) |
+| `look.glass` | 0 is clear, 1 is strongly tinted, as the Glass slider in Control Center |
 | `look.corner` | corner roundness |
 | `look.font` | `Inter`, which comes with mac-shell, or the name of any installed font |
 | `bar.height`, `bar.text`, `bar.clock_date`, `bar.clock_time` | size, text colour and clock format |
 | `bar.show_cpu`, `bar.show_ram`, `bar.show_battery_percent` | extra readouts |
+| `island.enabled`, `island.idle` | the Dynamic Island, and whether the small pill also shows when nothing happens |
+| `island.music`, `island.volume`, `island.power` | what it shows |
+| `island.player` | only listen to one program, for example `"spotify"` |
 | `dock.size`, `dock.magnify`, `dock.gap` | icon size, growth under the mouse, space below |
 | `dock.autohide`, `dock.autohide_delay` | slide away when not used, and how long the mouse rests at the bottom edge to bring it back |
 | `dock.icon_plates`, `dock.hide_windows_taskbar` | behaviour |
@@ -51,10 +62,12 @@ Dock icons are listed in `pins.txt` in the same folder, one per line, in order. 
 - **Alt+Space** opens search: apps, sums, Windows settings pages, files and the web.
 - **Alt+A**, or the colourful first dock icon, shows all apps.
 - Click a dock icon to open, switch to or minimise an app. Right-click for its windows and to quit it.
+- An icon hops until its app is open. A minimised window shrinks into its icon and comes back out of it.
 - Drag a dock icon to move it. Drag an open app to the left of the divider to keep it in the dock, and drag an icon high above the dock to remove it. Escape cancels.
 - **Alt+Tab** switches between apps as on a Mac: tap it for the previous app, or hold Alt to see all of them. Tab, Shift+Tab, the arrows or the mouse choose, Escape cancels, Q quits and H hides the selected app.
 - To hide the dock when it is not used: right-click the space between its icons, or open the ⌘ menu, and choose **Turn Dock Hiding On**. Rest the mouse at the bottom edge of the screen to bring it back. Windows then get the full height.
-- The two-slider icon next to the clock opens **Control Center**: Wi-Fi, Bluetooth, dark mode, brightness and sound. Drag or scroll the sliders. The small arrows open the list of networks and the Bluetooth settings.
+- The black pill in the middle of the menu bar is the **Dynamic Island**. It grows to show a new song, the volume while it changes, the charger and a low battery. While music plays it keeps the cover and moving bars; click it for the player with pause, back and next, and click the song there to go to the program that plays it. It works with every player and browser that shows up in Windows' own media controls.
+- The two-switch icon next to the clock opens **Control Center**: Wi-Fi, Bluetooth, dark mode, dock hiding, settings, and sliders for brightness, sound and the glass. Click the round button of Wi-Fi or Bluetooth to switch it, and the rest of the capsule for the list of networks or devices.
 - **Ctrl+Alt+Q**, or Lock Screen in the ⌘ menu, locks the PC with a screen as on a Mac: the wallpaper, a large glass clock, and your picture and name. Any key or click leads to Windows' own password box, so mac-shell never sees your password. It is a screen saver that Windows starts and protects, and it never starts by itself. If it does not appear, the PC is locked in the normal way. **Win+L** cannot be changed and opens Windows' own lock screen.
 - Click the clock for **Notification Center**: your notifications, stacked by app, and a calendar. Click a stack to open it, the cross to clear it. It reads the same list as Windows, so what you clear is gone there too.
 - Scroll on the menu bar to change the volume.
@@ -74,6 +87,7 @@ If mac-shell crashes, a tiny guard process brings the Windows taskbar back and s
 - Only the main screen is supported.
 - Windows running as administrator cannot be minimised or closed from the dock.
 - The banners that pop up when a notification arrives, the password box and the lock screen of Win+L are still Windows' own. Clicking a notification in Notification Center opens the app, not the exact message. Quick replies and Focus are only in Windows' own panel.
+- Windows also shows its own volume bar at the bottom when the volume changes.
 - The dock and the menu bar make way for full-screen apps. Recording the screen, for example with Snipping Tool, does not count as one, so they stay.
 - While a program running as administrator is in front, Windows' own Alt+Tab appears. In full-screen apps and games it does too, unless `fullscreen = true` is set under `[switcher]`. That keeps the keyboard hook running during games, and no maker of anti-cheat software has said whether that is fine.
 - Control Center changes the brightness of the built-in screen only. The choice of a Wi-Fi network and passwords stay in Windows' own list.
@@ -81,12 +95,13 @@ If mac-shell crashes, a tiny guard process brings the Windows taskbar back and s
 ## Privacy
 
 - mac-shell sends nothing over the internet. A web search opens in your browser.
+- The Dynamic Island reads the title, artist and cover of the song from Windows. They are only kept in memory, and `island.music = false` stops it.
 - Alt+Tab needs a keyboard hook. It only reacts to Alt+Tab and the keys used while switching, and never stores a key or passes it on. While switching it also sends one unused key and one empty mouse movement, so that menus stay closed and Windows allows the switch.
 - Notifications are read only while Notification Center is open and are not saved.
 
 ## Tests
 
-`cargo test` runs the unit tests. The scripts in `tools` test the running program: `test-taskbar`, `test-mouse`, `test-search`, `test-daily`, `test-full` (screen recording and full-screen apps), `test-center` (Notification Center, with made-up notifications), `test-drag` (moving dock icons) and `test-hide` (for both, `-Mouse` also uses the real mouse). `test-switch` presses the real Alt+Tab on small windows of its own, so leave the keyboard alone for 20 seconds. `test-control` switches everything in Control Center and puts it back (run it in a normal terminal). Real clicks only happen while one of mac-shell's own windows is under the pointer (`guard.ps1`). `test-ask` answers the question before a restart or shutdown, and the PC never really restarts: a copy with its own settings folder (`MAC_SHELL_CONFIG`) only writes down what it would have done. `test-curtain` checks our lock screen without locking the PC. With `-Live` Windows starts it as a screen saver, without a password (run that in a normal terminal). `test-lock` checks that Windows' lock screen follows the wallpaper, without changing either of them. `lock-screen.ps1` turns the widgets and tips on the lock screen off or back on (`-Undo`), and as an administrator also the blur behind the password box (`-ClearSignIn`). `startup.ps1` shows how long after signing in mac-shell was ready. `test-smooth` measures how evenly the dock follows the mouse, and `test-memory` what stays in memory after using the app grid. `test-start-menu.ps1` checks the Start menu entry (run it in a normal terminal), `test-install.ps1` checks that uninstalling restores every setting, and `measure.ps1` measures memory and CPU. Quit mac-shell before running them.
+`cargo test` runs the unit tests. The scripts in `tools` test the running program: `test-taskbar`, `test-mouse`, `test-search`, `test-daily`, `test-full` (screen recording and full-screen apps), `test-center` (Notification Center, with made-up notifications), `test-drag` (moving dock icons) and `test-hide` (for both, `-Mouse` also uses the real mouse). `test-switch` presses the real Alt+Tab on small windows of its own, so leave the keyboard alone for 20 seconds. `test-control` switches everything in Control Center and puts it back (run it in a normal terminal). Real clicks only happen while one of mac-shell's own windows is under the pointer (`guard.ps1`). `test-settings` uses every kind of control in Desktop Settings. `test-island` tries the Dynamic Island with a silent player of its own (`player.ps1`) and changes the volume by one step for a moment. `test-motion` films a window that is minimised and an app that starts. `test-glass` checks that the dock shows the colours that are behind it now. `test-ask` answers the question before a restart or shutdown, and the PC never really restarts: a copy with its own settings folder (`MAC_SHELL_CONFIG`) only writes down what it would have done. `test-curtain` checks our lock screen without locking the PC. With `-Live` Windows starts it as a screen saver, without a password (run that in a normal terminal). `test-lock` checks that Windows' lock screen follows the wallpaper, without changing either of them. `lock-screen.ps1` turns the widgets and tips on the lock screen off or back on (`-Undo`), and as an administrator also the blur behind the password box (`-ClearSignIn`). `startup.ps1` shows how long after signing in mac-shell was ready. `test-smooth` measures how evenly the dock follows the mouse, and `test-memory` what stays in memory after using the app grid. `test-start-menu.ps1` checks the Start menu entry (run it in a normal terminal), `test-install.ps1` checks that uninstalling restores every setting, and `measure.ps1` measures memory and CPU. Quit mac-shell before running them.
 
 ## Credits
 

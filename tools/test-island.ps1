@@ -24,7 +24,7 @@ $mhz = [Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\HARDWARE\DESCRIP
 function Used { $n = 0.0; foreach ($p in Get-Process -Name mac-shell) { $c = [uint64]0; [void][IL.W]::QueryProcessCycleTime($p.Handle, [ref]$c); $n += $c }; $n / ($mhz * 1000) }
 $cover = $null; $player = $null
 try {
-    $cover = Start-Cover "$root\assets\folds-light.png" 70
+    $cover = Start-Cover "$root\assets\folds-dark.png" 70
     Start-Process $exe; Start-Sleep 3
     $s = Look; Check 'a small pill waits in the middle of the menu bar' ($s.show -eq 'Idle' -and [Math]::Abs(($s.b[0] + $s.b[2]) / 2 - 960) -le 1 -and $s.b[1] -ge 0 -and $s.b[3] -le 36) $s.body; Snap '1-idle'
     # the volume, really changed by one step of the wheel and back
