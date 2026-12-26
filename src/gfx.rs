@@ -30,8 +30,14 @@ struct Face {
 
 const PLAIN: &str = "Segoe UI Variable Text"; // part of Windows 11
 
+/// Where Inter is, for a program that has it somewhere else.
+pub static FONT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
 /// Inter next to the program, or in the source folder for test builds.
 fn font_file() -> Option<PathBuf> {
+    if let Some(p) = FONT.get() {
+        return Some(p.clone());
+    }
     if cfg!(test) {
         return Some("assets/Inter.ttf".into());
     }

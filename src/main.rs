@@ -24,6 +24,7 @@ mod media;
 mod menu;
 mod notes;
 mod pace;
+mod page;
 mod radio;
 mod search;
 mod settings;

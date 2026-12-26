@@ -3,13 +3,13 @@
 //! player, for the timer that runs, or for quick timers and the battery. Everything is drawn here, by us.
 use crate::{
     app::app,
-    apps, bar,
+    apps,
     cfg, gfx::*,
     media::{self, COVER, Press, Song},
     menu::{At, Item},
     pace::Pace,
     settings,
-    signs::{Sign, sign},
+    signs::{Sign, draw_battery, sign},
     sys,
     win::*,
 };
@@ -839,7 +839,7 @@ impl Island {
                 let c = brush(rt, rgba(c[0], c[1], c[2], 1.0))?;
                 text(rt, &g.font(12.5, 500)?, label, rect(x + 16.0, y, x + 140.0, y + h), &white, Align::Left);
                 text(rt, &g.font(12.5, 600)?, &format!("{}%", b.pct), rect(x + 120.0, y, x + w - 48.0, y + h), &c, Align::Right);
-                bar::draw_battery(rt, x + w - 42.0, mid, 1.0, b, &c, true)?;
+                draw_battery(rt, x + w - 42.0, mid, 1.0, b, &c, true)?;
             }
             Player => {
                 let Some(s) = song else { return Ok(()) };
@@ -902,7 +902,7 @@ impl Island {
                         text(rt, &g.font(12.0, 400)?, &format!("{}:{:02} left", b.left / 60, b.left % 60), rect(x + 27.0 + n, t, x + 200.0, u), &grey, Align::Left);
                     }
                     text(rt, &g.font(12.5, 600)?, &format!("{}%", b.pct), rect(x + 180.0, t, x + w - 50.0, u), &c, Align::Right);
-                    bar::draw_battery(rt, x + w - 44.0, y + 26.0, 1.0, b, &c, true)?;
+                    draw_battery(rt, x + w - 44.0, y + 26.0, 1.0, b, &c, true)?;
                 }
                 self.knobs(rt, show, x + w / 2.0, y)?;
             }

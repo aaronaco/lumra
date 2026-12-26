@@ -1,6 +1,6 @@
 //! The small symbols of the menu bar and Control Center, and the bin in the dock. All of them are our own drawings,
 //! made of simple shapes: solid and rounded, as symbols on a Mac are, where Windows' symbol font has thin outlines.
-use crate::gfx::*;
+use crate::{gfx::*, sys};
 use windows::{Win32::Graphics::Direct2D::{Common::*, *}, core::*};
 use windows_numerics::Vector2;
 
@@ -333,6 +333,34 @@ pub fn bin(rt: &ID2D1RenderTarget, n: f32, full: bool, light: bool) -> Result<()
     Ok(())
 }
 
+/// A battery as one solid shape: the empty part is faint, the full part strong. The bolt means it is charging.
+pub fn draw_battery(rt: &ID2D1RenderTarget, x: f32, cy: f32, s: f32, b: sys::Battery, ink: &ID2D1SolidColorBrush, white: bool) -> Result<()> {
+    let (w, h) = (23.0 * s, 12.0 * s);
+    let v = if white { 1.0 } else { 0.0 };
+    let empty = brush(rt, rgba(v, v, v, 0.36))?;
+    let low = brush(rt, rgba(1.0, 0.27, 0.23, 1.0))?;
+    let body = D2D1_ROUNDED_RECT { rect: rect(x, cy - h / 2.0, x + w, cy + h / 2.0), radiusX: 3.7 * s, radiusY: 3.7 * s };
+    let part = |l: f32, r: f32, c: &ID2D1SolidColorBrush| unsafe {
+        rt.PushAxisAlignedClip(&rect(l, cy - h, r, cy + h), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        rt.FillRoundedRectangle(&body, c);
+        rt.PopAxisAlignedClip();
+    };
+    let full = x + w * (b.pct as f32 / 100.0).clamp(0.12, 1.0);
+    part(x, full, if b.pct <= 20 && !b.plugged { &low } else { ink });
+    part(full, x + w, &empty);
+    // the small contact at the right
+    unsafe {
+        rt.PushAxisAlignedClip(&rect(x + w + 1.0 * s, cy - h, x + w + 4.0 * s, cy + h), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        rt.FillEllipse(&D2D1_ELLIPSE { point: windows_numerics::Vector2 { X: x + w + 0.9 * s, Y: cy }, radiusX: 1.7 * s, radiusY: 2.2 * s }, if b.pct >= 100 { ink } else { &empty });
+        rt.PopAxisAlignedClip();
+    }
+    if b.plugged {
+        let c = if white { 0.0 } else { 1.0 };
+        sign(rt, Sign::Bolt, rect(x, cy - h / 2.0, x + w, cy + h / 2.0), 9.6 * s, &brush(rt, rgba(c, c, c, 0.88))?)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -357,8 +385,8 @@ mod tests {
                 }
                 let b = |pct, plugged| crate::sys::Battery { present: true, pct, plugged, charging: plugged, left: 0 };
                 for (i, b) in [b(100, false), b(100, true), b(64, false), b(64, true), b(35, false), b(12, false), b(3, true)].into_iter().enumerate() {
-                    crate::bar::draw_battery(rt, 20.0 + i as f32 * 130.0, 160.0, 3.4, b, &ink, true)?;
-                    crate::bar::draw_battery(rt, 20.0 + i as f32 * 130.0, 208.0, 1.25, b, &ink, true)?;
+                    draw_battery(rt, 20.0 + i as f32 * 130.0, 160.0, 3.4, b, &ink, true)?;
+                    draw_battery(rt, 20.0 + i as f32 * 130.0, 208.0, 1.25, b, &ink, true)?;
                 }
                 for (i, (full, light)) in [(false, false), (true, false), (false, true), (true, true)].into_iter().enumerate() {
                     unsafe { rt.SetTransform(&windows_numerics::Matrix3x2::translation(20.0 + i as f32 * 220.0, 230.0)) };
