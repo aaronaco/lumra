@@ -22,8 +22,10 @@ Check 'starting it a second time changes nothing' ((Get-Process mac-shell).Count
 Check 'taskbar back after quit' ((Bar) -and (Auto) -eq $auto0)
 Start-Process $exe; Start-Sleep 4
 $kid = Get-CimInstance Win32_Process -Filter "Name='mac-shell.exe'" | Where-Object { $_.CommandLine -notmatch 'icons' -and (Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue).ProcessName -eq 'mac-shell' }
-Stop-Process -Id $kid.ProcessId -Force; Start-Sleep -Milliseconds 500
-Check 'taskbar back right after a crash' (Bar)
+Stop-Process -Id $kid.ProcessId -Force; $t = [Diagnostics.Stopwatch]::StartNew(); $back = $false
+# It takes 0.3 to 0.5 s and Explorer blinks it once. The restarted copy hides it again after 1.4 s at the earliest.
+while (-not $back -and $t.ElapsedMilliseconds -lt 1000) { Start-Sleep -Milliseconds 20; if (Bar) { Start-Sleep -Milliseconds 60; $back = Bar } }
+Check "taskbar back right after a crash ($($t.ElapsedMilliseconds) ms)" $back
 Start-Sleep 4
 Check 'restarted by itself after the crash' ((Get-Process mac-shell).Count -eq 2 -and -not (Bar))
 Get-Process mac-shell | Sort-Object Id | Stop-Process -Force; Start-Sleep 1
