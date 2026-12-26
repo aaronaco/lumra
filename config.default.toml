@@ -16,6 +16,14 @@ show_cpu = false        # adds CPU use to the bar
 show_ram = false        # adds memory use to the bar
 show_battery_percent = true
 
+[island]
+enabled = true          # the Dynamic Island: a black pill in the middle of the menu bar that grows to show things
+idle = true             # also show the small pill when nothing happens
+music = true            # what is playing in any player or browser. Click it for buttons and the time
+volume = true           # the volume while it changes
+power = true            # the charger, and a battery at 20%
+player = ""             # only listen to one program, for example "spotify"
+
 [dock]
 enabled = true
 size = 40               # icon size

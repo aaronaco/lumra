@@ -6,6 +6,7 @@ description = "A light macOS-style menu bar, dock and search box for Windows 11.
 license = "MIT"
 
 [dependencies]
+windows-core = "0.62" # the implement macro names it
 windows-numerics = "0.3"
 
 [dependencies.windows]
@@ -15,6 +16,7 @@ features = [
   "Devices_Radios",
   "Foundation_Collections",
   "Foundation_Numerics",
+  "Media_Control",
   "Networking_Connectivity",
   "Storage_Streams",
   "System",

@@ -9,6 +9,7 @@ use crate::{
     dock::Dock,
     gfx::*,
     glass::{Compose, Glass},
+    island::Island,
     menu::Menu,
     search::Search,
     sys,
@@ -45,6 +46,7 @@ pub struct App {
     pub control: OnceCell<Rc<Control>>, // made when it is first opened
     pub center: OnceCell<Rc<Center>>,   // the same
     pub ask: OnceCell<Rc<Ask>>,         // the same
+    pub island: OnceCell<Rc<Island>>,
 }
 
 static APP: AtomicPtr<App> = AtomicPtr::new(std::ptr::null_mut());

@@ -91,7 +91,7 @@ fn wait(v: f32) -> String {
 
 const LOOKS: [(&str, &str); 3] = [("auto", "Like Windows"), ("light", "Light"), ("dark", "Dark")];
 
-static PAGES: [Page; 6] = [
+static PAGES: [Page; 7] = [
     Page {
         name: "Appearance",
         sign: Sign::Halves,
@@ -141,6 +141,22 @@ static PAGES: [Page; 6] = [
                 row("bar.show_battery_percent", "Battery percentage", Switch(true)),
                 row("bar.show_cpu", "Processor use", Switch(false)),
                 row("bar.show_ram", "Memory use", Switch(false)),
+            ],
+        ],
+    },
+    Page {
+        name: "Dynamic Island",
+        sign: Sign::Island,
+        colour: [0.13, 0.13, 0.15],
+        groups: &[
+            &[
+                row("island.enabled", "Dynamic Island", Switch(true)),
+                Row { key: "island.idle", label: "Show it when nothing happens", note: "", kind: Switch(true), needs: "island.enabled" },
+            ],
+            &[
+                Row { key: "island.music", label: "What is playing", note: "Click it for the player, move away to close it", kind: Switch(true), needs: "island.enabled" },
+                Row { key: "island.volume", label: "Volume changes", note: "", kind: Switch(true), needs: "island.enabled" },
+                Row { key: "island.power", label: "Charger and low battery", note: "", kind: Switch(true), needs: "island.enabled" },
             ],
         ],
     },
@@ -901,6 +917,7 @@ fn app_install(gfx: Gfx, compose: Compose, scale: f32, sw: i32, sh: i32, main: H
         control: Default::default(),
         center: Default::default(),
         ask: Default::default(),
+        island: Default::default(),
     })
 }
 

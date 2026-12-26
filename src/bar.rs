@@ -98,6 +98,10 @@ impl Bar {
         self.white.set(white);
     }
 
+    pub fn top(&self) -> i32 {
+        self.y.get()
+    }
+
     pub fn app_name(&self) -> String {
         let h = app().active.get();
         let alive = !h.is_invalid() && unsafe { IsWindow(Some(h)) }.as_bool();

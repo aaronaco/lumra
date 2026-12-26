@@ -25,6 +25,13 @@ pub enum Sign {
     /// Two windows, one behind the other.
     Windows,
     Lock,
+    Play,
+    Pause,
+    /// To the song before, or to the next one.
+    Skip(bool),
+    Note,
+    /// The Dynamic Island on a screen.
+    Island,
     /// An empty and a filled drop of glass.
     Drop(bool),
 }
@@ -124,6 +131,16 @@ impl Pen<'_> {
     }
 }
 
+/// A triangle with round corners that points from `a` to `b`. `t` is its top.
+fn triangle(p: &Pen, a: f32, b: f32, t: f32) -> Result<()> {
+    let g = path(p.rt, (a, t), &[To::Line(b, 8.0), To::Line(a, 16.0 - t)], true, |x, y| p.at(x, y))?;
+    unsafe {
+        p.rt.FillGeometry(&g, p.ink, None);
+        p.rt.DrawGeometry(&g, p.ink, 1.3 * p.k, &p.round);
+    }
+    Ok(())
+}
+
 /// Draws a symbol in the middle of `r`, `size` high.
 pub fn sign(rt: &ID2D1RenderTarget, s: Sign, r: D2D_RECT_F, size: f32, ink: &ID2D1SolidColorBrush) -> Result<()> {
     let p = Pen { rt, ink, round: round_ends(rt)?, x: (r.left + r.right - size) / 2.0, y: (r.top + r.bottom - size) / 2.0, k: size / 16.0 };
@@ -211,6 +228,29 @@ pub fn sign(rt: &ID2D1RenderTarget, s: Sign, r: D2D_RECT_F, size: f32, ink: &ID2
             p.line((4.8, 5.0), (4.8, 8.0), 1.6);
             p.line((11.2, 5.0), (11.2, 8.0), 1.6);
         }
+        // The corners are round because the outline is drawn too.
+        Sign::Play => triangle(&p, 4.2, 13.8, 2.6)?,
+        Sign::Pause => {
+            for l in [3.4, 9.4] {
+                unsafe { rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { radiusX: 1.1 * p.k, radiusY: 1.1 * p.k, ..p.pill(l, 2.2, l + 3.4, 13.8) }, ink) };
+            }
+        }
+        Sign::Skip(on) => {
+            for (a, b) in if on { [(1.4, 7.6), (8.2, 14.4)] } else { [(14.6, 8.4), (7.8, 1.6)] } {
+                triangle(&p, a, b, 4.1)?;
+            }
+        }
+        Sign::Note => {
+            p.dot(4.7, 12.4, 2.3);
+            p.dot(11.9, 11.0, 2.3);
+            p.strip(&[(6.4, 12.2), (6.4, 3.7), (13.6, 2.3), (13.6, 10.8)], 1.3)?;
+            p.line((6.4, 5.0), (13.6, 3.6), 1.6);
+        }
+        Sign::Island => {
+            let (a, b) = (p.at(0.9, 2.3), p.at(15.1, 13.7));
+            unsafe { rt.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(a.X, a.Y, b.X, b.Y), radiusX: 2.8 * p.k, radiusY: 2.8 * p.k }, ink, 1.4 * p.k, None) };
+            unsafe { rt.FillRoundedRectangle(&p.pill(4.6, 4.3, 11.4, 6.9), ink) };
+        }
         Sign::Drop(full) => {
             p.ring(8.0, 8.0, 6.2, 1.5);
             if full {
@@ -284,7 +324,7 @@ mod tests {
         let g = Gfx::new().unwrap();
         let all = [
             Sign::Wifi, Sign::WifiOff, Sign::Wired, Sign::Control, Sign::Search, Sign::Sound(0), Sign::Sound(1), Sign::Sound(2), Sign::Sound(3),
-            Sign::Bluetooth, Sign::Halves, Sign::Gear, Sign::Dock, Sign::Sun(false), Sign::Sun(true), Sign::Bolt, Sign::Windows, Sign::Lock, Sign::Drop(false), Sign::Drop(true),
+            Sign::Bluetooth, Sign::Halves, Sign::Gear, Sign::Dock, Sign::Sun(false), Sign::Sun(true), Sign::Bolt, Sign::Windows, Sign::Lock, Sign::Play, Sign::Pause, Sign::Skip(false), Sign::Skip(true), Sign::Note, Sign::Island, Sign::Drop(false), Sign::Drop(true),
         ];
         let (w, h) = (all.len() as i32 * 80, 430);
         let s = g

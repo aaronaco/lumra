@@ -177,6 +177,26 @@ impl Surface {
         }
     }
 
+    /// Shows only this part anew, at the place where the window already is, after the canvas was used to change it.
+    pub fn patch(&self, part: RECT) -> Result<()> {
+        unsafe {
+            UpdateLayeredWindowIndirect(
+                self.hwnd,
+                &UPDATELAYEREDWINDOWINFO {
+                    cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
+                    psize: &SIZE { cx: self.w, cy: self.h },
+                    hdcSrc: self.dc,
+                    pptSrc: &POINT::default(),
+                    pblend: &BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() },
+                    dwFlags: ULW_ALPHA,
+                    prcDirty: &part,
+                    ..Default::default()
+                },
+            )
+            .ok()
+        }
+    }
+
     /// The same pixels for copying finished pictures, which is much faster than drawing shapes.
     pub fn canvas(&self) -> Canvas<'_> {
         unsafe {
@@ -304,6 +324,19 @@ impl Canvas<'_> {
         let (l, r) = (l.clamp(0, self.w), r.clamp(0, self.w));
         for y in t.max(0)..b.min(self.h) {
             unsafe { std::slice::from_raw_parts_mut(self.bits.add((y * self.w + l) as usize), (r - l).max(0) as usize) }.fill(c);
+        }
+    }
+
+    /// An upright bar with round ends in one colour, on black. For the few pixels of a small one this takes far less time
+    /// than to start Direct2D.
+    pub fn bar(&self, l: f32, t: f32, r: f32, b: f32, c: [f32; 3]) {
+        let (n, x) = ((r - l) / 2.0, (l + r) / 2.0);
+        for py in (t.floor() as i32).max(0)..(b.ceil() as i32).min(self.h) {
+            for px in (l.floor() as i32).max(0)..(r.ceil() as i32).min(self.w) {
+                let (dx, y) = (px as f32 + 0.5 - x, py as f32 + 0.5);
+                let a = (n + 0.5 - dx.hypot(y - y.clamp(t + n, (b - n).max(t + n)))).clamp(0.0, 1.0);
+                self.set(px, py, px + 1, py + 1, pixel(rgba(c[0] * a, c[1] * a, c[2] * a, 1.0)));
+            }
         }
     }
 

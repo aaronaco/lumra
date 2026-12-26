@@ -16,8 +16,10 @@ mod full;
 mod gfx;
 mod glass;
 mod icons;
+mod island;
 mod curtain;
 mod lock;
+mod media;
 mod menu;
 mod notes;
 mod pace;
@@ -49,6 +51,8 @@ const CATALOG: u32 = WM_APP + 1;
 pub const REFRESH: u32 = WM_APP + 3;
 pub const RADIOS: u32 = WM_APP + 4;
 pub const NOTES: u32 = WM_APP + 5;
+pub const MEDIA: u32 = WM_APP + 6;
+pub const SOUND: u32 = WM_APP + 7;
 pub const COMMAND: u32 = WM_APP + 2; // sent by "mac-shell <command>"
 pub const MAIN: PCWSTR = w!("mac-shell main");
 
@@ -103,6 +107,9 @@ fn fullscreen(on: bool) {
     if let Some(d) = app().dock.get() {
         d.cover(on);
     }
+    if let Some(i) = app().island.get() {
+        i.cover(on);
+    }
 }
 
 /// What Windows sends with that question. Its own description names 32-bit numbers, but what arrives are 16-bit ones.
@@ -147,6 +154,7 @@ fn relayout() {
     if let Some(b) = app().bar.get() {
         let _ = b.layout();
     }
+    island::layout();
     if let Some(d) = app().dock.get() {
         let _ = d.layout();
     }
@@ -191,6 +199,9 @@ impl win::Win for Main {
                 }
                 if let Some(c) = a.control.get() {
                     c.refresh();
+                }
+                if let Some(i) = a.island.get() {
+                    i.tick();
                 }
                 if let Some(c) = a.center.get() {
                     c.refresh(false);
@@ -258,6 +269,20 @@ impl win::Win for Main {
                     c.notes(*v);
                 }
             }
+            MEDIA => {
+                let s = (w.0 == 1).then(|| unsafe { Box::from_raw(l.0 as *mut Option<media::Song>) });
+                match (a.island.get(), s) {
+                    (Some(i), Some(s)) => i.song(*s),
+                    (Some(i), None) => i.media_changed(),
+                    _ => {}
+                }
+            }
+            SOUND => {
+                if let Some(i) = a.island.get() {
+                    i.volume_changed();
+                }
+                refresh();
+            }
             WM_COPYDATA => settings::heard(l),
             WM_HOTKEY if w.0 == 2 => show_apps(),
             WM_HOTKEY if w.0 == 3 => lock::lock(),
@@ -267,6 +292,9 @@ impl win::Win for Main {
                 let now = sys::battery().plugged;
                 if self.plugged.replace(now) && !now {
                     a.power_drops.set(a.power_drops.get() + 1);
+                }
+                if let Some(i) = a.island.get() {
+                    i.power(sys::battery());
                 }
                 refresh();
             }
@@ -312,6 +340,12 @@ impl win::Win for Main {
                     let c = a.control.get().map_or("open=false\n".into(), |c| c.describe());
                     let _ = std::fs::write(cfg::dir().join("control.txt"), c + &a.bar.get().map_or(String::new(), |b| b.icon()));
                 }
+                22 => { let _ = std::fs::write(cfg::dir().join("island.txt"), a.island.get().map_or("on=false\n".into(), |i| i.describe())); }
+                23 => if let Some(i) = a.island.get() {
+                    // For tests: as if the charger went in (100 and more) or out, with this much in the battery.
+                    let n = l.0.clamp(0, 200) as u8;
+                    i.power(sys::Battery { present: true, pct: n % 101, plugged: n > 100, charging: n > 100 });
+                },
                 15 => { let _ = bar::ask(l.0 == 0); }
                 16 => { let _ = std::fs::write(cfg::dir().join("ask.txt"), a.ask.get().map_or("open=false\n".into(), |q| q.describe())); }
                 8 => if let Some(s) = a.search.get() { let _ = std::fs::write(cfg::dir().join("search.txt"), s.describe()); },
@@ -386,6 +420,7 @@ fn run() -> Result<i32> {
             control: Default::default(),
             center: Default::default(),
             ask: Default::default(),
+            island: Default::default(),
         });
         a.gfx.use_font(&a.cfg().s("look.font", "Inter"));
         let _ = a.menu.set(menu::Menu::new(&a.compose)?);
@@ -499,6 +534,8 @@ fn main() -> Result<()> {
                 "ask-list" => 16,
                 "notifications" => 20,
                 "notifications-list" => 21,
+                "island-list" => 22,
+                "island-power" => 23,
                 "settings-list" => 0, // goes to the settings window, see below
                 _ => return Ok(()),
             };

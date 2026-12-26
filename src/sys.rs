@@ -151,6 +151,18 @@ pub fn net() -> Net {
     }
 }
 
+/// The loudspeaker in use: its name for Windows, and its volume.
+pub fn speaker() -> Result<(String, IAudioEndpointVolume)> {
+    unsafe {
+        let e: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let d = e.GetDefaultAudioEndpoint(eRender, eConsole)?;
+        let id = d.GetId()?;
+        let name = id.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(id.0 as *const _));
+        Ok((name, d.Activate(CLSCTX_ALL, None)?))
+    }
+}
+
 fn endpoint() -> Result<IAudioEndpointVolume> {
     unsafe {
         let e: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
