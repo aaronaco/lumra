@@ -1,6 +1,7 @@
 //! State shared by every part, plus the look that keeps them consistent.
 use crate::{
     apps::{self, Catalog, Entry},
+    ask::Ask,
     bar::Bar,
     center::Center,
     cfg::Cfg,
@@ -41,6 +42,7 @@ pub struct App {
     pub search: OnceCell<Rc<Search>>,
     pub control: OnceCell<Rc<Control>>, // made when it is first opened
     pub center: OnceCell<Rc<Center>>,   // the same
+    pub ask: OnceCell<Rc<Ask>>,         // the same
 }
 
 static APP: AtomicPtr<App> = AtomicPtr::new(std::ptr::null_mut());

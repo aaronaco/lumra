@@ -2,6 +2,7 @@
 use crate::{
     app::app,
     appbar, apps,
+    ask::{Ask, Question},
     center::Center,
     control::Control,
     gfx::*,
@@ -343,14 +344,34 @@ pub fn win_combo(key: u8) -> Result<()> {
     Ok(())
 }
 
-fn confirm(what: &str) -> bool {
-    unsafe {
-        MessageBoxW(None, PCWSTR(wide(&format!("{what} now? Save your work first.")).as_ptr()), w!("mac-shell"), MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND) == IDOK
-    }
+/// Asks before the PC restarts or shuts down.
+pub fn ask(restart: bool) -> Result<()> {
+    let a = app();
+    let w = match a.ask.get() {
+        Some(w) => w,
+        None => {
+            let w = Ask::new(&a.compose)?;
+            a.ask.get_or_init(|| w)
+        }
+    };
+    let (glyph, what, yes, args) = if restart { ("\u{E72C}", "restart", "Restart", "/r /t 0") } else { ("\u{E7E8}", "shut down", "Shut Down", "/s /t 0") };
+    w.show(Question {
+        glyph,
+        title: format!("Are you sure you want to {what} your computer now?"),
+        text: "All open apps will be closed. Save your work first.".into(),
+        yes: yes.into(),
+        act: Rc::new(move || shutdown(args)),
+    })
 }
-fn shutdown(args: PCWSTR) {
+
+fn shutdown(args: &str) {
+    // A copy with its own settings folder is a test: it only writes down what it would have done.
+    if std::env::var_os("MAC_SHELL_CONFIG").is_some() {
+        let _ = std::fs::write(crate::cfg::dir().join("shutdown.txt"), args);
+        return;
+    }
     unsafe {
-        ShellExecuteW(None, w!("open"), w!("shutdown.exe"), args, None, SW_HIDE);
+        ShellExecuteW(None, w!("open"), w!("shutdown.exe"), PCWSTR(wide(args).as_ptr()), None, SW_HIDE);
     }
 }
 
@@ -369,8 +390,8 @@ fn logo_items() -> Vec<Item> {
         Item::line(),
         Item::new("Lock Screen", || unsafe { let _ = LockWorkStation(); }),
         Item::new("Sleep", || unsafe { let _ = SetSuspendState(false, false, false); }),
-        Item::new("Restart...", || if confirm("Restart") { shutdown(w!("/r /t 0")) }),
-        Item::new("Shut Down...", || if confirm("Shut down") { shutdown(w!("/s /t 0")) }),
+        Item::new("Restart...", || { let _ = ask(true); }),
+        Item::new("Shut Down...", || { let _ = ask(false); }),
         Item::line(),
         Item::new("Restart mac-shell", crate::restart),
         Item::new("Quit mac-shell", || unsafe { PostQuitMessage(0) }),

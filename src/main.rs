@@ -3,6 +3,7 @@
 mod app;
 mod appbar;
 mod apps;
+mod ask;
 mod bar;
 mod center;
 mod cfg;
@@ -284,6 +285,8 @@ impl win::Win for Main {
                     let c = a.control.get().map_or("open=false\n".into(), |c| c.describe());
                     let _ = std::fs::write(cfg::dir().join("control.txt"), c + &a.bar.get().map_or(String::new(), |b| b.icon()));
                 }
+                15 => { let _ = bar::ask(l.0 == 0); }
+                16 => { let _ = std::fs::write(cfg::dir().join("ask.txt"), a.ask.get().map_or("open=false\n".into(), |q| q.describe())); }
                 8 => if let Some(s) = a.search.get() { let _ = std::fs::write(cfg::dir().join("search.txt"), s.describe()); },
                 _ => {}
             },
@@ -347,6 +350,7 @@ fn run() -> Result<i32> {
             search: Default::default(),
             control: Default::default(),
             center: Default::default(),
+            ask: Default::default(),
         });
         a.gfx.use_font(&a.cfg().s("look.font", "Inter"));
         let _ = a.menu.set(menu::Menu::new(&a.compose)?);
@@ -442,6 +446,8 @@ fn main() -> Result<()> {
                 "dock-hiding" => 12,
                 "control" => 13,
                 "control-list" => 14,
+                "ask" => 15, // before a restart, or with 1 before shutting down
+                "ask-list" => 16,
                 "notifications" => 20,
                 "notifications-list" => 21,
                 _ => return Ok(()),
