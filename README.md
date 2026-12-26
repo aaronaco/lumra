@@ -32,6 +32,8 @@ password unlock it. Three wrong ones, Esc, a click on the bottom line, two crash
 all lead to Windows' own sign-in. After signing out or a restart the page does not come, because nobody is signed in.
 With the policy `NoLockScreen` Win+L goes straight to the page, without Windows' clock picture before it.
 
+After Esc Windows shows whichever of its own ways to sign in was used last, so that can be the password box.
+
 Not tested: a Microsoft account, a PIN kept in the PC's security chip (TPM), another screen plugged in while locked,
 face or fingerprint, and an update of Windows.
 

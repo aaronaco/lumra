@@ -1,8 +1,9 @@
-# Says what a picture of the VM shows: "pin" for Windows' own PIN box, "message" for Windows' OK button, else "other".
+# Says what a picture of the VM shows: "pin" or "password" for Windows' own boxes, "message" for Windows' OK button,
+# else "other". The password box is higher up, because there is no picture and no title above it.
 import sys
 from PIL import Image
 p = Image.open('D:/VMs/mac-signin/shots/' + sys.argv[1] + '.png').convert('RGB')
 def line(y0, y1, x0, x1, ok):  # a row where every tenth pixel is fine
     return any(all(ok(p.getpixel((x, y))) for x in range(x0, x1, 10)) for y in range(y0, y1))
 blue = lambda c: c[2] > 180 and 90 < c[1] < 170 and c[0] < 60
-print('pin' if line(420, 600, 380, 650, blue) else 'message' if line(440, 640, 465, 560, lambda c: min(c) > 240) else 'other')
+print('password' if line(420, 500, 380, 650, blue) else 'pin' if line(500, 600, 380, 650, blue) else 'message' if line(440, 640, 465, 560, lambda c: min(c) > 240) else 'other')
