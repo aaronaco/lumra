@@ -1,11 +1,14 @@
 //! The Dynamic Island: a small black pill in the middle of the menu bar that grows to show what is happening,
-//! such as the song that is playing, the volume while it changes, or the charger. Everything is drawn here, by us.
+//! such as the song that is playing, a timer, the volume while it changes, or the charger. A click opens it: for the
+//! player, for the timer that runs, or for quick timers and the battery. Everything is drawn here, by us.
 use crate::{
     app::app,
     apps, bar,
-    gfx::*,
+    cfg, gfx::*,
     media::{self, COVER, Press, Song},
+    menu::{At, Item},
     pace::Pace,
+    settings,
     signs::{Sign, sign},
     sys,
     win::*,
@@ -13,7 +16,7 @@ use crate::{
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use windows::{
     Win32::{
@@ -22,7 +25,7 @@ use windows::{
             Direct2D::{Common::*, *},
             Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
         },
-        Media::Audio::{AUDIO_VOLUME_NOTIFICATION_DATA, Endpoints::*},
+        Media::Audio::{AUDIO_VOLUME_NOTIFICATION_DATA, Endpoints::*, PlaySoundW, SND_ALIAS, SND_ASYNC, SND_FLAGS, SND_LOOP, SND_NODEFAULT},
         UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
     core::*,
@@ -34,10 +37,15 @@ const BEAT: usize = 1; // the bars that move with the music
 const END: usize = 2; // look again: something was only shown for a moment
 const LEAVE: usize = 3; // the mouse went away
 const ASK: usize = 4; // several messages about one new song come at once
+const SECOND: usize = 5; // the timer shows another second, or is over
+
+const RINGS: u64 = 30; // seconds that the end of a timer is heard, and 10 in a full screen, where nobody can stop it
+const STAYS: u64 = 600; // seconds that it is seen
+const ORANGE: [f32; 3] = [1.0, 0.62, 0.04];
 
 /// The largest size, with a little room for the bounce.
 const W: f32 = 390.0;
-const H: f32 = 164.0;
+const H: f32 = 214.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Show {
@@ -49,10 +57,110 @@ enum Show {
     Track,
     Volume,
     Power,
-    /// The player, after a click.
+    /// The player, after a click. With the timer below it, when one runs.
     Player,
+    /// A timer runs.
+    Timing,
+    /// The same after a click, with buttons.
+    Clock,
+    /// Quick timers and the battery, after a click on the empty pill.
+    Panel,
+    /// The timer is over.
+    Ring,
 }
 use Show::*;
+
+/// The buttons.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Hit {
+    Song(Press),
+    /// A new timer of this many seconds.
+    Start(u32),
+    /// Stops the timer for a while, or lets it go on.
+    Hold,
+    Cancel,
+    Again,
+    Silence,
+}
+
+/// A timer. Times are milliseconds of the PC's clock, so sleep counts too.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Countdown {
+    total: u32, // seconds
+    end: u64,   // 0 while it stands still
+    left: u64,  // what is left then
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+impl Countdown {
+    fn new(total: u32, now: u64) -> Self {
+        Self { total, end: now + total as u64 * 1000, left: 0 }
+    }
+    fn left(&self, now: u64) -> u64 {
+        // never more than all of it, also when somebody changed the PC's clock
+        if self.end == 0 { self.left } else { self.end.saturating_sub(now) }.min(self.total as u64 * 1000)
+    }
+    fn hold(self, now: u64) -> Self {
+        let left = self.left(now);
+        if self.end == 0 { Self { end: now + left, left: 0, ..self } } else { Self { end: 0, left, ..self } }
+    }
+    /// Milliseconds until it shows another number.
+    fn next(&self, now: u64) -> u64 {
+        self.left(now).saturating_sub(1) % 1000 + 1
+    }
+    fn write(&self) -> String {
+        format!("{} {} {}", self.total, self.end, self.left)
+    }
+    fn read(s: &str) -> Option<Self> {
+        let v: Vec<u64> = s.split_whitespace().map_while(|p| p.parse().ok()).collect();
+        (v.len() == 3 && (1..=86400).contains(&v[0]) && (v[1] > 0 || v[2] > 0)).then(|| Self { total: v[0] as u32, end: v[1], left: v[2] })
+    }
+}
+
+/// The time that is left, as a clock shows it: a second counts until it is over.
+fn whole(ms: u64) -> f64 {
+    ms.div_ceil(1000) as f64
+}
+
+/// A length of time in words, short enough for a button.
+fn words(s: u32) -> String {
+    match (s / 3600, s / 60 % 60, s % 60) {
+        (0, 0, s) => format!("{s} sec"),
+        (0, m, 0) => format!("{m} min"),
+        (h, 0, 0) => format!("{h} h"),
+        (h, m, 0) => format!("{h} h {m}"),
+        _ => clock(s as f64),
+    }
+}
+
+/// The quick timers of the settings, in seconds.
+fn quick() -> Vec<u32> {
+    minutes(&app().cfg().s("island.timers", "5 10 25"))
+}
+
+fn minutes(s: &str) -> Vec<u32> {
+    s.split(|c: char| !c.is_ascii_digit()).filter_map(|p| p.parse().ok()).filter(|m| (1..=1440).contains(m)).take(4).map(|m: u32| m * 60).collect()
+}
+
+fn battery_words(b: sys::Battery) -> (&'static str, [f32; 3]) {
+    match b {
+        _ if b.plugged && b.pct >= 99 => ("Charged", [0.20, 0.84, 0.35]),
+        _ if b.charging => ("Charging", [0.20, 0.84, 0.35]),
+        _ if b.plugged => ("Plugged In", [0.20, 0.84, 0.35]),
+        _ if b.pct <= 20 => ("Low Battery", [1.0, 0.27, 0.23]),
+        _ => ("On Battery", [1.0, 1.0, 1.0]),
+    }
+}
+
+/// Windows' own alarm sound, again and again. Without `on` it stops.
+fn alarm(on: bool) -> bool {
+    unsafe {
+        if on { PlaySoundW(w!("Notification.Looping.Alarm"), None, SND_ALIAS | SND_ASYNC | SND_LOOP | SND_NODEFAULT).as_bool() } else { PlaySoundW(None, None, SND_FLAGS(0)).as_bool() }
+    }
+}
 
 /// A value on a spring.
 #[derive(Clone, Copy, Default)]
@@ -121,7 +229,10 @@ pub struct Island {
     volume: Cell<Option<(u32, bool)>>,
     battery: Cell<sys::Battery>,
     heard: RefCell<Option<Heard>>,
-    down: Cell<Option<Press>>,
+    down: Cell<Option<Hit>>,
+    timer: Cell<Option<Countdown>>,
+    ring: Cell<Option<(u32, Instant)>>, // how long the timer was, and when it ended
+    loud: Cell<bool>,
     beats: Cell<u32>,
     started: Instant,
 }
@@ -206,9 +317,18 @@ impl Island {
             battery: Cell::new(sys::battery()),
             heard: Default::default(),
             down: Default::default(),
+            timer: Default::default(),
+            ring: Default::default(),
+            loud: Default::default(),
             beats: Default::default(),
             started: now,
         });
+        // A timer goes on when mac-shell is started again. One that ended some minutes ago is still told about.
+        let t = std::fs::read_to_string(cfg::dir().join("timer.txt")).ok().and_then(|s| Countdown::read(&s));
+        o.timer.set(t);
+        if t.is_some_and(|t| t.end != 0 && t.end + STAYS * 1000 < self::now()) {
+            o.set(None);
+        }
         attach(hwnd, o.clone());
         Ok(o)
     }
@@ -218,13 +338,15 @@ impl Island {
         if !on {
             self.open.set(false);
             self.brief.set(None);
+            self.quiet();
+            self.set(None);
             *self.song.borrow_mut() = None;
             *self.heard.borrow_mut() = None;
             *self.surf.borrow_mut() = None;
             self.pace.set(false);
             self.now.set(Gone);
             self.size.set(Default::default());
-            for t in [BEAT, END, LEAVE, ASK] {
+            for t in [BEAT, END, LEAVE, ASK, SECOND] {
                 let _ = unsafe { KillTimer(Some(self.hwnd), t) };
             }
             let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
@@ -270,6 +392,94 @@ impl Island {
         }
     }
 
+    fn set(&self, t: Option<Countdown>) {
+        if self.timer.replace(t) != t {
+            let f = cfg::dir().join("timer.txt");
+            let _ = match t {
+                Some(t) => std::fs::write(f, t.write()),
+                None => std::fs::remove_file(f),
+            };
+        }
+    }
+
+    /// Starts a timer, in place of the one that runs.
+    pub fn start(&self, seconds: u32) {
+        if self.on() {
+            self.quiet();
+            self.set(Some(Countdown::new(seconds.clamp(1, 86400), now())));
+            self.update();
+            self.redraw();
+        }
+    }
+
+    pub fn cancel(&self) {
+        self.quiet();
+        self.set(None);
+        self.open.set(false);
+        self.update();
+        self.redraw();
+    }
+
+    fn hold(&self) {
+        self.set(self.timer.get().map(|t| t.hold(now())));
+        self.update();
+        self.redraw();
+    }
+
+    /// The end of a timer was noticed.
+    fn quiet(&self) {
+        self.ring.set(None);
+        if self.loud.replace(false) {
+            alarm(false);
+        }
+    }
+
+    /// Another second of the timer, or of its ringing.
+    fn second(&self) {
+        if let Some((_, since)) = self.ring.get() {
+            let s = since.elapsed().as_secs();
+            if s >= if self.covered.get() { 10 } else { RINGS } && self.loud.replace(false) {
+                alarm(false);
+            }
+            if s >= STAYS {
+                self.quiet();
+                self.update();
+            } else if s < RINGS && !self.covered.get() {
+                let (mut w, mut h) = self.size.get();
+                (w.v, h.v) = (w.v + 150.0, h.v + 40.0);
+                self.size.set((w, h));
+                self.animate();
+            }
+        } else if let Some(t) = self.timer.get().filter(|t| t.left(now()) == 0) {
+            self.set(None);
+            self.open.set(false);
+            self.ring.set(Some((t.total, Instant::now())));
+            self.loud.set(app().cfg().b("island.sound", true) && alarm(true));
+            self.update();
+        } else if self.counts() {
+            self.redraw();
+        }
+        self.wind();
+    }
+
+    /// True while a timer is in the picture.
+    fn counts(&self) -> bool {
+        !self.covered.get() && matches!(self.now.get(), Timing | Clock | Music | Player)
+    }
+
+    /// Wakes up for the next second, or for the end of the timer while nobody sees it.
+    fn wind(&self) {
+        let ms = match (self.ring.get(), self.timer.get()) {
+            (Some((_, t)), _) => if t.elapsed().as_secs() <= RINGS { 1000 } else { 20_000 },
+            (_, Some(t)) if t.end != 0 => (if self.counts() { t.next(now()) } else { t.left(now()) }) + 3,
+            _ => {
+                let _ = unsafe { KillTimer(Some(self.hwnd), SECOND) };
+                return;
+            }
+        };
+        unsafe { SetTimer(Some(self.hwnd), SECOND, ms.max(10) as u32, None) };
+    }
+
     /// Something about the music changed.
     pub fn media_changed(&self) {
         if self.on() {
@@ -302,7 +512,9 @@ impl Island {
                 }
             }
             None => {
-                self.open.set(false);
+                if old.is_some() {
+                    self.open.set(false);
+                }
                 self.brief.set(self.brief.get().filter(|b| b.0 != Track));
             }
         }
@@ -342,6 +554,9 @@ impl Island {
         if self.now.get() == Player {
             self.look_up(None); // the place in the song, when someone moved it
         }
+        if self.ring.get().is_none() && self.timer.get().is_some_and(|t| t.left(now()) == 0) {
+            self.second(); // it ended while the PC slept
+        }
     }
 
     pub fn power(&self, b: sys::Battery) {
@@ -351,7 +566,7 @@ impl Island {
             self.brief.set(Some((Power, after(3000))));
             self.update();
         }
-        if self.now.get() == Power {
+        if old != b && matches!(self.now.get(), Power | Panel) {
             self.redraw();
         }
     }
@@ -368,8 +583,11 @@ impl Island {
 
     fn want(&self) -> Show {
         let song = self.song.borrow();
-        if self.open.get() && song.is_some() {
-            return Player;
+        if self.ring.get().is_some() {
+            return Ring;
+        }
+        if self.open.get() {
+            return if song.is_some() { Player } else if self.timer.get().is_some() { Clock } else { Panel };
         }
         if let Some((s, _)) = self.brief.get().filter(|b| b.1 > Instant::now()) {
             return s;
@@ -377,6 +595,7 @@ impl Island {
         match song.as_ref() {
             // paused: stays a while, to press play again
             Some(s) if s.playing || self.stopped.get().elapsed() < Duration::from_secs(12) && self.started.elapsed() > Duration::from_secs(13) => Music,
+            _ if self.timer.get().is_some() => Timing,
             _ if app().cfg().b("island.idle", true) => Idle,
             _ => Gone,
         }
@@ -390,7 +609,43 @@ impl Island {
             Music => (184.0, 22.0),
             Track => (self.track_width(), 32.0),
             Volume | Power => (252.0, 32.0),
-            Player => (364.0, if self.song.borrow().as_ref().is_some_and(|s| s.length > 1.0) { 150.0 } else { 122.0 }),
+            Player => (364.0, self.player_height() + if self.timer.get().is_some() { 50.0 } else { 0.0 }),
+            Timing => (if self.timer.get().is_some_and(|t| t.left(now()) > 3_600_000) { 156.0 } else { 136.0 }, 22.0),
+            Clock | Ring => (300.0, 76.0),
+            Panel => (300.0, match (self.battery.get().present, quick().is_empty()) {
+                (true, false) => 104.0,
+                (true, true) => 52.0,
+                _ => 68.0,
+            }),
+        }
+    }
+
+    fn player_height(&self) -> f32 {
+        if self.song.borrow().as_ref().is_some_and(|s| s.length > 1.0) { 150.0 } else { 122.0 }
+    }
+
+    /// The buttons of a state: left, top, right and bottom, with 0 in the middle of the pill and at its top.
+    fn buttons(&self, s: Show) -> Vec<(Hit, D2D_RECT_F)> {
+        let round = |x: f32, y: f32, r: f32| rect(x - r, y - r, x + r, y + r);
+        let half = self.room(s).0 / 2.0;
+        match s {
+            Player => {
+                let y = self.player_height() - 28.0;
+                let mut v: Vec<_> = [Press::Back, Press::Toggle, Press::Next].into_iter().zip([-66.0, 0.0, 66.0]).map(|(p, x)| (Hit::Song(p), round(x, y, 24.0))).collect();
+                if self.timer.get().is_some() {
+                    v.extend([(Hit::Hold, round(half - 73.0, y + 50.0, 15.0)), (Hit::Cancel, round(half - 33.0, y + 50.0, 15.0))]);
+                }
+                v
+            }
+            Clock => vec![(Hit::Hold, round(40.0 - half, 38.0, 22.0)), (Hit::Cancel, round(92.0 - half, 38.0, 22.0))],
+            Ring => vec![(Hit::Silence, round(40.0 - half, 38.0, 22.0)), (Hit::Again, round(92.0 - half, 38.0, 22.0))],
+            Panel => {
+                let (v, gap) = (quick(), 8.0);
+                let (n, top) = (v.len() as f32, if self.battery.get().present { 50.0 } else { 16.0 });
+                let w = (half * 2.0 - 32.0 - gap * (n - 1.0)) / n;
+                v.into_iter().enumerate().map(|(i, s)| (Hit::Start(s), i as f32 * (w + gap) - half + 16.0)).map(|(h, l)| (h, rect(l, top, l + w, top + 38.0))).collect()
+            }
+            _ => vec![],
         }
     }
 
@@ -417,12 +672,18 @@ impl Island {
                 Some(d) => SetTimer(Some(self.hwnd), END, d.as_millis() as u32 + 15, None),
                 None => KillTimer(Some(self.hwnd), END).map_or(0, |_| 0),
             };
-            if self.playing() && matches!(s, Music | Track | Player) && !self.covered.get() {
+            if self.playing() && self.has_bars(s) && !self.covered.get() {
                 SetTimer(Some(self.hwnd), BEAT, 100, None);
             } else {
                 let _ = KillTimer(Some(self.hwnd), BEAT);
             }
         }
+        self.wind();
+    }
+
+    /// In the small pill, the time of a timer takes the place of the bars.
+    fn has_bars(&self, s: Show) -> bool {
+        matches!(s, Track | Player) || s == Music && self.timer.get().is_none()
     }
 
     fn playing(&self) -> bool {
@@ -444,7 +705,7 @@ impl Island {
     fn goal(&self) -> (f32, f32) {
         let (w, h) = self.room(self.now.get());
         // It swells a little under the mouse, to show that it can be pressed.
-        if self.hover.get() && matches!(self.now.get(), Idle | Music) { (w + 10.0, h + 3.0) } else { (w, h) }
+        if self.hover.get() && matches!(self.now.get(), Idle | Music | Timing) { (w + 10.0, h + 3.0) } else { (w, h) }
     }
 
     fn step(&self) {
@@ -540,7 +801,11 @@ impl Island {
             Gone | Idle => {}
             Music => {
                 self.cover_at(rt, song, x + 4.0, mid - 7.5, 15.0, 4.0)?;
-                self.sound(rt, show, x, y, w, h)?;
+                if self.timer.get().is_some() {
+                    self.count(rt, 12.5, 600, x + w - 10.0, y, h)?;
+                } else {
+                    self.sound(rt, show, x, y, w, h)?;
+                }
             }
             Track => {
                 self.cover_at(rt, song, x + 6.0, mid - 10.0, 20.0, 5.0)?;
@@ -569,13 +834,7 @@ impl Island {
             }
             Power => {
                 let b = self.battery.get();
-                let (label, c) = match b {
-                    _ if b.plugged && b.pct >= 99 => ("Charged", [0.20, 0.84, 0.35]),
-                    _ if b.charging => ("Charging", [0.20, 0.84, 0.35]),
-                    _ if b.plugged => ("Plugged In", [0.20, 0.84, 0.35]),
-                    _ if b.pct <= 20 => ("Low Battery", [1.0, 0.27, 0.23]),
-                    _ => ("On Battery", [1.0, 1.0, 1.0]),
-                };
+                let (label, c) = battery_words(b);
                 let c = brush(rt, rgba(c[0], c[1], c[2], 1.0))?;
                 text(rt, &g.font(12.5, 500)?, label, rect(x + 16.0, y, x + 140.0, y + h), &white, Align::Left);
                 text(rt, &g.font(12.5, 600)?, &format!("{}%", b.pct), rect(x + 120.0, y, x + w - 48.0, y + h), &c, Align::Right);
@@ -595,15 +854,111 @@ impl Island {
                     bar(l, cy - 3.0, r, cy + 3.0, &dark);
                     bar(l, cy - 3.0, l + ((r - l) * (at / s.length) as f32).max(6.0), cy + 3.0, &white);
                 }
-                let cy = y + h - 28.0;
+                let cy = y + self.player_height() - 28.0;
                 for (i, (z, n)) in [(Sign::Skip(false), 22.0), (if s.playing { Sign::Pause } else { Sign::Play }, 27.0), (Sign::Skip(true), 22.0)].into_iter().enumerate() {
                     let cx = x + w / 2.0 + (i as f32 - 1.0) * 66.0;
                     let can = [s.back, true, s.next][i];
-                    if self.down.get() == Some([Press::Back, Press::Toggle, Press::Next][i]) {
+                    if self.down.get() == Some(Hit::Song([Press::Back, Press::Toggle, Press::Next][i])) {
                         unsafe { rt.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: cx, Y: cy }, radiusX: 21.0, radiusY: 21.0 }, &brush(rt, rgba(1.0, 1.0, 1.0, 0.16))?) };
                     }
                     sign(rt, z, rect(cx - 20.0, cy - 20.0, cx + 20.0, cy + 20.0), n, if can { &white } else { &dark })?;
                 }
+                if self.timer.get().is_some() {
+                    let t = y + self.player_height();
+                    unsafe { rt.FillRectangle(&rect(x + 18.0, t, x + w - 18.0, t + 1.0), &dark) };
+                    let c = self.orange(rt)?;
+                    sign(rt, Sign::Timer, rect(x + 18.0, t, x + 36.0, t + 44.0), 17.0, &c)?;
+                    text(rt, &g.font(13.0, 500)?, "Timer", rect(x + 44.0, t, x + 100.0, t + 44.0), &grey, Align::Left);
+                    self.count(rt, 19.0, 500, x + w - 104.0, t, 44.0)?;
+                    self.knobs(rt, show, x + w / 2.0, y)?;
+                }
+            }
+            Timing => {
+                sign(rt, Sign::Timer, rect(x + 6.0, y, x + 22.0, y + h), 13.5, &self.orange(rt)?)?;
+                self.count(rt, 12.5, 600, x + w - 10.0, y, h)?;
+            }
+            Clock => {
+                self.knobs(rt, show, x + w / 2.0, y)?;
+                let l = self.count(rt, 32.0, 400, x + w - 22.0, y, h)?;
+                text(rt, &g.font(12.5, 500)?, if self.timer.get().is_some_and(|t| t.end == 0) { "Paused" } else { "Timer" }, rect(x + 118.0, y + 9.0, l - 8.0, y + h), &self.orange(rt)?, Align::Right);
+            }
+            Ring => {
+                self.knobs(rt, show, x + w / 2.0, y)?;
+                let n = self.ring.get().map_or(0, |r| r.0);
+                text(rt, &g.font(16.0, 600)?, "Time Is Up", rect(x + 130.0, y + 17.0, x + w - 14.0, y + 39.0), &white, Align::Left);
+                text(rt, &g.font(12.5, 400)?, &format!("Timer, {}", words(n)), rect(x + 130.0, y + 38.0, x + w - 14.0, y + 57.0), &grey, Align::Left);
+            }
+            Panel => {
+                let b = self.battery.get();
+                if b.present {
+                    let (label, c) = battery_words(b);
+                    let c = brush(rt, rgba(c[0], c[1], c[2], 1.0))?;
+                    let (t, u) = (y + 15.0, y + 37.0);
+                    let f = g.font(12.5, 500)?;
+                    text(rt, &f, label, rect(x + 20.0, t, x + 120.0, u), &white, Align::Left);
+                    if b.left > 0 {
+                        let n = text_width(g, &f, label)?;
+                        text(rt, &g.font(12.0, 400)?, &format!("{}:{:02} left", b.left / 60, b.left % 60), rect(x + 27.0 + n, t, x + 200.0, u), &grey, Align::Left);
+                    }
+                    text(rt, &g.font(12.5, 600)?, &format!("{}%", b.pct), rect(x + 180.0, t, x + w - 50.0, u), &c, Align::Right);
+                    bar::draw_battery(rt, x + w - 44.0, y + 26.0, 1.0, b, &c, true)?;
+                }
+                self.knobs(rt, show, x + w / 2.0, y)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn orange(&self, rt: &ID2D1RenderTarget) -> Result<ID2D1SolidColorBrush> {
+        let a = if self.timer.get().is_some_and(|t| t.end == 0) { 0.60 } else { 1.0 }; // it stands still
+        brush(rt, rgba(ORANGE[0], ORANGE[1], ORANGE[2], a))
+    }
+
+    /// The time that is left, up to `right`. Every digit is as wide as a 0, so nothing moves when a 1 comes. Gives its left end.
+    fn count(&self, rt: &ID2D1RenderTarget, size: f32, weight: i32, right: f32, y: f32, h: f32) -> Result<f32> {
+        let Some(t) = self.timer.get() else { return Ok(right) };
+        let (g, ink) = (&app().gfx, self.orange(rt)?);
+        let f = g.font(size, weight)?;
+        let (wide, thin) = (text_width(g, &f, "0")?, text_width(g, &f, ":")?);
+        let mut x = right;
+        for c in clock(whole(t.left(now()))).chars().rev() {
+            let n = if c == ':' { thin } else { wide };
+            text(rt, &f, c.encode_utf8(&mut [0; 4]), rect(x - n - 6.0, y, x + 6.0, y + h), &ink, Align::Center);
+            x -= n;
+        }
+        Ok(x)
+    }
+
+    /// The buttons that belong to timers. `cx` is the middle of the pill.
+    fn knobs(&self, rt: &ID2D1RenderTarget, show: Show, cx: f32, y: f32) -> Result<()> {
+        let g = &app().gfx;
+        let still = self.timer.get().is_some_and(|t| t.end == 0);
+        for (hit, r) in self.buttons(show) {
+            let r = rect(cx + r.left, y + r.top, cx + r.right, y + r.bottom);
+            let high = r.bottom - r.top;
+            let (z, size, warm) = match hit {
+                Hit::Song(_) => continue,
+                Hit::Hold => (if still { Sign::Play } else { Sign::Pause }, 0.44, true),
+                Hit::Cancel => (Sign::Cross, 0.36, false),
+                Hit::Silence => (Sign::Cross, 0.36, true),
+                Hit::Again => (Sign::Again, 0.44, false),
+                Hit::Start(_) => (Sign::Timer, 0.37, true),
+            };
+            let k = if self.down.get() == Some(hit) { 1.5 } else { 1.0 };
+            let back = if warm { rgba(0.27 * k, 0.17 * k, 0.03 * k, 1.0) } else { rgba(0.20 * k, 0.20 * k, 0.21 * k, 1.0) };
+            let ink = brush(rt, if warm { rgba(ORANGE[0], ORANGE[1], ORANGE[2], 1.0) } else { rgba(1.0, 1.0, 1.0, 1.0) })?;
+            unsafe { rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: high / 2.0, radiusY: high / 2.0 }, &brush(rt, back)?) };
+            if let Hit::Start(s) = hit {
+                let (f, t) = (g.font(13.0, 600)?, words(s));
+                let n = text_width(g, &f, &t)?.ceil() + 1.0;
+                let icon = if r.right - r.left > n + 34.0 { 20.0 } else { 0.0 };
+                let l = (r.left + r.right - n - icon) / 2.0;
+                if icon > 0.0 {
+                    sign(rt, z, rect(l, r.top, l + 14.0, r.bottom), high * size, &ink)?;
+                }
+                text(rt, &f, &t, rect(l + icon - 1.0, r.top, l + icon + n + 1.0, r.bottom), &ink, Align::Center);
+            } else {
+                sign(rt, z, r, high * size, &ink)?;
             }
         }
         Ok(())
@@ -647,7 +1002,7 @@ impl Island {
     /// The next beat: only the bars are drawn anew, and once a second the time in the player.
     fn beat(&self) -> Result<()> {
         let (show, n) = (self.now.get(), self.beats.replace(self.beats.get() + 1));
-        if self.pace.on() || self.covered.get() || !matches!(show, Music | Track | Player) {
+        if self.pace.on() || self.covered.get() || !self.has_bars(show) {
             return Ok(());
         }
         if show == Player && n % 10 == 0 {
@@ -690,12 +1045,27 @@ impl Island {
         Ok(())
     }
 
-    /// The button at a point of the window, while the player is open.
-    fn button(&self, l: LPARAM) -> Option<Press> {
-        let (s, b) = (app().scale, self.body());
-        let (x, y) = ((lo(l) as f32 - W * s / 2.0) / s, (hi(l) as f32 - b.bottom) / s + 28.0);
-        let i = (0..3).find(|i| (x - (*i as f32 - 1.0) * 66.0).hypot(y) < 24.0)?;
-        Some([Press::Back, Press::Toggle, Press::Next][i])
+    /// The button at a point of the window.
+    fn button(&self, l: LPARAM) -> Option<Hit> {
+        let s = app().scale;
+        let (x, y) = ((lo(l) as f32 - W * s / 2.0) / s, (hi(l) as f32 - self.body().top) / s);
+        self.buttons(self.now.get()).into_iter().find(|(_, r)| x >= r.left && x < r.right && y >= r.top && y < r.bottom).map(|b| b.0)
+    }
+
+    /// The menu after a right-click. With music on, this is the way to a new timer.
+    fn context(&self) {
+        let (a, b) = (app(), self.body());
+        let island = |f: fn(&Island)| move || if let Some(i) = app().island.get() { f(i) };
+        let mut v = match self.timer.get() {
+            Some(t) => vec![Item::new(if t.end == 0 { "Resume Timer" } else { "Pause Timer" }, island(Self::hold)), Item::new("Cancel Timer", island(Self::cancel))],
+            None => quick().into_iter().map(|s| Item::new(&format!("Timer, {}", words(s)), move || if let Some(i) = app().island.get() { i.start(s) })).collect(),
+        };
+        if !v.is_empty() {
+            v.push(Item::line());
+        }
+        v.push(Item::new("Dynamic Island Settings...", || settings::open(3)));
+        let (x, y) = ((a.sw as f32 - W * a.scale) / 2.0 + b.left, a.bar.get().map_or(0, |b| b.top()) as f32 + b.bottom + 6.0 * a.scale);
+        let _ = a.menu().show(At::Below(x as i32, y as i32), v);
     }
 
     /// Brings the program that plays to the front.
@@ -709,8 +1079,26 @@ impl Island {
     }
 
     fn click(&self, l: LPARAM) {
+        let hit = self.button(l);
+        match (self.now.get(), hit) {
+            (_, Some(Hit::Song(p))) => return self.look_up(Some(p)),
+            (_, Some(Hit::Start(s))) => return self.start(s), // stays open: now with the buttons for it
+            (_, Some(Hit::Hold)) => return self.hold(),
+            (_, Some(Hit::Cancel)) => return self.cancel(),
+            (Ring, h) => {
+                let n = self.ring.get().map_or(0, |r| r.0);
+                self.quiet();
+                if h == Some(Hit::Again) { self.start(n) } else { self.update() }
+                return;
+            }
+            (Clock | Panel, _) => {
+                self.open.set(false);
+                return self.update();
+            }
+            _ => {}
+        }
         if self.now.get() != Player {
-            if self.song.borrow().is_some() {
+            if self.song.borrow().is_some() || self.timer.get().is_some() || self.battery.get().present || !quick().is_empty() {
                 self.open.set(true);
                 self.look_up(None);
                 self.update();
@@ -724,9 +1112,7 @@ impl Island {
             return;
         }
         let (s, b) = (app().scale, self.body());
-        if let Some(p) = self.button(l) {
-            self.look_up(Some(p));
-        } else if (hi(l) as f32 - b.top) / s < 76.0 {
+        if (hi(l) as f32 - b.top) / s < 76.0 {
             self.open.set(false);
             self.update();
             self.visit();
@@ -737,7 +1123,14 @@ impl Island {
         let (s, b) = (self.song.borrow(), self.body());
         let y = app().bar.get().map_or(0, |b| b.top()) as f32;
         let x = (app().sw - self.surf.borrow().as_ref().map_or(0, |s| s.w)) as f32 / 2.0;
-        let mut t = format!("volume={}\non={}\nshow={:?}\nbody={:.0} {:.0} {:.0} {:.0}\nmoving={}\n", self.volume.get().map_or(0, |v| v.0), self.on(), self.now.get(), b.left + x, b.top + y, b.right + x, b.bottom + y, self.pace.on());
+        let mut t = format!("volume={}\nmuted={}\non={}\nshow={:?}\nbody={:.0} {:.0} {:.0} {:.0}\nmoving={}\nloud={}\n", self.volume.get().map_or(0, |v| v.0), self.volume.get().is_some_and(|v| v.1), self.on(), self.now.get(), b.left + x, b.top + y, b.right + x, b.bottom + y, self.pace.on(), self.loud.get());
+        if let Some(c) = self.timer.get() {
+            t += &format!("timer={}\nleft={}\npaused={}\n", c.total, clock(whole(c.left(now()))), c.end == 0);
+        }
+        for (h, r) in self.buttons(self.now.get()) {
+            let at = |v: f32, w: f32| ((v + w) / 2.0 * app().scale) as i32;
+            t += &format!("button {h:?}={} {}\n", app().sw / 2 + at(r.left, r.right), (b.top + y) as i32 + at(r.top, r.bottom));
+        }
         if let Some(s) = s.as_ref() {
             t += &format!("title={}\nartist={}\napp={}\nplaying={}\nat={:.1}\nlength={:.1}\ncover={}\nback={}\nnext={}\n", s.title, s.artist, s.app, s.playing, self.place(s), s.length, !s.cover.is_empty(), s.back, s.next);
         }
@@ -759,6 +1152,7 @@ impl Win for Island {
                     let _ = self.beat();
                 }
                 END => self.update(),
+                SECOND => self.second(),
                 ASK => {
                     let _ = unsafe { KillTimer(Some(h), ASK) };
                     self.look_up(None);
@@ -789,7 +1183,7 @@ impl Win for Island {
                 }
             }
             WM_LBUTTONDOWN => {
-                self.down.set((self.now.get() == Player).then(|| self.button(l)).flatten());
+                self.down.set(self.button(l));
                 self.redraw();
             }
             WM_LBUTTONUP => {
@@ -797,6 +1191,7 @@ impl Win for Island {
                 self.click(l);
                 self.redraw();
             }
+            WM_RBUTTONUP => self.context(),
             WM_MOUSEWHEEL => sys::change_volume(if (w.0 >> 16) as i16 > 0 { 4 } else { -4 }),
             _ => return None,
         }
@@ -816,6 +1211,37 @@ mod tests {
             top = top.max(s.x);
         }
         assert!(s.rests(100.0) && top > 100.0 && top < 106.0, "{top}");
+    }
+
+    #[test]
+    fn a_timer_counts_whole_seconds_and_can_stand_still() {
+        let t = Countdown::new(300, 1_000_000);
+        let shows = |t: &Countdown, at| clock(whole(t.left(at)));
+        assert_eq!([0, 1, 999, 1000, 1001, 299_999, 300_000, 900_000].map(|m| shows(&t, 1_000_000 + m)), ["5:00", "5:00", "5:00", "4:59", "4:59", "0:01", "0:00", "0:00"]);
+        assert_eq!([0, 1, 999, 1000].map(|m| t.next(1_000_000 + m)), [1000, 999, 1, 1000]);
+        assert_eq!(shows(&t, 1), "5:00"); // the PC's clock was set back
+        let p = t.hold(1_060_500);
+        assert_eq!((p.end, p.left, shows(&p, 9_000_000).as_str()), (0, 239_500, "4:00"));
+        let q = p.hold(2_000_000);
+        assert_eq!((q.end, q.left(2_000_000)), (2_239_500, 239_500));
+    }
+
+    #[test]
+    fn a_timer_is_kept_in_a_file() {
+        for t in [Countdown::new(1500, 77), Countdown::new(60, 5).hold(1000)] {
+            assert_eq!(Countdown::read(&t.write()), Some(t));
+        }
+        for s in ["", "5", "0 1 0", "60 0 0", "60 x 1", "99999999 1 1"] {
+            assert_eq!(Countdown::read(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn quick_timers_are_read_and_named() {
+        assert_eq!(minutes("5 10, 25"), [300, 600, 1500]);
+        assert_eq!(minutes("0 1 2 3 4 5 9999"), [60, 120, 180, 240]);
+        assert!(minutes("").is_empty());
+        assert_eq!([10, 300, 3600, 5400, 90].map(words), ["10 sec", "5 min", "1 h", "1 h 30", "1:30"]);
     }
 
     #[test]

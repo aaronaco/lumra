@@ -32,6 +32,11 @@ pub enum Sign {
     Note,
     /// The Dynamic Island on a screen.
     Island,
+    /// A stopwatch.
+    Timer,
+    Cross,
+    /// Once more: a circle with an arrow.
+    Again,
     /// An empty and a filled drop of glass.
     Drop(bool),
 }
@@ -251,6 +256,20 @@ pub fn sign(rt: &ID2D1RenderTarget, s: Sign, r: D2D_RECT_F, size: f32, ink: &ID2
             unsafe { rt.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(a.X, a.Y, b.X, b.Y), radiusX: 2.8 * p.k, radiusY: 2.8 * p.k }, ink, 1.4 * p.k, None) };
             unsafe { rt.FillRoundedRectangle(&p.pill(4.6, 4.3, 11.4, 6.9), ink) };
         }
+        Sign::Timer => {
+            p.ring(8.0, 9.0, 5.7, 1.7);
+            p.line((6.5, 1.0), (9.5, 1.0), 1.6);
+            p.line((8.0, 1.2), (8.0, 3.2), 1.5);
+            p.line((8.0, 9.0), (10.1, 6.5), 1.6);
+        }
+        Sign::Cross => {
+            p.line((3.4, 3.4), (12.6, 12.6), 2.0);
+            p.line((12.6, 3.4), (3.4, 12.6), 2.0);
+        }
+        Sign::Again => {
+            p.arc(8.0, 8.4, 5.7, 20.0, -265.0, 1.7)?;
+            p.shape((7.6, -0.3), &[To::Line(11.9, 2.7), To::Line(7.6, 5.7)])?;
+        }
         Sign::Drop(full) => {
             p.ring(8.0, 8.0, 6.2, 1.5);
             if full {
@@ -324,7 +343,7 @@ mod tests {
         let g = Gfx::new().unwrap();
         let all = [
             Sign::Wifi, Sign::WifiOff, Sign::Wired, Sign::Control, Sign::Search, Sign::Sound(0), Sign::Sound(1), Sign::Sound(2), Sign::Sound(3),
-            Sign::Bluetooth, Sign::Halves, Sign::Gear, Sign::Dock, Sign::Sun(false), Sign::Sun(true), Sign::Bolt, Sign::Windows, Sign::Lock, Sign::Play, Sign::Pause, Sign::Skip(false), Sign::Skip(true), Sign::Note, Sign::Island, Sign::Drop(false), Sign::Drop(true),
+            Sign::Bluetooth, Sign::Halves, Sign::Gear, Sign::Dock, Sign::Sun(false), Sign::Sun(true), Sign::Bolt, Sign::Windows, Sign::Lock, Sign::Play, Sign::Pause, Sign::Skip(false), Sign::Skip(true), Sign::Note, Sign::Island, Sign::Timer, Sign::Cross, Sign::Again, Sign::Drop(false), Sign::Drop(true),
         ];
         let (w, h) = (all.len() as i32 * 80, 430);
         let s = g
@@ -336,7 +355,7 @@ mod tests {
                     sign(rt, *s, rect(x, 0.0, x + 80.0, 80.0), 56.0, &ink)?;
                     sign(rt, *s, rect(x, 80.0, x + 80.0, 120.0), 19.0, &ink)?;
                 }
-                let b = |pct, plugged| crate::sys::Battery { present: true, pct, plugged, charging: plugged };
+                let b = |pct, plugged| crate::sys::Battery { present: true, pct, plugged, charging: plugged, left: 0 };
                 for (i, b) in [b(100, false), b(100, true), b(64, false), b(64, true), b(35, false), b(12, false), b(3, true)].into_iter().enumerate() {
                     crate::bar::draw_battery(rt, 20.0 + i as f32 * 130.0, 160.0, 3.4, b, &ink, true)?;
                     crate::bar::draw_battery(rt, 20.0 + i as f32 * 130.0, 208.0, 1.25, b, &ink, true)?;

@@ -86,6 +86,8 @@ pub struct Battery {
     pub pct: u8,
     pub plugged: bool,
     pub charging: bool,
+    /// Minutes until it is empty, as Windows thinks. 0 when it does not know, and with the charger.
+    pub left: u32,
 }
 
 pub fn battery() -> Battery {
@@ -98,6 +100,7 @@ pub fn battery() -> Battery {
         pct: s.BatteryLifePercent.min(100),
         plugged: s.ACLineStatus == 1,
         charging: s.BatteryFlag != 255 && s.BatteryFlag & 8 != 0,
+        left: if s.ACLineStatus == 1 || s.BatteryLifeTime == u32::MAX { 0 } else { s.BatteryLifeTime / 60 },
     }
 }
 

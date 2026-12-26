@@ -344,7 +344,10 @@ impl win::Win for Main {
                 23 => if let Some(i) = a.island.get() {
                     // For tests: as if the charger went in (100 and more) or out, with this much in the battery.
                     let n = l.0.clamp(0, 200) as u8;
-                    i.power(sys::Battery { present: true, pct: n % 101, plugged: n > 100, charging: n > 100 });
+                    i.power(sys::Battery { present: true, pct: n % 101, plugged: n > 100, charging: n > 100, left: if n > 100 { 0 } else { n as u32 * 2 } });
+                },
+                24 => if let Some(i) = a.island.get() {
+                    if l.0 > 0 { i.start(l.0 as u32) } else { i.cancel() }
                 },
                 15 => { let _ = bar::ask(l.0 == 0); }
                 16 => { let _ = std::fs::write(cfg::dir().join("ask.txt"), a.ask.get().map_or("open=false\n".into(), |q| q.describe())); }
@@ -536,6 +539,7 @@ fn main() -> Result<()> {
                 "notifications-list" => 21,
                 "island-list" => 22,
                 "island-power" => 23,
+                "timer" => 24, // with a number of seconds, 0 stops it
                 "settings-list" => 0, // goes to the settings window, see below
                 _ => return Ok(()),
             };

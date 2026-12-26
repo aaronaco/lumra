@@ -23,6 +23,8 @@ music = true            # what is playing in any player or browser. Click it for
 volume = true           # the volume while it changes
 power = true            # the charger, and a battery at 20%
 player = ""             # only listen to one program, for example "spotify"
+timers = "5 10 25"      # the quick timers after a click on the empty pill, in minutes, up to four. "" for none
+sound = true            # ring when a timer ends
 
 [dock]
 enabled = true

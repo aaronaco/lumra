@@ -158,6 +158,16 @@ static PAGES: [Page; 7] = [
                 Row { key: "island.volume", label: "Volume changes", note: "", kind: Switch(true), needs: "island.enabled" },
                 Row { key: "island.power", label: "Charger and low battery", note: "", kind: Switch(true), needs: "island.enabled" },
             ],
+            &[
+                Row {
+                    key: "island.timers",
+                    label: "Quick timers",
+                    note: "Click the empty island for them",
+                    kind: Pick("5 10 25", &[("5 10 25", "5, 10, 25 minutes"), ("1 5 15", "1, 5, 15 minutes"), ("15 30 60", "15, 30, 60 minutes"), ("", "None")]),
+                    needs: "island.enabled",
+                },
+                Row { key: "island.sound", label: "Ring when a timer ends", note: "", kind: Switch(true), needs: "island.enabled" },
+            ],
         ],
     },
     Page {
