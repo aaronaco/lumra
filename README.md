@@ -24,3 +24,16 @@ One part is not documented by Microsoft: the PIN part only works with a kind of 
 
 `vm/vm.sh` has the controls for the test VM, `vm/all.sh` runs the tests: right and wrong PIN and password, three wrong
 ones, Esc, clicks, and crashes on purpose. All of them press keys only inside the VM.
+
+## State on 26 December 2026
+
+In the test VM (Windows 11 build 26300, a local account): a right PIN, a wrong and then a right one, and the same with a
+password unlock it. Three wrong ones, Esc, a click on the bottom line, two crashes at the start and two while signing in
+all lead to Windows' own sign-in. After signing out or a restart the page does not come, because nobody is signed in.
+With the policy `NoLockScreen` Win+L goes straight to the page, without Windows' clock picture before it.
+
+Not tested: a Microsoft account, a PIN kept in the PC's security chip (TPM), another screen plugged in while locked,
+face or fingerprint, and an update of Windows.
+
+Before this could go on a real PC, everything has to move from `C:\mac-signin` to `C:\Program Files`. The sign-in screen
+has all rights, so nobody but an administrator may be able to change the files it loads.
