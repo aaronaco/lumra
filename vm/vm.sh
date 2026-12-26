@@ -28,3 +28,7 @@ state() { "$V" showvminfo $N --machinereadable | grep '^VMState=' | tr -d '\r'; 
 # Only while the VM is off: taking one of the running VM hung it.
 snap() { state | grep -q poweroff || { echo "switch the VM off first"; return 1; }; "$V" snapshot $N take "$1" 2>&1 | tail -1; }
 off() { "$V" guestcontrol $N run --username tester --passwordfile "$W\\password.txt" --timeout 30000 --exe 'C:\Windows\System32\shutdown.exe' -- /s /t 0; for i in $(seq 45); do state | grep -q poweroff && return 0; sleep 2; done; return 1; }
+# Puts a new add-on in, also while the sign-in screen still has the old one open.
+newdll() { gcmd 'del C:\mac-signin\old-*.dll 2>nul & move C:\mac-signin\mac_signin.dll C:\mac-signin\old-%random%.dll & del C:\mac-signin\tries.txt 2>nul' >/dev/null; put 'D:\codes\mac-signin\target\release\mac_signin.dll' 'C:\mac-signin' 2>&1 | grep -i error; }
+# Whether the VM is unlocked right now.
+open() { ! gcmd 'tasklist' | grep -qi logonui; }

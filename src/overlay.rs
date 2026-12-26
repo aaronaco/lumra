@@ -16,6 +16,8 @@ static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static STARTED: AtomicBool = AtomicBool::new(false);
 /// Enter was pressed and Windows has not asked for it yet.
 pub static SEND: AtomicBool = AtomicBool::new(false);
+/// Esc was pressed: until this sign-in screen ends, only Windows' own is there.
+pub static AWAY: AtomicBool = AtomicBool::new(false);
 /// Tells Windows to ask our provider again.
 static ASK: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);
 
@@ -44,7 +46,7 @@ pub fn note(s: &str) {
 }
 
 pub fn show(owner: HWND) {
-    if STARTED.swap(true, SeqCst) {
+    if AWAY.load(SeqCst) || STARTED.swap(true, SeqCst) {
         return;
     }
     let owner = owner.0 as isize;
@@ -110,6 +112,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     27 => {
                         log("Esc: back to Windows' own sign-in");
                         wipe(&mut TYPED.lock().unwrap());
+                        AWAY.store(true, SeqCst);
+                        if let Some(f) = &*ASK.lock().unwrap() {
+                            f();
+                        }
                         let _ = DestroyWindow(h);
                     }
                     8 => drop(TYPED.lock().unwrap().pop()),

@@ -80,7 +80,7 @@ impl ICredentialProvider_Impl for Provider_Impl {
             let p: Result<ICredentialProvider> = unsafe { CoCreateInstance(&PIN, None, CLSCTX_INPROC_SERVER) };
             let p = self.did("Windows' PIN part", p)?;
             self.did("  its scenario", unsafe { p.SetUsageScenario(why, flags) })?;
-            s.inner = Some(Inner { provider: p, field: 0 });
+            s.inner = Some(Inner { provider: p, field: u32::MAX });
         }
         Ok(())
     }
@@ -134,7 +134,8 @@ impl ICredentialProvider_Impl for Provider_Impl {
     fn GetCredentialCount(&self, count: *mut u32, first: *mut u32, now: *mut BOOL) -> Result<()> {
         let send = overlay::SEND.load(SeqCst);
         unsafe {
-            *count = self.s.borrow().user.is_some() as u32;
+            // After Esc our entry has to go too: it has no box to type in, and Windows may choose it.
+            *count = (self.s.borrow().user.is_some() && !overlay::AWAY.load(SeqCst)) as u32;
             *first = if send { 0 } else { u32::MAX };
             *now = send.into();
             log(format!("how many: {}, sign in now: {send}", *count));
@@ -159,7 +160,8 @@ impl ICredentialProvider_Impl for Provider_Impl {
                         let d = i.provider.GetFieldDescriptorAt(f)?;
                         let (kind, label) = ((*d).cpft, take((*d).pszLabel));
                         log(format!("  field {f}: kind {} \"{label}\"", kind.0));
-                        if kind == CPFT_PASSWORD_TEXT {
+                        // The first one is the PIN. The later ones are for a new PIN and a new password.
+                        if kind == CPFT_PASSWORD_TEXT && i.field == u32::MAX {
                             i.field = (*d).dwFieldID;
                         }
                         CoTaskMemFree(Some(d.cast()));
@@ -194,7 +196,7 @@ impl ICredentialProviderSetUserArray_Impl for Provider_Impl {
 }
 
 /// Listens to Windows' PIN part. What it wants to show does not matter to us, except its messages.
-#[implement(ICredentialProviderCredentialEvents)]
+#[implement(ICredentialProviderCredentialEvents2)]
 struct Quiet(Option<ICredentialProviderCredentialEvents>);
 
 impl ICredentialProviderCredentialEvents_Impl for Quiet_Impl {
@@ -232,6 +234,50 @@ impl ICredentialProviderCredentialEvents_Impl for Quiet_Impl {
     }
 }
 
+/// A kind of listener that only Windows knows. Its PIN part does not work without it.
+const INSIDE: GUID = GUID::from_u128(0xc4a56475_d6f5_43e3_80ae_1aa99833cc05);
+thread_local! {
+    /// Windows' own listener, which knows that kind.
+    static WINDOWS: RefCell<Option<ICredentialProviderCredentialEvents>> = const { RefCell::new(None) };
+}
+
+/// Writes down which kinds of listener Windows' PIN part asks ours for. Only our own object is changed.
+unsafe fn spy(q: &ICredentialProviderCredentialEvents2) {
+    static REAL: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    unsafe extern "system" fn ask(this: *mut std::ffi::c_void, iid: *const GUID, out: *mut *mut std::ffi::c_void) -> HRESULT {
+        type Ask = unsafe extern "system" fn(*mut std::ffi::c_void, *const GUID, *mut *mut std::ffi::c_void) -> HRESULT;
+        unsafe {
+            let mut r = std::mem::transmute::<usize, Ask>(*REAL.get().unwrap())(this, iid, out);
+            let ours = r;
+            if *iid == INSIDE {
+                r = WINDOWS.with_borrow(|w| w.as_ref().map_or(r, |w| w.query(iid, out)));
+            }
+            log(format!("    it asks our listener for {:?}: {:08x}, then {:08x}", *iid, ours.0, r.0));
+            r
+        }
+    }
+    unsafe {
+        let at = q.as_raw() as *mut *const usize;
+        const N: usize = size_of::<ICredentialProviderCredentialEvents2_Vtbl>() / size_of::<usize>();
+        let mut table = *(*at as *const [usize; N]);
+        let _ = REAL.set(table[0]);
+        table[0] = ask as *const () as usize;
+        *at = Box::leak(Box::new(table)).as_ptr();
+    }
+}
+
+impl ICredentialProviderCredentialEvents2_Impl for Quiet_Impl {
+    fn BeginFieldUpdates(&self) -> Result<()> {
+        Ok(())
+    }
+    fn EndFieldUpdates(&self) -> Result<()> {
+        Ok(())
+    }
+    fn SetFieldOptions(&self, _: Ref<ICredentialProviderCredential>, _: u32, _: CREDENTIAL_PROVIDER_CREDENTIAL_FIELD_OPTIONS) -> Result<()> {
+        Ok(())
+    }
+}
+
 #[implement(ICredentialProviderCredential2)]
 struct Card {
     sid: String,
@@ -253,7 +299,9 @@ impl ICredentialProviderCredential_Impl for Card_Impl {
         let owner = e.as_ref().map(|e| unsafe { e.OnCreatingWindow() });
         log(format!("our way to sign in is listened to, its window: {:?}", owner.as_ref().map(|o| o.as_ref().map(|h| !h.is_invalid()).map_err(|e| e.code()))));
         if let Some((c, _)) = &self.inner {
-            let q: ICredentialProviderCredentialEvents = Quiet(e.clone()).into();
+            let q: ICredentialProviderCredentialEvents2 = Quiet(e.clone()).into(); // it wants the newer kind
+            WINDOWS.replace(e.clone());
+            unsafe { spy(&q) };
             log(format!("  its own: {:?}", unsafe { c.Advise(&q) }.map_err(|e| e.code())));
         }
         *self.listener.borrow_mut() = e;
@@ -265,6 +313,7 @@ impl ICredentialProviderCredential_Impl for Card_Impl {
     fn UnAdvise(&self) -> Result<()> {
         log("our way to sign in is let go");
         self.listener.borrow_mut().take();
+        WINDOWS.take();
         if let Some((c, _)) = &self.inner {
             let _ = unsafe { c.UnAdvise() };
         }
@@ -340,6 +389,7 @@ impl ICredentialProviderCredential_Impl for Card_Impl {
         let r = unsafe {
             match &self.inner {
                 Some((c, field)) => {
+                    log(format!("  its own is chosen: {:?}", c.SetSelected().map_err(|e| e.code())));
                     let a = c.SetStringValue(*field, PCWSTR(typed.as_ptr()));
                     log(format!("  the PIN part takes it: {:?}", a.as_ref().map_err(|e| e.code())));
                     let r = a.and_then(|_| c.GetSerialization(answer, out, text, icon));
@@ -353,6 +403,9 @@ impl ICredentialProviderCredential_Impl for Card_Impl {
             }
         };
         overlay::wipe(&mut typed);
+        if r.is_err() || unsafe { *answer } != CPGSR_RETURN_CREDENTIAL_FINISHED {
+            overlay::note("Try again");
+        }
         log(format!("handed over: {:?}", r.as_ref().map_err(|e| e.code())));
         r
     }
