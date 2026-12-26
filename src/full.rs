@@ -3,7 +3,11 @@
 use crate::app::app;
 use std::cell::Cell;
 use windows::{
-    Win32::{Foundation::*, Graphics::Dwm::*, UI::WindowsAndMessaging::*},
+    Win32::{
+        Foundation::*,
+        Graphics::Dwm::*,
+        UI::{Shell::*, WindowsAndMessaging::*},
+    },
     core::*,
 };
 
@@ -66,6 +70,16 @@ fn windows() -> Vec<Seen> {
     let mut v: Vec<Seen> = vec![];
     let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut v as *mut _ as isize)) };
     v
+}
+
+/// True while a game has the display for itself ("exclusive" full screen), so that no other window can be seen.
+pub fn owned() -> bool {
+    unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN)
+}
+
+/// A full-screen app is in front.
+pub fn on() -> bool {
+    IS.get() || owned()
 }
 
 /// Windows says that a full-screen app came or went.

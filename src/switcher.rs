@@ -6,7 +6,8 @@
 //!   passed on untouched. No key is ever stored, logged or sent anywhere, only the time of the last call is kept.
 //! - It has a thread of its own that does nothing else, so our drawing can never slow down typing.
 //! - Alt itself is always passed on, so it cannot get stuck. See `MASK` for the menu bar that would open without it.
-//! - In front of a full-screen app and with `enabled = false` there is no hook at all, and Windows' own Alt+Tab is back.
+//! - With `enabled = false`, and in front of a full-screen app unless `fullscreen = true`, there is no hook at all and
+//!   Windows' own Alt+Tab is back.
 //!
 //! Windows does not show keys to the hook while a program that runs as administrator is in front.
 use crate::{
@@ -282,7 +283,8 @@ thread_local!(static DESK: Desk = Desk::default());
 /// Sets or removes the hook, as the settings say.
 pub fn apply() {
     DESK.with(|d| {
-        let want = app().cfg().b("switcher.enabled", true) && !d.covered.get();
+        let c = app().cfg();
+        let want = c.b("switcher.enabled", true) && (!d.covered.get() || c.b("switcher.fullscreen", false));
         if !want {
             end(d);
         }
@@ -374,7 +376,7 @@ pub fn key(w: WPARAM, l: LPARAM) {
             }
             s.go(s.sel.get());
         }
-        Act::Cancel => s.close(),
+        Act::Cancel => s.cancel(),
         Act::Quit => s.each(|h| {
             let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }),
@@ -463,6 +465,7 @@ struct Switcher {
     open: Cell<bool>,        // from the first Tab until Alt is released
     mouse: Cell<(i32, i32)>, // where it was last seen on the screen
     lost: Cell<bool>,        // Alt is up and nobody said so
+    left: Cell<Option<HWND>>, // the game we took the screen from, to go back to
     old: Cell<HWND>,         // in front before the switch
     new: Cell<HWND>,         // and the one we wanted there
 }
@@ -482,6 +485,7 @@ impl Switcher {
             open: Default::default(),
             mouse: Default::default(),
             lost: Default::default(),
+            left: Default::default(),
             old: Default::default(),
             new: Default::default(),
         });
@@ -527,10 +531,34 @@ impl Switcher {
                     if down(VK_MENU) {
                         mask(); // chosen with the mouse: the window we leave must not remember a lone Alt either
                     }
-                    (self.old.set(front), self.new.set(h));
-                    bring(h);
-                    SetTimer(Some(self.hwnd), RETRY, 120, None);
+                    self.bring(front, h);
                 }
+            }
+        }
+    }
+
+    fn bring(&self, front: HWND, h: HWND) {
+        (self.old.set(front), self.new.set(h));
+        bring(h);
+        unsafe { SetTimer(Some(self.hwnd), RETRY, 120, None) };
+    }
+
+    fn cancel(&self) {
+        let left = self.left.take();
+        self.close();
+        if let Some(game) = left {
+            self.bring(unsafe { GetForegroundWindow() }, game);
+        }
+    }
+
+    /// A game in true full screen owns the display, and nothing can be shown above it until another window is in front.
+    /// Windows' own Alt+Tab goes in front as well.
+    fn uncover(&self) {
+        if crate::full::owned() {
+            unsafe {
+                self.left.set(Some(GetForegroundWindow()));
+                nudge();
+                let _ = SetForegroundWindow(self.hwnd);
             }
         }
     }
@@ -546,6 +574,7 @@ impl Switcher {
 
     fn close(&self) {
         if self.open.replace(false) {
+            self.left.set(None);
             unsafe {
                 let _ = KillTimer(Some(self.hwnd), SHOW);
                 let _ = KillTimer(Some(self.hwnd), WATCH);
@@ -579,6 +608,7 @@ impl Switcher {
                 let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
         }
+        self.uncover();
         Ok(())
     }
 
@@ -680,9 +710,13 @@ impl Switcher {
 
 /// Windows lets only the program with the last input choose the front window. Our hook sees keys but does not count as
 /// having got them, so an empty mouse input of our own comes first. PowerToys does the same to switch from its hook.
+fn nudge() {
+    unsafe { SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32) };
+}
+
 fn bring(h: HWND) {
+    nudge();
     unsafe {
-        SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32);
         apps::activate(h);
         let p = GetLastActivePopup(h); // an open question of that program, which blocks its window
         if p != h && IsWindowVisible(p).as_bool() && IsWindowEnabled(p).as_bool() {

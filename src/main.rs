@@ -39,6 +39,7 @@ use windows::{
 
 const TICK: usize = 1;
 const SETTLE: usize = 2;
+const RESIZE: usize = 3;
 const CATALOG: u32 = WM_APP + 1;
 pub const REFRESH: u32 = WM_APP + 3;
 pub const RADIOS: u32 = WM_APP + 4;
@@ -99,6 +100,26 @@ struct Main {
     hook: u32,
     explorer: u32,
     plugged: Cell<bool>,
+    resized: Cell<bool>, // the screen has another size than we were made for
+}
+
+impl Main {
+    /// Starts again when the screen has a new size, but not for a game: that may run at a size of its own, and gives the
+    /// old one back. The changes come in any order, so only a size that stays counts.
+    fn resized(&self, h: HWND, sure: bool) {
+        let a = app();
+        let now = unsafe { GetSystemMetrics(SM_CXSCREEN) != a.sw || GetSystemMetrics(SM_CYSCREEN) != a.sh };
+        if now && !full::on() {
+            if sure {
+                restart();
+            } else {
+                unsafe { SetTimer(Some(h), RESIZE, 800, None) };
+            }
+        }
+        if self.resized.replace(now) && !now {
+            relayout(); // Windows may have moved the bar and the dock
+        }
+    }
 }
 
 fn refresh() {
@@ -144,6 +165,7 @@ impl win::Win for Main {
                 a.note_active(unsafe { GetForegroundWindow() });
                 switcher::check();
                 full::check();
+                self.resized(h, false);
                 if cfg::stamp() != a.cfg().stamp {
                     apply_settings();
                 }
@@ -158,7 +180,10 @@ impl win::Win for Main {
                     taskbar::keep_hidden();
                 }
             }
-            WM_DISPLAYCHANGE if unsafe { GetSystemMetrics(SM_CXSCREEN) != a.sw || GetSystemMetrics(SM_CYSCREEN) != a.sh } => restart(),
+            WM_TIMER if w.0 == RESIZE => {
+                let _ = unsafe { KillTimer(Some(h), RESIZE) };
+                self.resized(h, true);
+            }
             WM_ENDSESSION if w.0 != 0 => taskbar::restore(), // Windows is shutting down
             WM_TIMER if w.0 == SETTLE => {
                 unsafe {
@@ -222,6 +247,7 @@ impl win::Win for Main {
                 refresh();
             }
             WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_THEMECHANGED => {
+                self.resized(h, false);
                 if let Some(b) = a.bar.get() {
                     b.pick_ink();
                 }
@@ -299,6 +325,7 @@ fn run() -> Result<i32> {
             hook: RegisterWindowMessageW(w!("SHELLHOOK")),
             explorer: RegisterWindowMessageW(w!("TaskbarCreated")),
             plugged: Cell::new(sys::battery().plugged),
+            resized: Default::default(),
         });
         win::attach(main, m);
         let a = app::install(App {

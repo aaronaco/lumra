@@ -28,6 +28,7 @@ hide_windows_taskbar = true
 
 [switcher]
 enabled = true          # Alt+Tab as on a Mac, one icon per app. false gives Windows' own Alt+Tab back
+fullscreen = false      # true = also in full-screen apps and games. Anti-cheat programs may not like the keyboard hook it needs
 
 [search]
 enabled = true

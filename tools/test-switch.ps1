@@ -19,7 +19,9 @@ Add-Type -Namespace T -Name W -MemberDefinition @"
 [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int k);
 [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
 [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
-public struct R { public int L, T, Rr, B; }
+[DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(P p);
+[DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
+public struct R { public int L, T, Rr, B; } public struct P { public int X, Y; }
 "@
 # A small window with a real menu bar. It writes into its title when it gets a Tab or when its menu opens, and closes itself after a minute.
 $code = @'
@@ -59,6 +61,7 @@ function Wait-For($what, $ms = 1500) { $t = [Diagnostics.Stopwatch]::StartNew();
 function Desk { $p = [uint32]0; [void][T.W]::GetWindowThreadProcessId([T.W]::FindWindow('MacShellWindow', 'mac-shell main'), [ref]$p); $p }
 function Front { [T.W]::GetForegroundWindow() }
 function Strip { [T.W]::FindWindow('MacShellWindow', 'mac-shell switcher') }
+function Bar-On-Top { ([T.W]::GetWindowLong([T.W]::FindWindow('MacShellWindow', 'mac-shell bar'), -20) -band 8) -ne 0 }
 function Shown { [T.W]::IsWindowVisible((Strip)) }
 function Title($h) { $s = [Text.StringBuilder]::new(200); [void][T.W]::GetWindowText($h, $s, 200); "$s" }
 function Send($k, $up) { [T.W]::keybd_event($k, 0, [uint32]([int]($k -in $LEFT, $RIGHT) + 2 * [int]$up), [UIntPtr]::Zero); Start-Sleep -Milliseconds 15 }
@@ -148,6 +151,15 @@ try {
     Tap; Check 'and works again' (In-Front $three)
     [void][T.W]::PostMessage($three, 0x8002, [IntPtr]0, [IntPtr]0); $off = Hook-Is 'off'; [void][T.W]::PostMessage($three, 0x8002, [IntPtr]0, [IntPtr]0)
     Check 'a full-screen app gets Windows'' own Alt+Tab' ($off -and (Hook-Is 'on'))
+    # The same with the setting for full-screen apps switched on
+    $config.Replace('fullscreen = false', 'fullscreen = true') | Set-Content "$dir\config.toml"; Start-Sleep -Milliseconds 2600; Bring $twoB; Bring $three
+    [void][T.W]::PostMessage($three, 0x8002, [IntPtr]0, [IntPtr]0); $away = Wait-For { -not (Bar-On-Top) } 4500; Start-Sleep -Milliseconds 300
+    Check 'with fullscreen = true the hook stays, and the menu bar still makes way' ($away -and (State).hook -eq 'on') "bar away: $away"
+    Hold; $s = Selected; $at = [T.W]::WindowFromPoint((New-Object T.W+P -Property @{ X = $s.rows[[int]$s.selected].x; Y = $s.rows[[int]$s.selected].y }))
+    Check 'the strip shows above the full-screen window' ((Shown) -and $at -eq (Strip) -and (Front) -eq $three)
+    Press $ESC; Let-Go; Start-Sleep -Milliseconds 150; Check 'Escape stays in it' ((Front) -eq $three)
+    Tap; $ok = In-Front $twoB; Start-Sleep -Milliseconds 300; Tap; Check 'a quick tap leaves it and comes back' ($ok -and (In-Front $three))
+    [void][T.W]::PostMessage($three, 0x8002, [IntPtr]0, [IntPtr]0); [void](Wait-For { Bar-On-Top } 4500); $config | Set-Content "$dir\config.toml"; Start-Sleep -Milliseconds 2600
     $config.Replace('enabled = true          # Alt+Tab', 'enabled = false         # Alt+Tab') | Set-Content "$dir\config.toml"; $off = Hook-Is 'off'
     $config | Set-Content "$dir\config.toml"; Check 'the setting works at once, both ways' ($off -and (Hook-Is 'on'))
     Bring $twoB; Bring $three; Tap; Check 'and switches afterwards' (In-Front $twoB)

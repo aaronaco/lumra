@@ -70,13 +70,13 @@ If mac-shell crashes, a tiny guard process brings the Windows taskbar back and s
 - Windows running as administrator cannot be minimised or closed from the dock.
 - The banners that pop up when a notification arrives, and the lock screen, are still Windows' own. Clicking a notification in Notification Center opens the app, not the exact message. Quick replies and Focus are only in Windows' own panel.
 - The dock and the menu bar make way for full-screen apps. Recording the screen, for example with Snipping Tool, does not count as one, so they stay.
-- In full-screen apps, and while a program running as administrator is in front, Windows' own Alt+Tab appears.
+- While a program running as administrator is in front, Windows' own Alt+Tab appears. In full-screen apps and games it does too, unless `fullscreen = true` is set under `[switcher]`. That keeps the keyboard hook running during games, and no maker of anti-cheat software has said whether that is fine.
 - Control Center changes the brightness of the built-in screen only. The choice of a Wi-Fi network and passwords stay in Windows' own list.
 
 ## Privacy
 
 - mac-shell sends nothing over the internet. A web search opens in your browser.
-- Alt+Tab needs a keyboard hook. It only reacts to Alt+Tab and the keys used while switching, and never stores a key or passes it on.
+- Alt+Tab needs a keyboard hook. It only reacts to Alt+Tab and the keys used while switching, and never stores a key or passes it on. While switching it also sends one unused key and one empty mouse movement, so that menus stay closed and Windows allows the switch.
 - Notifications are read only while Notification Center is open and are not saved.
 
 ## Tests
