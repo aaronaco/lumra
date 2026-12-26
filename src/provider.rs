@@ -1,5 +1,5 @@
 //! What Windows talks to: one way to sign in for the user who is already signed in.
-use crate::{CLSID, PIN, log, mode, overlay, someone_is_signed_in};
+use crate::{CLSID, PIN, log, may_try, mode, overlay, someone_is_signed_in};
 use std::{
     cell::RefCell,
     sync::atomic::Ordering::SeqCst,
@@ -67,7 +67,7 @@ impl ICredentialProvider_Impl for Provider_Impl {
     fn SetUsageScenario(&self, why: CREDENTIAL_PROVIDER_USAGE_SCENARIO, flags: u32) -> Result<()> {
         let signed_in = someone_is_signed_in();
         log(format!("--- asked for {}, someone is signed in: {signed_in}, mode {}", why.0, mode()));
-        if !(why == CPUS_UNLOCK_WORKSTATION || why == CPUS_LOGON && signed_in) || mode().is_empty() {
+        if !(why == CPUS_UNLOCK_WORKSTATION || why == CPUS_LOGON && signed_in) || mode().is_empty() || !may_try() {
             return Err(E_NOTIMPL.into()); // Windows goes on without us
         }
         if mode() == "crash" {

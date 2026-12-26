@@ -128,6 +128,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             WM_TIMER if w.0 == 2 => {
                 let _ = KillTimer(Some(h), 2);
+                crate::lived();
                 list();
                 LRESULT(0)
             }
@@ -191,10 +192,11 @@ unsafe fn paint(h: HWND) {
         SetTextColor(dc, COLORREF(0xFFFFFF));
         let f = CreateFontW(48, 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, w!("Segoe UI"));
         let old = SelectObject(dc, f.into());
+        // Not DrawTextW: that crashed the sign-in screen, in user32.dll.
+        SetTextAlign(dc, TA_CENTER);
         let line = |s: &str, y: i32| {
-            let mut t: Vec<u16> = s.encode_utf16().collect();
-            let mut at = RECT { top: y, bottom: y + 80, ..r };
-            DrawTextW(dc, &mut t, &mut at, DT_CENTER | DT_SINGLELINE | DT_NOPREFIX);
+            let t: Vec<u16> = s.encode_utf16().collect();
+            let _ = TextOutW(dc, r.right / 2, y, &t);
         };
         line("mac-signin test", r.bottom / 4);
         line(&"\u{2022}".repeat(TYPED.lock().unwrap().len()), r.bottom * 3 / 4);

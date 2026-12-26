@@ -48,6 +48,18 @@ pub fn mode() -> String {
     setting("mode.txt")
 }
 
+/// Windows starts a crashed sign-in screen again, with us in it, so a mistake of ours could lock somebody out. Each start
+/// is counted here until our screen has lived for two seconds. After two starts that did not, we stay away.
+const TRIES: &str = "C:\\mac-signin\\tries.txt";
+pub fn may_try() -> bool {
+    let n: u32 = setting("tries.txt").parse().unwrap_or(0);
+    // Without a way to count there is no way to stop, so then we stay away too.
+    n < 2 && std::fs::write(TRIES, (n + 1).to_string()).is_ok()
+}
+pub fn lived() {
+    let _ = std::fs::remove_file(TRIES);
+}
+
 /// Whether somebody is signed in behind this sign-in screen. Windows says "sign in" for unlocking too, so it does not tell us.
 pub fn someone_is_signed_in() -> bool {
     unsafe {
