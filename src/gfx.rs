@@ -203,6 +203,15 @@ impl Surface {
         }
     }
 
+    #[cfg(test)]
+    #[allow(dead_code)] // the sign-in page, which shares this file, looks at them
+    pub fn pixels(&self) -> &[u32] {
+        unsafe {
+            let _ = GdiFlush();
+            std::slice::from_raw_parts(self.bits, (self.w * self.h) as usize)
+        }
+    }
+
     /// The same pixels for copying finished pictures, which is much faster than drawing shapes.
     pub fn canvas(&self) -> Canvas<'_> {
         unsafe {
