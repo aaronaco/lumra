@@ -5,7 +5,7 @@ set -e
 V="/c/Program Files/Oracle/VirtualBox/VBoxManage.exe"; N=mac-signin; D='D:\VMs\mac-signin'
 "$V" createvm --name $N --ostype Windows11_64 --basefolder "$D" --register
 # No network: Windows cannot fetch updates in the background, and nothing gets in or out.
-"$V" modifyvm $N --memory 6144 --cpus 4 --firmware efi64 --tpm-type 2.0 --graphicscontroller vboxsvga --vram 128 \
+"$V" modifyvm $N --memory 6144 --cpus 2 --firmware efi64 --tpm-type 2.0 --graphicscontroller vboxsvga --vram 128 \
   --nic1 none --audio-enabled off --usb-xhci on --mouse usbtablet --clipboard-mode disabled --drag-and-drop disabled --rtc-use-utc on
 # No "--discard on" for the disk: with it, freeing space hung for minutes and stopped all writing (VirtualBox 7.2.6).
 "$V" createmedium disk --filename "$D\\disk.vdi" --size 65536 --variant Standard
