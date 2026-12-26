@@ -10,7 +10,7 @@ use crate::{
     icons::{self, APPS, BIN, Icons},
     menu::{At, Item},
     pace::Pace,
-    taskbar, trace,
+    sys, taskbar, trace,
     win::*,
 };
 use std::{
@@ -64,6 +64,7 @@ pub struct Dock {
     visible: Cell<bool>, // the windows are on
     boxes: RefCell<Vec<(f32, f32)>>,
     bounce: RefCell<HashMap<String, Instant>>,
+    bin: Cell<bool>, // the bin is drawn with something in it
     last: Cell<Instant>,
     covered: Cell<bool>, // a full-screen app is in front
     row: RefCell<Vec<Spot>>, // where the icons rest, then the dividers and ends, see `rest`
@@ -305,6 +306,7 @@ impl Dock {
             visible: Default::default(),
             boxes: Default::default(),
             bounce: Default::default(),
+            bin: sys::bin_full().into(),
             last: Cell::new(Instant::now()),
             covered: Default::default(),
             high: Default::default(),
@@ -320,6 +322,11 @@ impl Dock {
 
     fn size(&self) -> Size {
         Size::of(self.tiles.borrow().len())
+    }
+
+    /// Shows the glass as clear as the slider says.
+    pub fn retint(&self) {
+        let _ = app().tint_dock(&self.glass);
     }
 
     fn autohide(&self) -> bool {
@@ -343,12 +350,22 @@ impl Dock {
         *self.art.borrow_mut() = None;
         *self.surf.borrow_mut() = None; // made again by reload, in the right size
         self.glass.place(0, a.sh - z.height() as i32, a.sw, z.height().ceil() as i32, a.corner())?;
-        a.tint(&self.glass, 0.55)?;
+        a.tint_dock(&self.glass)?;
         self.reload()?;
         self.cover(self.covered.get());
         self.stay(); // a dock that should hide now slides away in a moment
         self.animate();
         Ok(())
+    }
+
+    /// Called every two seconds: the bin may have been filled or emptied.
+    pub fn look_at_bin(&self) {
+        let full = sys::bin_full();
+        if self.bin.replace(full) != full {
+            let z = self.size();
+            self.icons.redo(BIN, (z.icon * z.mag).ceil() as i32);
+            let _ = self.render();
+        }
     }
 
     pub fn cover(&self, on: bool) {
@@ -370,9 +387,15 @@ impl Dock {
         self.glass.show(on);
         unsafe {
             let _ = ShowWindow(self.hwnd, if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
-            for h in [self.edge.hwnd, self.glass.hwnd, self.hwnd].into_iter().filter(|_| on) {
-                let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            }
+        }
+        self.raise();
+    }
+
+    /// Puts the dock on top again. Called whenever windows changed: Windows often goes on showing the old picture in the
+    /// glass until the glass changes its place among the windows. Here it goes below the edge and back up.
+    pub fn raise(&self) {
+        if self.visible.get() {
+            stack(&[self.hwnd, self.glass.hwnd, self.edge.hwnd]);
         }
     }
 

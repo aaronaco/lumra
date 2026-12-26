@@ -1,11 +1,13 @@
-//! The search window: a glass pill that grows into a result list, or into a grid of all apps.
+//! The search window: a dark glass pill that grows into a result list, or a grid of all apps.
 use crate::{
-    app::app,
+    app::{App, app},
     apps,
     find::{self, Found},
     gfx::*,
     glass::Glass,
     icons::{self, Icons},
+    signs::{Sign, sign},
+    sys,
     win::*,
 };
 use std::{
@@ -26,6 +28,7 @@ use windows_numerics::Matrix3x2;
 
 const FILES: u32 = WM_APP + 2;
 const COLS: usize = 7;
+const TOP: f32 = 0.122; // of the height of the screen, measured on Apple's picture of macOS 27
 
 #[derive(Clone, PartialEq, Debug)]
 enum Do {
@@ -98,19 +101,21 @@ impl Search {
         self.files.borrow_mut().clear();
         self.grid.set(grid);
         self.scroll.set(0);
-        let (w, h) = ((740.0 * a.scale) as i32, (560.0 * a.scale) as i32);
-        let (x, y) = ((a.sw - w) / 2, (a.sh as f32 * 0.19) as i32);
+        let (w, h) = ((740.0 * a.scale) as i32, (600.0 * a.scale) as i32);
+        let (x, y) = ((a.sw - w) / 2, (a.sh as f32 * TOP) as i32);
         *self.surf.borrow_mut() = Some(Surface::new(&a.gfx, self.hwnd, w, h)?);
         self.glass.place(x, y, w, h, 0.0)?;
-        a.tint(&self.glass, 1.0)?;
+        if grid {
+            a.tint(&self.glass)?;
+        } else {
+            self.glass.set_tint(if sys::transparency() { 26 } else { 250 }, 24, 24, 27)?; // the black on top does the rest
+        }
         self.open.set(true);
         self.update()?;
         self.glass.show(true);
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOW);
-            for h in [self.glass.hwnd, self.hwnd] {
-                let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            }
+            stack(&[self.hwnd, self.glass.hwnd]);
             let _ = SetForegroundWindow(self.hwnd);
         }
         Ok(())
@@ -173,7 +178,10 @@ impl Search {
             hits.extend(self.files.borrow().iter().cloned());
             if c.b("search.web", true) {
                 let url = c.s("search.web_address", "https://www.google.com/search?q=") + &find::encode(q.trim());
-                hits.push(Hit { title: format!("Search the web for \"{}\"", q.trim()), detail: String::new(), icon: String::new(), glyph: "\u{E774}", act: Do::Open(url) });
+                let ask = find::is_question(&q);
+                let title = format!("{} \"{}\"", if ask { "Ask the web" } else { "Search the web for" }, q.trim());
+                let web = Hit { title, detail: String::new(), icon: String::new(), glyph: "\u{E774}", act: Do::Open(url) };
+                hits.insert(if ask { 0 } else { hits.len() }, web);
             }
         }
         *self.hits.borrow_mut() = hits;
@@ -209,10 +217,11 @@ impl Search {
         let surf = self.surf.borrow();
         let Some(surf) = surf.as_ref() else { return Ok(()) };
         let hits = self.hits.borrow();
-        let light = a.light();
         let grid = self.grid.get();
-        let (full, bar) = (surf.w as f32, 58.0 * s);
-        let w = if grid { full } else { 640.0 * s };
+        // The apps follow light and dark mode. Search is dark glass in both, with the shape it has in macOS 27: 6 to 1.
+        let light = a.light() && grid;
+        let (full, bar) = (surf.w as f32, if grid { 58.0 } else { 86.0 } * s);
+        let w = if grid { full } else { 540.0 * s };
         let row = 44.0 * s;
         let h = if grid {
             bar + self.rows_visible() as f32 * 118.0 * s + 14.0 * s
@@ -222,31 +231,48 @@ impl Search {
             bar + hits.len() as f32 * row + 14.0 * s
         };
         let left = (full - w) / 2.0;
-        let radius = if h > bar { a.corner() * 1.25 } else { bar / 2.0 };
+        let radius = if !grid && h > bar { a.corner() * 1.6 } else if grid { a.corner() * 1.25 } else { bar / 2.0 };
         self.glass.shape(left, 0.0, w, h, radius)?;
         let (mut boxes, mut pics) = (vec![], vec![]);
         surf.draw(|rt| unsafe {
             rt.SetTransform(&Matrix3x2::translation(left, 0.0));
-            panel_edge(rt, w, h, radius, light)?;
-            rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(0.0, 0.0, w, h), radiusX: radius, radiusY: radius }, &brush(rt, rgba(0.5, 0.5, 0.5, 0.012))?);
-            let (ink, soft) = (brush(rt, a.ink(1.0))?, brush(rt, a.ink(0.5))?);
+            if grid {
+                rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(0.0, 0.0, w, h), radiusX: radius, radiusY: radius }, &brush(rt, rgba(0.5, 0.5, 0.5, 0.012))?);
+                panel_edge(rt, w, h, radius, light)?;
+            } else {
+                // A list needs a darker end than the empty pill, or white text on a white page could not be read.
+                night_glass(rt, w, h, radius, if h > bar { 0.56 } else { 0.34 } + 0.34 * a.clear())?;
+            }
+            let tone = |k: f32| brush(rt, App::ink_on(light, k));
+            let (ink, soft) = (tone(1.0)?, tone(0.5)?);
             let big = a.gfx.font(23.0 * s, 400)?;
             let sym = a.gfx.icon_font(20.0 * s)?;
-            text(rt, &sym, "\u{E721}", rect(16.0 * s, 0.0, 48.0 * s, bar), &soft, Align::Center);
-            let tx = 56.0 * s;
-            let area = rect(tx, 0.0, w - 20.0 * s, bar);
+            let lens = if grid { rect(16.0 * s, 0.0, 48.0 * s, bar) } else { rect(w - 66.0 * s, 0.0, w - 34.0 * s, bar) };
+            sign(rt, Sign::Search, lens, 19.0 * s, &soft)?;
+            let (tx, end) = if grid { (56.0 * s, w - 20.0 * s) } else { (38.0 * s, w - 76.0 * s) };
+            let area = rect(tx, 0.0, end, bar);
             let q = self.text();
             if q.is_empty() {
-                text(rt, &big, if grid { "Applications" } else { "Search" }, area, &brush(rt, a.ink(0.38))?, Align::Left);
+                let hint = if grid { "Applications" } else if a.cfg().b("search.web", true) { "Search or Ask" } else { "Search" };
+                text(rt, &big, hint, area, &tone(if grid { 0.38 } else { 0.62 })?, Align::Left);
             }
             text(rt, &big, &q, area, &ink, Align::Left);
             let before: String = self.typed.borrow()[..self.caret.get()].iter().collect();
-            let cx = (tx + text_width(&a.gfx, &big, &before)? - if q.is_empty() { 3.0 * s } else { 0.0 }).min(w - 18.0 * s);
-            rt.FillRectangle(&rect(cx, 16.0 * s, cx + 2.0 * s, bar - 16.0 * s), &brush(rt, rgba(0.04, 0.48, 1.0, 1.0))?);
-            if h > bar {
-                rt.FillRectangle(&rect(16.0 * s, bar - 1.0, w - 16.0 * s, bar), &brush(rt, a.ink(0.12))?);
+            let cx = (tx + text_width(&a.gfx, &big, &before)? - if q.is_empty() { if grid { 3.0 * s } else { 5.0 * s } } else { 0.0 }).min(end + 2.0 * s);
+            // A bar beside or at the place where the next letter goes, `o` further out than the caret.
+            let caret = |o: f32, wide: f32, c| Ok::<_, Error>(rt.FillRectangle(&rect(cx + o * s, bar / 2.0 - 14.0 * s, cx + (o + wide) * s, bar / 2.0 + 14.0 * s), &brush(rt, c)?));
+            if grid {
+                caret(0.0, 2.0, rgba(0.04, 0.48, 1.0, 1.0))?;
+                rt.FillRectangle(&rect(16.0 * s, bar - 1.0, w - 16.0 * s, bar), &tone(0.12)?);
+            } else {
+                // white, with a warm and a cold glow beside it
+                for (o, k) in [(1.0, 0.34), (2.0, 0.20), (3.0, 0.11), (4.0, 0.05)] {
+                    caret(-o, 1.0, rgba(1.0, 0.62, 0.30, k))?;
+                    caret(0.8 + o, 1.0, rgba(0.35, 0.62, 1.0, k))?;
+                }
+                caret(0.0, 1.8, rgba(1.0, 1.0, 1.0, 1.0))?;
             }
-            let hot = brush(rt, a.ink(0.12))?;
+            let hot = tone(if grid { 0.12 } else { 0.17 })?;
             if grid {
                 let f = a.gfx.font(12.0 * s, 400)?;
                 let (cw, ch, ic) = ((w - 28.0 * s) / COLS as f32, 118.0 * s, 62.0 * s);
@@ -268,18 +294,18 @@ impl Search {
             for (n, i) in hits.iter().enumerate() {
                 let y = bar + 7.0 * s + n as f32 * row;
                 if n == self.sel.get() {
-                    rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(8.0 * s, y, w - 8.0 * s, y + row), radiusX: 11.0 * s, radiusY: 11.0 * s }, &hot);
+                    rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(12.0 * s, y, w - 12.0 * s, y + row), radiusX: 14.0 * s, radiusY: 14.0 * s }, &hot);
                 }
                 if i.icon.is_empty() {
-                    text(rt, &sym, i.glyph, rect(16.0 * s, y, 48.0 * s, y + row), &ink, Align::Center);
+                    text(rt, &sym, i.glyph, rect(22.0 * s, y, 54.0 * s, y + row), &ink, Align::Center);
                 } else {
                     self.icons.want(&i.icon, ic as i32);
-                    pics.push((&i.icon, left + 18.0 * s, y + (row - ic) / 2.0, ic));
+                    pics.push((&i.icon, left + 24.0 * s, y + (row - ic) / 2.0, ic));
                 }
                 let detail = shorten(&a.gfx, &d, &i.detail, w * 0.42)?;
                 let dw = text_width(&a.gfx, &d, &detail)?;
-                text(rt, &f, &shorten(&a.gfx, &f, &i.title, w - dw - 100.0 * s)?, rect(tx + 2.0 * s, y, w - 20.0 * s, y + row), &ink, Align::Left);
-                text(rt, &d, &detail, rect(tx, y, w - 22.0 * s, y + row), &soft, Align::Right);
+                text(rt, &f, &shorten(&a.gfx, &f, &i.title, w - dw - 112.0 * s)?, rect(64.0 * s, y, w - 20.0 * s, y + row), &ink, Align::Left);
+                text(rt, &d, &detail, rect(64.0 * s, y, w - 28.0 * s, y + row), &soft, Align::Right);
                 boxes.push((left, y, left + w, y + row, n));
             }
             Ok(())
@@ -287,7 +313,7 @@ impl Search {
         *self.boxes.borrow_mut() = boxes;
         let to = surf.canvas();
         pics.iter().for_each(|p| self.icons.paint(&to, p.0, p.1, p.2, p.3));
-        surf.present((a.sw - surf.w) / 2, (a.sh as f32 * 0.19) as i32, 255)
+        surf.present((a.sw - surf.w) / 2, (a.sh as f32 * TOP) as i32, 255)
     }
 
     fn at(&self, l: LPARAM) -> Option<usize> {

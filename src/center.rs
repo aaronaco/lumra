@@ -218,8 +218,7 @@ impl Center {
         self.glass.show(true);
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOW);
-            let _ = SetWindowPos(self.glass.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            stack(&[self.hwnd, self.glass.hwnd]);
             let _ = SetForegroundWindow(self.hwnd);
             SetTimer(Some(self.hwnd), WAIT, 250, None);
         }
@@ -353,7 +352,7 @@ impl Center {
         if self.surf.borrow().as_ref().is_none_or(|f| (f.w, f.h) != (w, h)) {
             *self.surf.borrow_mut() = Some(Surface::new(&a.gfx, self.hwnd, w, h)?);
         }
-        a.tint(&self.glass, 1.0)?;
+        a.tint(&self.glass)?;
         self.glass.place(self.x(), self.pos.get().1, w, h, 0.0)?;
         self.render()
     }

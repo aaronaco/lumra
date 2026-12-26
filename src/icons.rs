@@ -3,6 +3,7 @@ use crate::{
     app::app,
     apps::{self, Pixels},
     gfx::*,
+    signs, sys,
 };
 use std::{
     cell::RefCell,
@@ -153,6 +154,12 @@ impl Icons {
         self.tiles.borrow_mut().values_mut().for_each(|t| t.size = 0);
     }
 
+    /// Forgets one icon, so that it is drawn again.
+    pub fn redo(&self, id: &str, px: i32) {
+        self.tiles.borrow_mut().remove(id);
+        self.want(id, px);
+    }
+
     /// Asks for an icon that will be shown at most `px` pixels large.
     pub fn want(&self, id: &str, px: i32) {
         let mut tiles = self.tiles.borrow_mut();
@@ -161,7 +168,7 @@ impl Icons {
         }
         let t = tiles.entry(id.into()).or_default();
         t.size = px;
-        if id.is_empty() || id == APPS {
+        if id.is_empty() || id == APPS || id == BIN && app().cfg().b("dock.icon_plates", true) {
             t.pic = self.draw(px, id, None).ok();
         } else {
             let _ = loader().send((self.owner.0 as isize, id.into(), px));
@@ -182,7 +189,7 @@ impl Icons {
     }
 
     fn draw(&self, n: i32, id: &str, art: Option<&Art>) -> Result<Sprite> {
-        app().gfx.sprite(n, n, |rt| self.tile(rt, id, art, 0.0, 0.0, n as f32, app().light()))
+        app().gfx.sprite(n, n, |rt| self.tile(rt, id, art, n as f32, app().light()))
     }
 
     pub fn paint(&self, to: &Canvas, id: &str, x: f32, y: f32, s: f32) {
@@ -201,55 +208,105 @@ impl Icons {
     }
 
     /// Draws one finished tile: background, picture and edge.
-    fn tile(&self, rt: &ID2D1RenderTarget, id: &str, art: Option<&Art>, x: f32, y: f32, s: f32, light: bool) -> Result<()> {
+    fn tile(&self, rt: &ID2D1RenderTarget, id: &str, art: Option<&Art>, s: f32, light: bool) -> Result<()> {
         let plates = app().cfg().b("dock.icon_plates", true);
-        let rr = D2D1_ROUNDED_RECT { rect: rect(x, y, x + s, y + s), radiusX: s * 0.225, radiusY: s * 0.225 };
+        let shape = squircle(rt, s, 0.5)?;
         unsafe {
+            if id == BIN && plates {
+                return signs::bin(rt, s, sys::bin_full(), light);
+            }
             if id == APPS {
                 // Our own drawing: a grid of coloured dots.
-                rt.FillRoundedRectangle(&rr, &vertical(rt, y, s, [0.98, 0.98, 1.0], [0.88, 0.89, 0.93])?);
+                rt.FillGeometry(&shape, &vertical(rt, s, [1.0, 1.0, 1.0], [0.89, 0.90, 0.94])?, None);
                 let cols = [(1.0, 0.27, 0.23), (1.0, 0.62, 0.04), (0.2, 0.78, 0.35), (0.04, 0.52, 1.0), (0.69, 0.32, 0.87), (1.0, 0.8, 0.0), (0.35, 0.78, 0.98), (1.0, 0.22, 0.45), (0.55, 0.55, 0.6)];
                 for (i, c) in cols.iter().enumerate() {
-                    let (cx, cy) = (x + s * (0.27 + 0.23 * (i % 3) as f32), y + s * (0.27 + 0.23 * (i / 3) as f32));
-                    let q = s * 0.08;
-                    rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(cx - q, cy - q, cx + q, cy + q), radiusX: q * 0.55, radiusY: q * 0.55 }, &brush(rt, rgba(c.0, c.1, c.2, 1.0))?);
+                    let (cx, cy, q) = (s * (0.27 + 0.23 * (i % 3) as f32), s * (0.27 + 0.23 * (i / 3) as f32), s * 0.082);
+                    let dot = |d: f32| D2D1_ROUNDED_RECT { rect: rect(cx - q, cy - q + d, cx + q, cy + q + d), radiusX: q * 0.62, radiusY: q * 0.62 };
+                    rt.FillRoundedRectangle(&dot(s * 0.012), &brush(rt, rgba(0.0, 0.0, 0.0, 0.16))?);
+                    rt.FillRoundedRectangle(&dot(0.0), &brush(rt, rgba(c.0, c.1, c.2, 1.0))?);
                 }
-                return rim(rt, &rr, light);
+                return edge(rt, s, light);
             }
             let Some(p) = art else {
-                rt.FillRoundedRectangle(&rr, &brush(rt, app().ink(0.12))?); // still loading
+                rt.FillGeometry(&shape, &brush(rt, app().ink(0.12))?, None); // still loading
                 return Ok(());
             };
             let n = p.px.size;
-            let bmp = &rt.CreateBitmap(
-                    D2D_SIZE_U { width: n, height: n },
-                    Some(p.px.data.as_ptr() as *const _),
-                    n * 4,
-                    &D2D1_BITMAP_PROPERTIES {
-                        pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
-                        dpiX: 96.0,
-                        dpiY: 96.0,
-                    },
-                )?;
-            let draw = |i: f32| rt.DrawBitmap(bmp, Some(&rect(x + i, y + i, x + s - i, y + s - i)), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
-            if !plates || id == BIN {
-                draw(0.0);
+            let format = |alpha| D2D1_BITMAP_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: alpha }, dpiX: 96.0, dpiY: 96.0 };
+            let bitmap = |px: &[u8]| rt.CreateBitmap(D2D_SIZE_U { width: n, height: n }, Some(px.as_ptr() as *const _), n * 4, &format(D2D1_ALPHA_MODE_PREMULTIPLIED));
+            let bmp = &bitmap(&p.px.data)?;
+            let draw = |b: &ID2D1Bitmap, i: f32, down: f32, a: f32| rt.DrawBitmap(b, Some(&rect(i, i + down, s - i, s - i + down)), a, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
+            if !plates {
+                draw(bmp, 0.0, 0.0, 1.0);
             } else if p.full {
-                let k = s / p.px.size as f32;
+                let k = s / n as f32;
                 let b = rt.CreateBitmapBrush(bmp, None, None)?;
                 b.SetInterpolationMode(D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-                b.SetTransform(&(Matrix3x2::scale(k, k) * Matrix3x2::translation(x, y)));
-                rt.FillRoundedRectangle(&rr, &b);
-                rim(rt, &rr, light)?;
+                b.SetTransform(&Matrix3x2::scale(k, k));
+                rt.FillGeometry(&shape, &b, None);
+                edge(rt, s, light)?;
             } else {
-                let (hi, lo) = if p.pale { ([0.24, 0.24, 0.26], [0.13, 0.13, 0.15]) } else { ([1.0, 1.0, 1.0], [0.90, 0.91, 0.94]) };
-                rt.FillRoundedRectangle(&rr, &vertical(rt, y, s, hi, lo)?);
-                draw(s * 0.14);
-                rim(rt, &rr, light)?;
+                let (hi, lo) = if p.pale { ([0.27, 0.27, 0.29], [0.10, 0.10, 0.115]) } else { ([1.0, 1.0, 1.0], [0.89, 0.90, 0.94]) };
+                rt.FillGeometry(&shape, &vertical(rt, s, hi, lo)?, None);
+                // The logo lies on the tile as a layer of its own, so it casts a small soft shadow.
+                let dark: Vec<u8> = p.px.data.chunks_exact(4).flat_map(|c| [0, 0, 0, c[3]]).collect();
+                let dark = bitmap(&dark)?;
+                for (d, a) in [(0.010, 0.10), (0.022, 0.08), (0.036, 0.05)] {
+                    draw(&dark, s * 0.14, s * d, a);
+                }
+                draw(bmp, s * 0.14, 0.0, 1.0);
+                edge(rt, s, light)?;
             }
         }
         Ok(())
     }
+}
+
+/// The outline of an icon in macOS 27: the corners take a quarter of the width and bend softly into the sides.
+/// `i` is how far it lies inside the square.
+fn squircle(rt: &ID2D1RenderTarget, s: f32, i: f32) -> Result<ID2D1PathGeometry> {
+    let n = s - 2.0 * i;
+    let r = 0.245 * n;
+    // One corner as three curves, measured from the corner in parts of its radius: along one side, then along the other.
+    const BEND: [[f32; 6]; 3] = [
+        [1.08849, 0.0, 0.86841, 0.0, 0.63149, 0.07491],
+        [0.37282, 0.16906, 0.16906, 0.37282, 0.07491, 0.63149],
+        [0.0, 0.86841, 0.0, 1.08849, 0.0, 1.52866],
+    ];
+    let mut to = vec![];
+    // Where a point that lies `a` along and `b` across from a corner is, for each of the four corners in turn.
+    let turn = |c: usize, a: f32, b: f32| match c {
+        0 => (n - a * r, b * r),
+        1 => (n - b * r, n - a * r),
+        2 => (a * r, n - b * r),
+        _ => (b * r, a * r),
+    };
+    for c in 0..4 {
+        let (x, y) = turn(c, 1.52866, 0.0);
+        to.push(signs::To::Line(x, y));
+        for b in &BEND {
+            let (p, q, o) = (turn(c, b[0], b[1]), turn(c, b[2], b[3]), turn(c, b[4], b[5]));
+            to.push(signs::To::Curve([p.0, p.1, q.0, q.1, o.0, o.1]));
+        }
+    }
+    signs::path(rt, turn(3, 0.0, 1.52866), &to, true, |x, y| Vector2 { X: x + i, Y: y + i })
+}
+
+/// Light along the top and the bottom edge and a thin dark outline, so a tile reads as a piece of glass.
+fn edge(rt: &ID2D1RenderTarget, s: f32, light: bool) -> Result<()> {
+    unsafe {
+        for (i, a) in [(1.0, 1.0), (1.9, 0.45), (2.8, 0.18)] {
+            let b = whites(rt, &[(0.0, 0.85 * a), (0.22, 0.30 * a), (0.70, 0.12 * a), (1.0, 0.60 * a)], (0.0, 0.0), (0.0, s))?;
+            rt.DrawGeometry(&squircle(rt, s, i)?, &b, 1.0, None);
+        }
+        rt.DrawGeometry(&squircle(rt, s, 0.5)?, &brush(rt, rgba(0.0, 0.0, 0.0, if light { 0.13 } else { 0.24 }))?, 0.8, None);
+    }
+    Ok(())
+}
+
+fn vertical(rt: &ID2D1RenderTarget, s: f32, a: [f32; 3], b: [f32; 3]) -> Result<ID2D1LinearGradientBrush> {
+    let stop = |p: f32, c: [f32; 3]| D2D1_GRADIENT_STOP { position: p, color: rgba(c[0], c[1], c[2], 1.0) };
+    gradient(rt, &[stop(0.0, a), stop(1.0, b)], (0.0, 0.0), (0.0, s))
 }
 
 /// Halves a picture until it is less than twice the size it is needed in. That keeps small icons crisp
@@ -269,28 +326,6 @@ fn shrink(mut p: Pixels, px: i32) -> Pixels {
         p = Pixels { size: h as u32, data: d };
     }
     p
-}
-
-/// Bright top edge and dark outline, like a cut piece of glass.
-fn rim(rt: &ID2D1RenderTarget, rr: &D2D1_ROUNDED_RECT, light: bool) -> Result<()> {
-    unsafe {
-        rt.DrawRoundedRectangle(rr, &brush(rt, rgba(0.0, 0.0, 0.0, if light { 0.14 } else { 0.3 }))?, 1.0, None);
-        let i = D2D1_ROUNDED_RECT { rect: rect(rr.rect.left + 1.0, rr.rect.top + 1.0, rr.rect.right - 1.0, rr.rect.bottom - 1.0), radiusX: rr.radiusX - 1.0, radiusY: rr.radiusY - 1.0 };
-        rt.DrawRoundedRectangle(&i, &brush(rt, rgba(1.0, 1.0, 1.0, 0.35))?, 1.0, None);
-    }
-    Ok(())
-}
-
-fn vertical(rt: &ID2D1RenderTarget, y: f32, s: f32, a: [f32; 3], b: [f32; 3]) -> Result<ID2D1LinearGradientBrush> {
-    let stop = |p: f32, c: [f32; 3]| D2D1_GRADIENT_STOP { position: p, color: rgba(c[0], c[1], c[2], 1.0) };
-    unsafe {
-        let st = rt.CreateGradientStopCollection(&[stop(0.0, a), stop(1.0, b)], D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
-        rt.CreateLinearGradientBrush(
-            &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { X: 0.0, Y: y }, endPoint: Vector2 { X: 0.0, Y: y + s } },
-            None,
-            &st,
-        )
-    }
 }
 
 /// True when almost every visible pixel is close to white.

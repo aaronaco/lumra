@@ -596,7 +596,7 @@ impl Switcher {
             let _ = self.glass.set(Glass::new(&a.compose)?);
         }
         let Some(g) = self.glass.get() else { return Ok(()) };
-        a.tint(g, 1.0)?;
+        a.tint(g)?;
         self.fit()?;
         let mut p = POINT::default();
         g.show(true);
@@ -604,9 +604,7 @@ impl Switcher {
             let _ = GetCursorPos(&mut p); // the strip may appear below a resting mouse, which selects nothing
             self.mouse.set((p.x, p.y));
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-            for h in [g.hwnd, self.hwnd] {
-                let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            }
+            stack(&[self.hwnd, g.hwnd]);
         }
         self.uncover();
         Ok(())

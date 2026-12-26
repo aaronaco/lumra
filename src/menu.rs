@@ -110,15 +110,14 @@ impl Menu {
         self.hover.set(None);
         self.pos.set((x, y));
         *self.surf.borrow_mut() = Some(Surface::new(&a.gfx, self.hwnd, w, h)?);
-        a.tint(&self.glass, 1.0)?;
+        a.tint(&self.glass)?;
         self.glass.place(x, y, w, h, a.corner() * 0.6)?;
         self.render()?;
         self.open.set(true);
         self.glass.show(true);
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOW);
-            let _ = SetWindowPos(self.glass.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            stack(&[self.hwnd, self.glass.hwnd]);
             let _ = SetForegroundWindow(self.hwnd);
         }
         Ok(())

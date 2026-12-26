@@ -231,6 +231,10 @@ impl Sprite {
     pub fn height(&self) -> f32 {
         (self.h - 2) as f32
     }
+    #[cfg(test)]
+    pub fn pixels(&self) -> &[u32] {
+        &self.px
+    }
     /// How much each pixel is covered, with the clear border.
     pub fn cover(&self) -> (i32, i32, Vec<u8>) {
         (self.w as i32, self.h as i32, self.px.iter().map(|p| (p >> 24) as u8).collect())
@@ -444,30 +448,53 @@ pub fn text_width(g: &Gfx, f: &IDWriteTextFormat, s: &str) -> Result<f32> {
     }
 }
 
-/// The dark outline and bright inner highlight that make a panel read as a piece of glass.
+/// The edge that makes a panel read as a piece of glass, as macOS 27 draws it: a bright line where light falls on the
+/// top and leaves at the bottom, a dark line at the sides, and a faint darkening just inside.
 pub fn panel_edge(rt: &ID2D1RenderTarget, w: f32, h: f32, r: f32, light: bool) -> Result<()> {
-    let round = |i: f32| D2D1_ROUNDED_RECT { rect: rect(i, i, w - i, h - i), radiusX: r - i, radiusY: r - i };
+    let (side, inside, shine) = if light { (0.26, 0.030, 1.0) } else { (0.60, 0.09, 0.72) };
+    // The light bends around the corners, so the change happens within the corner and not over the whole height.
+    let bend = (r / h).clamp(0.05, 0.5);
+    let down = |v: [f32; 3]| [(0.0, v[0]), (bend, v[1]), (1.0 - bend, v[1]), (1.0, v[2])];
     unsafe {
-        let dark = brush(rt, rgba(0.0, 0.0, 0.0, if light { 0.16 } else { 0.45 }))?;
-        rt.DrawRoundedRectangle(&round(0.5), &dark, 1.0, None);
-        let shine = |a: f32, p: f32| D2D1_GRADIENT_STOP { position: p, color: rgba(1.0, 1.0, 1.0, a) };
-        let k = if light { 1.0 } else { 0.5 };
-        let stops = rt.CreateGradientStopCollection(
-            &[shine(0.85 * k, 0.0), shine(0.18 * k, 0.5), shine(0.45 * k, 1.0)],
-            D2D1_GAMMA_2_2,
-            D2D1_EXTEND_MODE_CLAMP,
-        )?;
-        let b = rt.CreateLinearGradientBrush(
-            &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                startPoint: windows_numerics::Vector2 { X: 0.0, Y: 0.0 },
-                endPoint: windows_numerics::Vector2 { X: w * 0.15, Y: h },
-            },
-            None,
-            &stops,
-        )?;
-        rt.DrawRoundedRectangle(&round(1.5), &b, 1.0, None);
+        for (i, a) in [(2.5, 1.0), (3.5, 0.6), (4.5, 0.3)] {
+            rt.DrawRoundedRectangle(&inset(w, h, r, i), &brush(rt, rgba(0.0, 0.0, 0.0, inside * a))?, 1.0, None);
+        }
+        let dark: Vec<_> = down([side * 0.45, side, side * 0.60]).iter().map(|s| D2D1_GRADIENT_STOP { position: s.0, color: rgba(0.0, 0.0, 0.0, s.1) }).collect();
+        rt.DrawRoundedRectangle(&inset(w, h, r, 0.5), &gradient(rt, &dark, (0.0, 0.0), (0.0, h))?, 1.0, None);
+        rt.DrawRoundedRectangle(&inset(w, h, r, 1.5), &whites(rt, &down([0.88 * shine, 0.20 * shine, 0.74 * shine]), (0.0, 0.0), (0.0, h))?, 1.0, None);
     }
     Ok(())
+}
+
+/// The search window of macOS 27: black at the top, clear glass at the bottom, with a line of light along the lower edge.
+/// `end` is how dark the bottom still is.
+pub fn night_glass(rt: &ID2D1RenderTarget, w: f32, h: f32, r: f32, end: f32) -> Result<()> {
+    let black = |p: f32, a: f32| D2D1_GRADIENT_STOP { position: p, color: rgba(0.0, 0.0, 0.0, a) };
+    let mid = 0.96 - (0.96 - end) * 0.35;
+    unsafe {
+        let b = gradient(rt, &[black(0.0, 1.0), black(0.18, 0.96), black(0.55, mid), black(1.0, end)], (0.0, 0.0), (0.0, h))?;
+        rt.FillRoundedRectangle(&inset(w, h, r, 0.0), &b);
+        rt.DrawRoundedRectangle(&inset(w, h, r, 0.5), &whites(rt, &[(0.0, 0.10), (0.5, 0.20), (1.0, 0.62)], (0.0, 0.0), (0.0, h))?, 1.0, None);
+    }
+    Ok(())
+}
+
+fn inset(w: f32, h: f32, r: f32, i: f32) -> D2D1_ROUNDED_RECT {
+    D2D1_ROUNDED_RECT { rect: rect(i, i, w - i, h - i), radiusX: (r - i).max(0.0), radiusY: (r - i).max(0.0) }
+}
+
+/// White that changes its strength along a line. The stops are (position, strength).
+pub fn whites(rt: &ID2D1RenderTarget, s: &[(f32, f32)], from: (f32, f32), to: (f32, f32)) -> Result<ID2D1LinearGradientBrush> {
+    let s: Vec<_> = s.iter().map(|s| D2D1_GRADIENT_STOP { position: s.0, color: rgba(1.0, 1.0, 1.0, s.1) }).collect();
+    gradient(rt, &s, from, to)
+}
+
+pub fn gradient(rt: &ID2D1RenderTarget, s: &[D2D1_GRADIENT_STOP], from: (f32, f32), to: (f32, f32)) -> Result<ID2D1LinearGradientBrush> {
+    let at = |p: (f32, f32)| windows_numerics::Vector2 { X: p.0, Y: p.1 };
+    unsafe {
+        let stops = rt.CreateGradientStopCollection(s, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+        rt.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: at(from), endPoint: at(to) }, None, &stops)
+    }
 }
 
 #[cfg(test)]

@@ -34,6 +34,7 @@ pub struct App {
     pub active: Cell<HWND>, // last window that is not ours
     pub catalog: RefCell<Rc<Catalog>>,
     pub cpu: sys::Cpu,
+    pub sliding: Cell<Option<f32>>, // the Glass slider while it moves
     pub look: Cell<(bool, bool)>, // light mode and transparency effects, to notice changes
     pub power_drops: Cell<u32>, // times the charger cut out since start
     pub menu: OnceCell<Rc<Menu>>,
@@ -83,10 +84,21 @@ impl App {
     pub fn corner(&self) -> f32 {
         self.cfg().n("look.corner", 20.0, 0.0, 40.0) * self.scale
     }
-    pub fn tint(&self, g: &Glass, strength: f32) -> Result<()> {
-        let k = self.cfg().n("look.glass", 0.35, 0.0, 1.0);
+    /// 0 is clear glass, 1 is fully tinted. While the slider moves, its value counts and not the one in the file.
+    pub fn clear(&self) -> f32 {
+        self.sliding.get().unwrap_or_else(|| self.cfg().n("look.glass", 0.35, 0.0, 1.0))
+    }
+    /// Glass with text on it: menus and panels.
+    pub fn tint(&self, g: &Glass) -> Result<()> {
+        self.colour(g, 0.24 + 0.70 * self.clear())
+    }
+    /// The dock only holds icons, so it can be much clearer.
+    pub fn tint_dock(&self, g: &Glass) -> Result<()> {
+        self.colour(g, 0.03 + 0.62 * self.clear().powf(1.5))
+    }
+    fn colour(&self, g: &Glass, a: f32) -> Result<()> {
         // With transparency effects off there is no blur to look through, so use a solid panel.
-        let a = if sys::transparency() { ((60.0 + 170.0 * k) * strength).min(255.0) as u8 } else { 250 };
+        let a = if sys::transparency() { (a * 255.0) as u8 } else { 250 };
         if self.light() { g.set_tint(a, 246, 246, 250) } else { g.set_tint(a, 30, 30, 34) }
     }
     pub fn entry(&self, h: HWND) -> Option<Entry> {

@@ -8,6 +8,7 @@ use crate::{
     dates,
     gfx::*,
     lock::{self, SC_SCREENSAVE},
+    signs::{Sign, sign},
     sys,
     win::{Win, attach, create, wide},
 };
@@ -320,10 +321,10 @@ impl View {
         let (sw, sh) = ((170.0 * s).ceil(), (30.0 * s).ceil());
         let status = g.sprite(sw as i32, sh as i32, |rt| {
             let (ink, faint) = (brush(rt, rgba(1.0, 1.0, 1.0, 0.95))?, brush(rt, rgba(1.0, 1.0, 1.0, 0.5))?);
-            let sign = match net { sys::Net::Wifi => "\u{E701}", sys::Net::Wired => "\u{E839}", sys::Net::Off => "\u{EB55}" };
-            text(rt, &g.icon_font(15.0 * s)?, sign, rect(sw - 24.0 * s, 0.0, sw, sh), if net == sys::Net::Off { &faint } else { &ink }, Align::Center);
+            let of = match net { sys::Net::Wifi => Sign::Wifi, sys::Net::Wired => Sign::Wired, sys::Net::Off => Sign::WifiOff };
+            sign(rt, of, rect(sw - 24.0 * s, 0.0, sw, sh), 15.0 * s, if net == sys::Net::Off { &faint } else { &ink })?;
             if bat.present {
-                draw_battery(g, rt, sw - 62.0 * s, sh / 2.0, s, bat, &ink, &faint, true)?;
+                draw_battery(rt, sw - 62.0 * s, sh / 2.0, s, bat, &ink, true)?;
                 text(rt, &g.font(13.0 * s, 600)?, &format!("{}%", bat.pct), rect(0.0, 0.0, sw - 69.0 * s, sh), &ink, Align::Right);
             }
             Ok(())

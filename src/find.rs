@@ -135,6 +135,16 @@ pub const SETTINGS: &[(&str, &str)] = &[
 ];
 
 /// Percent-encodes text for a web address.
+/// True for text that asks something, so that asking the web comes first.
+pub fn is_question(s: &str) -> bool {
+    const FIRST: [&str; 21] = [
+        "who", "what", "what's", "whats", "when", "where", "why", "how", "which", "whose", "is", "are", "can", "does", "do", "did", "should", "would", "could", "will", "explain",
+    ];
+    let words: Vec<_> = s.split_whitespace().collect();
+    let asks = words.first().is_some_and(|w| FIRST.contains(&w.to_lowercase().as_str()));
+    words.len() >= 2 && s.trim_end().ends_with('?') || words.len() >= 3 && asks
+}
+
 pub fn encode(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
@@ -282,6 +292,16 @@ mod tests {
         }
         for p in ["C:\\Users\\me\\Documents\\report.docx", "D:\\codes\\windows-notes\\readme.md", "D:\\targets.xlsx"] {
             assert!(!is_noise(p), "{p}");
+        }
+    }
+
+    #[test]
+    fn questions_are_noticed() {
+        for q in ["how to boil an egg", "What is Rust", "who made this?", "is it raining today", "why?  no, really?"] {
+            assert!(is_question(q), "{q}");
+        }
+        for q in ["", "?", "how", "what now", "visual studio code", "word", "island map 2"] {
+            assert!(!is_question(q), "{q}");
         }
     }
 

@@ -23,6 +23,7 @@ mod notes;
 mod pace;
 mod radio;
 mod search;
+mod signs;
 mod switcher;
 mod sys;
 mod taskbar;
@@ -177,6 +178,9 @@ impl win::Win for Main {
                     apply_settings();
                 }
                 refresh();
+                if let Some(d) = a.dock.get() {
+                    d.look_at_bin();
+                }
                 if let Some(c) = a.control.get() {
                     c.refresh();
                 }
@@ -195,6 +199,9 @@ impl win::Win for Main {
             WM_TIMER if w.0 == SETTLE => {
                 unsafe {
                     let _ = KillTimer(Some(h), SETTLE);
+                }
+                if let Some(d) = a.dock.get().filter(|_| !a.bar_busy()) {
+                    d.raise();
                 }
                 // Store apps become active before their window is ready, so look again now.
                 a.note_active(unsafe { GetForegroundWindow() });
@@ -353,6 +360,7 @@ fn run() -> Result<i32> {
             active: Default::default(),
             catalog: Default::default(),
             cpu: Default::default(),
+            sliding: Default::default(),
             look: Default::default(),
             power_drops: Cell::new(0),
             menu: Default::default(),

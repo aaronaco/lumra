@@ -22,6 +22,18 @@ pub fn reg_dword(path: PCWSTR, name: PCWSTR) -> Option<u32> {
     r.is_ok().then_some(v)
 }
 
+/// Whether something is in the Recycle Bin. Windows keeps the matching picture in the registry, which is read at once.
+/// Counting what is inside took 1.5 seconds with 148 things in it.
+pub fn bin_full() -> bool {
+    let read = |name| {
+        let (mut b, mut n) = ([0u16; 260], 520u32);
+        let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CLSID\\{645FF040-5081-101B-9F08-00AA002F954E}\\DefaultIcon");
+        let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, None, Some(b.as_mut_ptr().cast()), Some(&mut n)) };
+        r.is_ok().then(|| String::from_utf16_lossy(&b[..(n as usize / 2).min(b.len())]).to_lowercase())
+    };
+    read(PCWSTR::null()).is_some_and(|now| read(w!("full")).as_ref() == Some(&now))
+}
+
 const PERSONALIZE: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
 
 pub fn light(theme: &str) -> bool {

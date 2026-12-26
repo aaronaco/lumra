@@ -7,6 +7,7 @@ use crate::{
     control::Control,
     gfx::*,
     menu::{At, Item},
+    signs::{Sign, sign},
     sys::{self, Net},
     taskbar,
     win::*,
@@ -135,7 +136,6 @@ impl Bar {
             unsafe { rt.FillRectangle(&rect(0.0, 0.0, w, h), &shade) };
             let plain = a.gfx.font(13.0 * s, 500)?;
             let bold = a.gfx.font(13.0 * s, 700)?;
-            let sym = a.gfx.icon_font(14.5 * s)?;
             let hot = |z: Zone, l: f32, r: f32| {
                 if marked == Some(z) {
                     unsafe {
@@ -164,25 +164,26 @@ impl Bar {
             text(rt, &plain, &clock, rect(l + 8.0 * s, 0.0, x, h), &ink, Align::Left);
             zones.push((l, x, Zone::Clock));
             x = l;
-            let mut symbol = |z: Zone, g: &str, x: &mut f32, b: &ID2D1SolidColorBrush| {
+            let mut symbol = |z: Zone, g: Sign, x: &mut f32, b: &ID2D1SolidColorBrush| {
                 let l = *x - 32.0 * s;
                 hot(z, l, *x);
-                text(rt, &sym, g, rect(l, 0.0, *x, h), b, Align::Center);
                 zones.push((l, *x, z));
+                let r = rect(l, 0.0, *x, h);
                 *x = l;
+                sign(rt, g, r, 15.0 * s, b)
             };
-            symbol(Zone::Control, "\u{E9E9}", &mut x, &ink);
+            symbol(Zone::Control, Sign::Control, &mut x, &ink)?;
             if c.b("search.enabled", true) {
-                symbol(Zone::Search, "\u{E721}", &mut x, &ink);
+                symbol(Zone::Search, Sign::Search, &mut x, &ink)?;
             }
             match net {
-                Net::Wifi => symbol(Zone::Net, "\u{E701}", &mut x, &ink),
-                Net::Wired => symbol(Zone::Net, "\u{E839}", &mut x, &ink),
-                Net::Off => symbol(Zone::Net, "\u{EB55}", &mut x, &faint),
+                Net::Wifi => symbol(Zone::Net, Sign::Wifi, &mut x, &ink)?,
+                Net::Wired => symbol(Zone::Net, Sign::Wired, &mut x, &ink)?,
+                Net::Off => symbol(Zone::Net, Sign::WifiOff, &mut x, &faint)?,
             }
             if let Some((p, m)) = vol {
-                let g = if m || p == 0 { "\u{E74F}" } else if p < 34 { "\u{E993}" } else if p < 67 { "\u{E994}" } else { "\u{E995}" };
-                symbol(Zone::Volume, g, &mut x, &ink);
+                let waves = if m || p == 0 { 0 } else if p < 34 { 1 } else if p < 67 { 2 } else { 3 };
+                symbol(Zone::Volume, Sign::Sound(waves), &mut x, &ink)?;
             }
             if bat.present {
                 let pct = if c.b("bar.show_battery_percent", true) { format!("{}%", bat.pct) } else { String::new() };
@@ -190,7 +191,7 @@ impl Bar {
                 let l = x - tw - 42.0 * s;
                 hot(Zone::Battery, l, x);
                 text(rt, &plain, &pct, rect(l + 8.0 * s, 0.0, x, h), &ink, Align::Left);
-                draw_battery(&a.gfx, rt, l + 8.0 * s + tw, h / 2.0, s, bat, &ink, &faint, self.white.get())?;
+                draw_battery(rt, l + 8.0 * s + tw, h / 2.0, s, bat, &ink, self.white.get())?;
                 zones.push((l, x, Zone::Battery));
                 x = l;
             }
@@ -291,23 +292,30 @@ fn close_all() {
     }
 }
 
-pub fn draw_battery(g: &Gfx, rt: &ID2D1RenderTarget, x: f32, cy: f32, s: f32, b: sys::Battery, ink: &ID2D1SolidColorBrush, faint: &ID2D1SolidColorBrush, white: bool) -> Result<()> {
-    let (w, h) = (22.0 * s, 11.5 * s);
-    let body = |i: f32, right: f32| D2D1_ROUNDED_RECT { rect: rect(x + i, cy - h / 2.0 + i, right - i, cy + h / 2.0 - i), radiusX: 3.6 * s - i, radiusY: 3.6 * s - i };
+/// A battery as one solid shape: the empty part is faint, the full part strong. The bolt means it is charging.
+pub fn draw_battery(rt: &ID2D1RenderTarget, x: f32, cy: f32, s: f32, b: sys::Battery, ink: &ID2D1SolidColorBrush, white: bool) -> Result<()> {
+    let (w, h) = (23.0 * s, 12.0 * s);
+    let v = if white { 1.0 } else { 0.0 };
+    let empty = brush(rt, rgba(v, v, v, 0.36))?;
+    let low = brush(rt, rgba(1.0, 0.27, 0.23, 1.0))?;
+    let body = D2D1_ROUNDED_RECT { rect: rect(x, cy - h / 2.0, x + w, cy + h / 2.0), radiusX: 3.7 * s, radiusY: 3.7 * s };
+    let part = |l: f32, r: f32, c: &ID2D1SolidColorBrush| unsafe {
+        rt.PushAxisAlignedClip(&rect(l, cy - h, r, cy + h), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        rt.FillRoundedRectangle(&body, c);
+        rt.PopAxisAlignedClip();
+    };
+    let full = x + w * (b.pct as f32 / 100.0).clamp(0.12, 1.0);
+    part(x, full, if b.pct <= 20 && !b.plugged { &low } else { ink });
+    part(full, x + w, &empty);
+    // the small contact at the right
     unsafe {
-        rt.DrawRoundedRectangle(&body(0.5, x + w), faint, 1.0 * s, None);
-        rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(x + w + 1.2 * s, cy - 2.0 * s, x + w + 2.8 * s, cy + 2.0 * s), radiusX: s, radiusY: s }, faint);
-        let low = brush(rt, rgba(1.0, 0.27, 0.23, 1.0))?;
-        let full = x + 2.0 * s + (w - 4.0 * s) * b.pct as f32 / 100.0;
-        rt.FillRoundedRectangle(
-            &D2D1_ROUNDED_RECT { rect: rect(x + 2.0 * s, cy - h / 2.0 + 2.0 * s, full.max(x + 4.0 * s), cy + h / 2.0 - 2.0 * s), radiusX: 1.9 * s, radiusY: 1.9 * s },
-            if b.pct <= 20 && !b.plugged { &low } else { ink },
-        );
-        if b.plugged {
-            let v = if white { 0.0 } else { 1.0 };
-            let f = g.icon_font(10.0 * s)?;
-            text(rt, &f, "\u{E945}", rect(x, cy - h, x + w, cy + h), &brush(rt, rgba(v, v, v, 0.85))?, Align::Center);
-        }
+        rt.PushAxisAlignedClip(&rect(x + w + 1.0 * s, cy - h, x + w + 4.0 * s, cy + h), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        rt.FillEllipse(&D2D1_ELLIPSE { point: windows_numerics::Vector2 { X: x + w + 0.9 * s, Y: cy }, radiusX: 1.7 * s, radiusY: 2.2 * s }, if b.pct >= 100 { ink } else { &empty });
+        rt.PopAxisAlignedClip();
+    }
+    if b.plugged {
+        let c = if white { 0.0 } else { 1.0 };
+        sign(rt, Sign::Bolt, rect(x, cy - h / 2.0, x + w, cy + h / 2.0), 9.6 * s, &brush(rt, rgba(c, c, c, 0.88))?)?;
     }
     Ok(())
 }
@@ -364,6 +372,11 @@ pub fn ask(restart: bool) -> Result<()> {
     })
 }
 
+/// Opens the settings.
+pub fn customize() {
+    apps::run("notepad.exe", &format!("\"{}\"", crate::cfg::file().display()));
+}
+
 fn shutdown(args: &str) {
     // A copy with its own settings folder is a test: it only writes down what it would have done.
     if std::env::var_os("MAC_SHELL_CONFIG").is_some() {
@@ -382,7 +395,7 @@ fn logo_items() -> Vec<Item> {
         Item::new("System Settings...", || apps::open("ms-settings:")),
         Item::new("App Store...", || apps::open("ms-windows-store:")),
         Item::new(crate::dock::hiding_label(), crate::dock::toggle_hiding),
-        Item::new("Customize This Desktop...", || apps::run("notepad.exe", &format!("\"{}\"", crate::cfg::file().display()))),
+        Item::new("Customize This Desktop...", customize),
         Item::line(),
         Item::new("Task Manager", || apps::run("taskmgr.exe", "")),
         // The Windows taskbar still holds the tray icons of other programs.

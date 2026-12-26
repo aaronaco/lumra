@@ -1,10 +1,12 @@
-//! Control Center: Wi-Fi, Bluetooth, dark mode, brightness and sound on one piece of glass.
+//! Control Center as in macOS 27: every control is a piece of glass of its own. Wi-Fi, Bluetooth, dark mode, hiding the
+//! dock, settings, brightness, sound and how clear the glass is.
 use crate::{
     app::app,
     apps,
     gfx::*,
     glass::{Compose, Glass},
     radio::{self, Kind, Radios},
+    signs::{Sign, sign},
     sys,
     win::*,
 };
@@ -20,6 +22,7 @@ use windows::{
     },
     core::*,
 };
+use windows_numerics::{Matrix3x2, Vector2};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Part {
@@ -28,15 +31,18 @@ enum Part {
     Bluetooth,
     BluetoothMore,
     Dark,
+    Hiding,
+    Settings,
     Display,
     Sound,
+    Clear,
     More,
 }
 use Part::*;
 
 impl Part {
     fn slides(self) -> bool {
-        matches!(self, Display | Sound)
+        matches!(self, Display | Sound | Clear)
     }
 }
 
@@ -44,8 +50,10 @@ impl Part {
 #[derive(Clone, PartialEq, Default, Debug)]
 struct Shown {
     dark: bool,
+    hiding: bool, // the dock hides itself
     screen: Option<u32>,
     sound: Option<(u32, bool)>,
+    glass: Option<u32>, // 0 is clear, 100 is tinted. None while Windows' transparency effects are off
     radios: Option<Radios>, // not known until Windows has answered
 }
 
@@ -63,32 +71,51 @@ pub struct Control {
     pub open: Cell<bool>,
 }
 
-const W: f32 = 312.0;
-const PAD: f32 = 12.0;
-const GAP: f32 = 10.0;
-const TOP: f32 = 112.0;
-const LEFT: f32 = 172.0;
-const SLIDER: f32 = 62.0;
-const TRACK: f32 = 36.0; // from the edge of a tile to its slider
-const KNOB: f32 = 24.0;
+// Sizes from Apple's picture of Control Center in macOS 27: circles, pills two circles wide, and sliders over the full width.
+const ONE: f32 = 64.0;
+const GAP: f32 = 12.0;
+const TWO: f32 = 2.0 * ONE + GAP;
+const W: f32 = 2.0 * TWO + GAP;
+const BUTTON: f32 = 58.0; // the part of a pill that switches, the rest opens more
+const LAST: f32 = 28.0;
+const TRACK: f32 = 38.0; // from the edge of a tile to its slider
+const KNOB: f32 = 22.0;
 
 /// Where everything is, before scaling, and the height of the panel.
-fn layout(screen: bool, sound: bool) -> (Vec<(Part, D2D_RECT_F)>, f32) {
+fn layout(screen: bool, sound: bool, glass: bool) -> (Vec<(Part, D2D_RECT_F)>, f32) {
     let mut v = vec![];
-    let half = TOP / 2.0;
     for (i, (switch, more)) in [(Wifi, WifiMore), (Bluetooth, BluetoothMore)].into_iter().enumerate() {
-        let t = PAD + half * i as f32;
-        v.push((switch, rect(PAD, t, PAD + 48.0, t + half)));
-        v.push((more, rect(PAD + 48.0, t, PAD + LEFT, t + half)));
+        let l = (TWO + GAP) * i as f32;
+        v.push((switch, rect(l, 0.0, l + BUTTON, ONE)));
+        v.push((more, rect(l + BUTTON, 0.0, l + TWO, ONE)));
     }
-    v.push((Dark, rect(PAD + LEFT + GAP, PAD, W - PAD, PAD + TOP)));
-    let mut y = PAD + TOP + GAP;
-    for p in [(Display, screen), (Sound, sound)].into_iter().filter(|p| p.1) {
-        v.push((p.0, rect(PAD, y, W - PAD, y + SLIDER)));
-        y += SLIDER + GAP;
+    let mut y = ONE + GAP;
+    v.push((Dark, rect(0.0, y, TWO, y + ONE)));
+    v.push((Hiding, rect(TWO + GAP, y, TWO + GAP + ONE, y + ONE)));
+    v.push((Settings, rect(W - ONE, y, W, y + ONE)));
+    y += ONE + GAP;
+    for p in [(Display, screen), (Sound, sound), (Clear, glass)].into_iter().filter(|p| p.1) {
+        v.push((p.0, rect(0.0, y, W, y + ONE)));
+        y += ONE + GAP;
     }
-    v.push((More, rect(PAD, y - 3.0, W - PAD, y + 23.0)));
-    (v, y + 23.0 + 7.0)
+    v.push((More, rect(W / 2.0 - 95.0, y, W / 2.0 + 95.0, y + LAST)));
+    (v, y + LAST)
+}
+
+/// The pieces of glass: each part has its own, only a switch and what opens beside it share one.
+fn pieces(v: &[(Part, D2D_RECT_F)]) -> Vec<(Part, D2D_RECT_F)> {
+    let joined = |p| v.iter().find(|i| i.0 == p).map(|i| i.1.right);
+    v.iter()
+        .filter(|i| !matches!(i.0, WifiMore | BluetoothMore))
+        .map(|(p, r)| {
+            let right = match p {
+                Wifi => joined(WifiMore),
+                Bluetooth => joined(BluetoothMore),
+                _ => None,
+            };
+            (*p, rect(r.left, r.top, right.unwrap_or(r.right), r.bottom))
+        })
+        .collect()
 }
 
 /// The value (0 to 100) for a mouse position on a slider.
@@ -118,7 +145,7 @@ impl Control {
 
     fn layout(&self) -> (Vec<(Part, D2D_RECT_F)>, f32) {
         let s = self.shown.borrow();
-        layout(s.screen.is_some(), s.sound.is_some())
+        layout(s.screen.is_some(), s.sound.is_some(), s.glass.is_some())
     }
 
     /// Opens the panel with its top right corner here.
@@ -134,8 +161,7 @@ impl Control {
         self.glass.show(true);
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOW);
-            let _ = SetWindowPos(self.glass.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            stack(&[self.hwnd, self.glass.hwnd]);
             let _ = SetForegroundWindow(self.hwnd);
         }
         self.ask(None);
@@ -147,9 +173,9 @@ impl Control {
         let a = app();
         let (w, h) = ((W * a.scale).ceil() as i32, (self.layout().1 * a.scale).ceil() as i32);
         *self.surf.borrow_mut() = Some(Surface::new(&a.gfx, self.hwnd, w, h)?);
-        a.tint(&self.glass, 1.0)?;
+        a.tint(&self.glass)?;
         let (x, y) = self.pos.get();
-        self.glass.place(x, y, w, h, a.corner() * 1.3)?;
+        self.glass.place(x, y, w, h, 0.0)?;
         self.render()
     }
 
@@ -170,8 +196,10 @@ impl Control {
     fn read(&self) {
         let mut s = self.shown.borrow_mut();
         s.dark = !app().light();
+        s.hiding = app().cfg().b("dock.autohide", false);
         s.screen = sys::brightness();
         s.sound = sys::volume();
+        s.glass = sys::transparency().then(|| (app().clear() * 100.0).round() as u32);
     }
 
     /// Something may have changed outside the panel. Called every two seconds, and when Windows changes its colours.
@@ -182,7 +210,8 @@ impl Control {
         let old = self.shown.borrow().clone();
         self.read();
         let new = self.shown.borrow().clone();
-        if (old.dark, old.screen.is_some(), old.sound.is_some()) != (new.dark, new.screen.is_some(), new.sound.is_some()) {
+        let form = |s: &Shown| (s.dark, s.screen.is_some(), s.sound.is_some(), s.glass.is_some());
+        if form(&old) != form(&new) {
             let _ = self.fit();
         } else if old != new {
             let _ = self.render();
@@ -233,6 +262,15 @@ impl Control {
                 sys::set_volume(v);
                 s.sound = sound;
             }
+            Clear if s.glass != Some(v) => {
+                s.glass = Some(v);
+                let a = app();
+                a.sliding.set(Some(v as f32 / 100.0));
+                let _ = a.tint(&self.glass);
+                if let Some(d) = a.dock.get() {
+                    d.retint();
+                }
+            }
             _ => return,
         }
         drop(s);
@@ -244,13 +282,24 @@ impl Control {
         }
     }
 
+    /// Writes the glass slider's value to the settings once it rests. Everything is already drawn that way.
+    fn keep(&self) {
+        let a = app();
+        if let Some(v) = a.sliding.take() {
+            let _ = crate::cfg::set("look", "glass", &format!("{v:.2}"));
+            *a.cfg.borrow_mut() = Rc::new(crate::cfg::Cfg::load());
+        }
+    }
+
     fn step(&self, p: Part, d: i32) {
         let now = match p {
             Display => self.shown.borrow().screen,
+            Clear => self.shown.borrow().glass,
             _ => self.shown.borrow().sound.map(|s| if s.1 { 0 } else { s.0 }),
         };
         if let Some(now) = now {
             self.set(p, (now as i32 + d).clamp(0, 100) as u32);
+            self.keep();
         }
     }
 
@@ -269,16 +318,21 @@ impl Control {
                 let _ = self.fit();
                 return;
             }
-            WifiMore | BluetoothMore | More => {
+            Hiding => {
+                crate::dock::toggle_hiding();
+                self.read();
+            }
+            WifiMore | BluetoothMore | Settings | More => {
                 self.close();
                 match p {
                     WifiMore => apps::open("ms-availablenetworks:"),
                     BluetoothMore => apps::open("ms-settings:bluetooth"),
+                    Settings => crate::bar::customize(),
                     _ => drop(crate::bar::win_combo(b'A')), // Windows' own panel
                 }
                 return;
             }
-            Display | Sound => return,
+            Display | Sound | Clear => return,
         }
         let _ = self.render();
     }
@@ -293,49 +347,64 @@ impl Control {
         let (parts, _) = self.layout();
         let at = |p: Part| parts.iter().find(|i| i.0 == p).map(|i| i.1);
         let big = |r: D2D_RECT_F| rect(r.left * s, r.top * s, r.right * s, r.bottom * s);
+        let whole = |r: D2D_RECT_F| rect((r.left * s).round(), (r.top * s).round(), (r.right * s).round(), (r.bottom * s).round());
         let round = |r: D2D_RECT_F, k: f32| D2D1_ROUNDED_RECT { rect: big(r), radiusX: k * s, radiusY: k * s };
-        let outer = a.corner() * 1.3;
-        let inner = (outer / s - PAD).max(0.0);
+        let curve = |p: Part, r: &D2D_RECT_F| {
+            let half = (r.bottom - r.top) / 2.0;
+            if p.slides() { (a.corner() * 1.2).min(half) } else { half }
+        };
+        let glass: Vec<_> = pieces(&parts).into_iter().map(|(p, r)| { let r = whole(r); (r, curve(p, &r)) }).collect();
+        self.glass.panes(&glass, false)?;
         surf.draw(|rt| unsafe {
-            // Windows sends clicks on fully clear pixels to the window below, so the panel is never fully clear.
-            rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(0.0, 0.0, surf.w as f32, surf.h as f32), radiusX: outer, radiusY: outer }, &brush(rt, rgba(0.0, 0.0, 0.0, 0.012))?);
-            panel_edge(rt, surf.w as f32, surf.h as f32, outer, light)?;
+            // Windows sends clicks on fully clear pixels to the window below, so a piece of glass is never fully clear.
+            let hit = brush(rt, rgba(0.5, 0.5, 0.5, 0.012))?;
+            for (r, k) in &glass {
+                rt.SetTransform(&Matrix3x2::translation(r.left, r.top));
+                let (w, h) = (r.right - r.left, r.bottom - r.top);
+                rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(0.0, 0.0, w, h), radiusX: *k, radiusY: *k }, &hit);
+                panel_edge(rt, w, h, *k, light)?;
+            }
+            rt.SetTransform(&Matrix3x2::identity());
             let ink = brush(rt, a.ink(1.0))?;
-            let soft = brush(rt, a.ink(0.58))?;
+            let soft = brush(rt, a.ink(0.70))?;
             let white = brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?;
-            let accent = brush(rt, rgba(0.04, 0.48, 1.0, 1.0))?;
-            let off = brush(rt, a.ink(0.13))?;
-            let warm = brush(rt, a.ink(0.055))?;
-            let plate = brush(rt, rgba(1.0, 1.0, 1.0, if light { 0.46 } else { 0.085 }))?;
-            let rim = brush(rt, rgba(1.0, 1.0, 1.0, if light { 0.55 } else { 0.10 }))?;
+            let accent = brush(rt, rgba(0.0, 0.48, 1.0, 1.0))?;
+            let off = brush(rt, a.ink(0.15))?;
+            let warm = brush(rt, a.ink(0.07))?;
             let name = a.gfx.font_cut(13.0 * s, 600)?;
-            let small = a.gfx.font_cut(11.5 * s, 400)?;
-            let icon = |k: f32| a.gfx.icon_font(k * s);
-            let tile = |r: D2D_RECT_F| {
-                rt.FillRoundedRectangle(&round(r, inner), &plate);
-                rt.DrawRoundedRectangle(&round(rect(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), inner - 0.5), &rim, 1.0, None);
-            };
+            let small = a.gfx.font_cut(12.0 * s, 500)?;
             let hot = |p: Part| self.hover.get() == Some(p) || self.pressed.get() == Some(p);
-            let button = |p: Part, x: f32, y: f32, r: f32, glyph: &str, on: bool| -> Result<()> {
-                let e = D2D1_ELLIPSE { point: windows_numerics::Vector2 { X: x * s, Y: y * s }, radiusX: r * s, radiusY: r * s };
-                rt.FillEllipse(&e, if on { &accent } else { &off });
-                if hot(p) {
-                    rt.FillEllipse(&e, &brush(rt, if on { rgba(1.0, 1.0, 1.0, 0.16) } else { a.ink(0.10) })?);
+            // A round button: white with a blue symbol while it is on.
+            let button = |p: Part, x: f32, y: f32, r: f32, of: Sign, on: bool, plain: bool| -> Result<()> {
+                let e = |k: f32| D2D1_ELLIPSE { point: Vector2 { X: x * s, Y: y * s }, radiusX: (r + k) * s, radiusY: (r + k) * s };
+                if on {
+                    if light {
+                        rt.FillEllipse(&e(0.8), &brush(rt, rgba(0.0, 0.0, 0.0, 0.10))?);
+                    }
+                    rt.FillEllipse(&e(0.0), &white);
+                } else if !plain {
+                    rt.FillEllipse(&e(0.0), &off);
                 }
-                text(rt, &icon(r * 1.05)?, glyph, big(rect(x - r, y - r, x + r, y + r)), if on { &white } else { &ink }, Align::Center);
-                Ok(())
+                if hot(p) {
+                    rt.FillEllipse(&e(0.0), &brush(rt, if on { rgba(0.0, 0.3, 0.8, 0.10) } else { a.ink(0.10) })?);
+                }
+                let n = if plain { 23.0 } else { 20.0 };
+                sign(rt, of, big(rect(x - r, y - r, x + r, y + r)), n * s, if on { &accent } else { &ink })
             };
-            // Wi-Fi and Bluetooth
+            // Wi-Fi, Bluetooth and dark mode
             let (none, waiting) = (Radios::default(), now.radios.is_none());
             let r = now.radios.as_ref().unwrap_or(&none);
-            tile(rect(PAD, PAD, PAD + LEFT, PAD + TOP));
-            for (p, more, glyph, label, on, detail) in [(Wifi, WifiMore, "\u{E701}", "Wi-Fi", r.wifi, r.network.as_str()), (Bluetooth, BluetoothMore, "\u{E702}", "Bluetooth", r.bluetooth, "")] {
+            for (p, more, of, label, on, detail) in [
+                (Wifi, WifiMore, Sign::Wifi, "Wi-Fi", r.wifi, r.network.as_str()),
+                (Bluetooth, BluetoothMore, Sign::Bluetooth, "Bluetooth", r.bluetooth, ""),
+                (Dark, Dark, Sign::Halves, "Dark Mode", Some(now.dark), ""),
+            ] {
                 let (Some(b), Some(m)) = (at(p), at(more)) else { continue };
                 let y = (b.top + b.bottom) / 2.0;
                 if hot(more) {
-                    rt.FillRoundedRectangle(&round(rect(m.left, m.top + 7.0, m.right - 7.0, m.bottom - 7.0), 9.0), &warm);
+                    rt.FillRoundedRectangle(&round(rect(b.left + 3.0, b.top + 3.0, m.right - 3.0, b.bottom - 3.0), ONE / 2.0 - 3.0), &warm);
                 }
-                button(p, b.left + 26.0, y, 15.0, glyph, on == Some(true))?;
+                button(p, b.left + 31.0, y, 18.0, of, on == Some(true), false)?;
                 let state = match on {
                     None if waiting => "",
                     None => "Not available",
@@ -343,51 +412,60 @@ impl Control {
                     Some(true) if detail.is_empty() => "On",
                     Some(true) => detail,
                 };
-                text(rt, &name, label, big(rect(m.left + 4.0, y - 17.0, m.right - 22.0, y + 1.0)), &ink, Align::Left);
-                text(rt, &small, state, big(rect(m.left + 4.0, y, m.right - 22.0, y + 16.0)), &soft, Align::Left);
-                text(rt, &icon(9.0)?, "\u{E76C}", big(rect(m.right - 24.0, y - 10.0, m.right - 10.0, y + 10.0)), &soft, Align::Center);
+                let l = b.left + BUTTON;
+                text(rt, &name, label, big(rect(l, y - 17.0, m.right - 6.0, y + 1.0)), &ink, Align::Left);
+                text(rt, &small, state, big(rect(l, y, m.right - 12.0, y + 17.0)), &soft, Align::Left);
             }
-            // dark mode
-            if let Some(d) = at(Dark) {
-                tile(d);
-                let x = (d.left + d.right) / 2.0;
-                button(Dark, x, d.top + 37.0, 20.0, "\u{E708}", now.dark)?;
-                text(rt, &name, "Dark Mode", big(rect(d.left, d.top + 63.0, d.right, d.top + 81.0)), &ink, Align::Center);
-                text(rt, &small, if now.dark { "On" } else { "Off" }, big(rect(d.left, d.top + 80.0, d.right, d.top + 96.0)), &soft, Align::Center);
+            for (p, of, on) in [(Hiding, Sign::Dock, now.hiding), (Settings, Sign::Gear, false)] {
+                if let Some(b) = at(p) {
+                    button(p, (b.left + b.right) / 2.0, (b.top + b.bottom) / 2.0, if on { ONE / 2.0 - 4.0 } else { ONE / 2.0 - 2.0 }, of, on, true)?;
+                }
             }
-            // sliders
+            // sliders: a thin line, the knob only shows while the mouse is there
             let sound = now.sound.unwrap_or_default();
             let level = if sound.1 { 0 } else { sound.0 };
             for (p, label, v, low, high) in [
-                (Display, "Display", now.screen.unwrap_or(0), "\u{EC8A}", "\u{E706}"),
-                (Sound, "Sound", level, if level == 0 { "\u{E74F}" } else { "\u{E992}" }, "\u{E995}"),
+                (Display, "Display", now.screen.unwrap_or(0), Sign::Sun(false), Sign::Sun(true)),
+                (Sound, "Sound", level, Sign::Sound(if level == 0 { 0 } else { 1 }), Sign::Sound(3)),
+                (Clear, "Glass", now.glass.unwrap_or(0), Sign::Drop(false), Sign::Drop(true)),
             ] {
                 let Some(t) = at(p) else { continue };
-                tile(t);
-                let y = t.bottom - 20.0;
-                text(rt, &name, label, big(rect(t.left + 13.0, t.top + 8.0, t.right - 60.0, t.top + 27.0)), &ink, Align::Left);
-                let note = if p == Sound && sound.1 { "Muted".into() } else { format!("{v}%") };
-                text(rt, &small, &note, big(rect(t.right - 80.0, t.top + 8.0, t.right - 13.0, t.top + 27.0)), &soft, Align::Right);
-                text(rt, &icon(13.0)?, low, big(rect(t.left + 10.0, y - 10.0, t.left + 28.0, y + 10.0)), &soft, Align::Center);
-                text(rt, &icon(15.0)?, high, big(rect(t.right - 29.0, y - 10.0, t.right - 9.0, y + 10.0)), &soft, Align::Center);
+                let y = t.bottom - 21.0;
+                text(rt, &name, label, big(rect(t.left + 17.0, t.top + 9.0, t.right - 70.0, t.top + 28.0)), &ink, Align::Left);
+                let muted = p == Sound && sound.1;
+                if hot(p) || muted {
+                    let note = match (p, v) {
+                        _ if muted => "Muted".into(),
+                        (Clear, 0) => "Clear".into(),
+                        (Clear, 100) => "Tinted".into(),
+                        _ => format!("{v}%"),
+                    };
+                    text(rt, &small, &note, big(rect(t.right - 80.0, t.top + 9.0, t.right - 17.0, t.top + 28.0)), &soft, Align::Right);
+                }
+                sign(rt, low, big(rect(t.left + 15.0, y - 10.0, t.left + 31.0, y + 10.0)), 15.0 * s, &ink)?;
+                sign(rt, high, big(rect(t.right - 32.0, y - 10.0, t.right - 14.0, y + 10.0)), 16.0 * s, &ink)?;
                 let (l, r) = (t.left + TRACK, t.right - TRACK);
-                let x = l + KNOB / 2.0 + (r - l - KNOB) * v as f32 / 100.0;
-                rt.FillRoundedRectangle(&round(rect(l, y - 3.0, r, y + 3.0), 3.0), &off);
-                rt.FillRoundedRectangle(&round(rect(l, y - 3.0, x, y + 3.0), 3.0), &accent);
-                let grow = if hot(p) { 1.0 } else { 0.0 };
-                let knob = |o: f32, d: f32| round(rect(x - KNOB / 2.0 - o, y - 8.0 - o + d, x + KNOB / 2.0 + o, y + 8.0 + o + d), 8.0 + o);
-                rt.FillRoundedRectangle(&knob(grow + 1.0, 1.0), &brush(rt, rgba(0.0, 0.0, 0.0, 0.10))?);
-                rt.FillRoundedRectangle(&knob(grow + 0.4, 0.4), &brush(rt, rgba(0.0, 0.0, 0.0, 0.16))?);
-                rt.FillRoundedRectangle(&knob(grow, 0.0), &white);
+                rt.FillRoundedRectangle(&round(rect(l, y - 2.4, r, y + 2.4), 2.4), &off);
+                if v > 0 {
+                    rt.FillRoundedRectangle(&round(rect(l, y - 2.4, l + ((r - l) * v as f32 / 100.0).max(4.8), y + 2.4), 2.4), if light { &accent } else { &white });
+                }
+                if hot(p) {
+                    let x = l + KNOB / 2.0 + (r - l - KNOB) * v as f32 / 100.0;
+                    let knob = |o: f32, d: f32| round(rect(x - KNOB / 2.0 - o, y - 7.0 - o + d, x + KNOB / 2.0 + o, y + 7.0 + o + d), 7.0 + o);
+                    rt.FillRoundedRectangle(&knob(1.0, 1.0), &brush(rt, rgba(0.0, 0.0, 0.0, 0.12))?);
+                    rt.FillRoundedRectangle(&knob(0.4, 0.4), &brush(rt, rgba(0.0, 0.0, 0.0, 0.18))?);
+                    rt.FillRoundedRectangle(&knob(0.0, 0.0), &white);
+                }
             }
             if let Some(m) = at(More) {
                 if hot(More) {
-                    rt.FillRoundedRectangle(&round(m, 8.0), &warm);
+                    rt.FillRoundedRectangle(&round(rect(m.left + 2.0, m.top + 2.0, m.right - 2.0, m.bottom - 2.0), LAST / 2.0 - 2.0), &warm);
                 }
-                text(rt, &small, "Windows Quick Settings...", big(m), &soft, Align::Center);
+                text(rt, &small, "Windows Quick Settings...", big(m), &ink, Align::Center);
             }
-            if let Some(f) = self.focus.get().and_then(at) {
-                rt.DrawRoundedRectangle(&round(rect(f.left + 2.0, f.top + 2.0, f.right - 2.0, f.bottom - 2.0), 10.0), &accent, 2.0 * s, None);
+            if let Some((p, f)) = self.focus.get().and_then(|p| at(p).map(|f| (p, f))) {
+                let k = if p.slides() { a.corner() / s } else { (f.bottom - f.top) / 2.0 - 3.0 };
+                rt.DrawRoundedRectangle(&round(rect(f.left + 3.0, f.top + 3.0, f.right - 3.0, f.bottom - 3.0), k), &accent, 2.0 * s, None);
             }
             Ok(())
         })?;
@@ -441,8 +519,8 @@ impl Control {
         let (x, y) = self.pos.get();
         let now = self.shown.borrow();
         let mut t = format!(
-            "open={} waiting={} dark={} screen={:?} sound={:?} radios={:?} focus={:?}\n",
-            self.open.get(), self.waiting.get(), now.dark, now.screen, now.sound, now.radios, self.focus.get()
+            "open={} waiting={} dark={} hiding={} screen={:?} sound={:?} glass={:?} radios={:?} focus={:?}\n",
+            self.open.get(), self.waiting.get(), now.dark, now.hiding, now.screen, now.sound, now.glass, now.radios, self.focus.get()
         );
         for (p, r) in self.layout().0 {
             t += &format!("{p:?} {} {} {} {}\n", x + (r.left * s) as i32, y + (r.top * s) as i32, x + (r.right * s) as i32, y + (r.bottom * s) as i32);
@@ -485,12 +563,16 @@ impl Win for Control {
                     unsafe {
                         let _ = ReleaseCapture();
                     }
+                    self.keep();
                     let _ = self.render();
                 } else if let Some(p) = was.filter(|p| self.hit(l).0 == Some(*p)) {
                     self.run(p);
                 }
             }
-            WM_CAPTURECHANGED => self.pressed.set(None),
+            WM_CAPTURECHANGED => {
+                self.pressed.set(None);
+                self.keep();
+            }
             WM_MOUSEWHEEL => {
                 let (x, y) = self.pos.get(); // the wheel reports a place on the screen
                 if let Some(p) = self.part_at(lo(l) - x, hi(l) - y).0.filter(|p| p.slides()) {
@@ -510,9 +592,10 @@ mod tests {
 
     #[test]
     fn parts_do_not_overlap() {
-        for (screen, sound) in [(true, true), (true, false), (false, true), (false, false)] {
-            let (v, h) = layout(screen, sound);
-            assert_eq!(v.len(), 6 + screen as usize + sound as usize);
+        for n in 0..8 {
+            let (screen, sound, glass) = (n & 1 != 0, n & 2 != 0, n & 4 != 0);
+            let (v, h) = layout(screen, sound, glass);
+            assert_eq!(v.len(), 8 + screen as usize + sound as usize + glass as usize);
             for (i, (p, a)) in v.iter().enumerate() {
                 assert!(a.left >= 0.0 && a.right <= W && a.top >= 0.0 && a.bottom <= h, "{p:?} is outside");
                 for (q, b) in &v[i + 1..] {
@@ -524,7 +607,7 @@ mod tests {
 
     #[test]
     fn sliders_reach_both_ends() {
-        let t = rect(PAD, 0.0, W - PAD, SLIDER);
+        let t = rect(0.0, 0.0, W, ONE);
         assert_eq!((value(0.0, &t), value(W / 2.0, &t), value(W, &t)), (0, 50, 100));
         let all: std::collections::HashSet<u32> = (0..2 * W as i32).map(|x| value(x as f32 / 2.0, &t)).collect();
         assert_eq!(all.len(), 101, "every percent can be chosen");

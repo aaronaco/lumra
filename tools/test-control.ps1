@@ -86,6 +86,11 @@ try {
     Move-To (Spot 'Sound' 0.5 0.68); Down; Move-To (Spot 'Sound' 0.35 0.68); Move-To (Spot 'Sound' 0.35 3); $v = [int](Fact 'sound'); Up
     Check 'dragging changes the volume, also outside the slider' ($v -gt 15 -and $v -lt 40 -and [Vol]::Level -eq $v) "panel $v%, Windows says $([Vol]::Level)%"
     Move-To (Spot 'Sound' 0.5 0.68); Wheel; Check 'the wheel changes it too' ([int](Fact 'sound') -eq $v + 4) "$(Fact 'sound')%"
+    $set = { (Get-Content "$dir\config.toml") -match '^glass = ' -replace '^glass = ([\d.]+).*', '$1' }
+    Move-To (Spot 'Clear' 0.5 0.68); Down; Move-To (Spot 'Clear' 0.8 0.68); $live = [int](Fact 'glass'); $file = & $set; Up; Start-Sleep -Milliseconds 200
+    Check 'the glass slider shows its value at once and saves it when let go' ($live -gt 75 -and $live -lt 99 -and $file -eq '0.35' -and [Math]::Abs([double](& $set) * 100 - $live) -lt 1) "$live%, file $file then $(& $set)"
+    Move-To (Spot 'Clear' 0.5 0.68); Down; Move-To (Spot 'Clear' 0.0 0.68); Up; Start-Sleep -Milliseconds 200; Check 'it reaches fully clear' ((Fact 'glass') -eq 0 -and (& $set) -eq '0.00') (& $set)
+    Click (Spot 'Hiding'); $a = Fact 'hiding'; Click (Spot 'Hiding'); Check 'the dock button switches hiding on and off' ($a -eq 'true' -and (Fact 'hiding') -eq 'false')
     Click (Spot 'Dark' 0.5 0.35); Start-Sleep -Milliseconds 900; $t = Theme; Check 'dark mode switches Windows and its apps' ($t -ne $was.theme) "$($was.theme) to $t"
     Check 'the panel follows and stays open' ((Seen) -and (Fact 'dark') -eq $(if ($t -eq '11') { 'false' } else { 'true' }))
     Click (Spot 'Dark' 0.5 0.35); Start-Sleep -Milliseconds 600; Check 'and back' ((Theme) -eq $was.theme) (Theme)
@@ -99,7 +104,7 @@ try {
         Click (Spot 'Wifi'); Check 'and back' (Wait-Radio 'wifi' $was.wifi)
     }
     Key 0x09; Key 0x09; Check 'Tab moves through the controls' ((Fact 'focus') -match 'WifiMore')
-    foreach ($i in 1..4) { Key 0x28 }; $a = [int](Fact 'screen'); Key 0x25; Check 'arrow keys move a slider' ((Fact 'focus') -match 'Display' -and [int](Fact 'screen') -eq $a - 5) "$a% to $(Fact 'screen')%"
+    for ($i = 0; $i -lt 9 -and (Fact 'focus') -notmatch 'Display'; $i++) { Key 0x28 }; $a = [int](Fact 'screen'); Key 0x25; Check 'arrow keys move a slider' ((Fact 'focus') -match 'Display' -and [int](Fact 'screen') -eq $a - 5) "$a% to $(Fact 'screen')%"
     Key 0x1B; Check 'Esc closes it' (-not (Seen))
     $i = Spot 'Icon'; Click $i; Start-Sleep -Milliseconds 300; $o = Seen; Click $i; Start-Sleep -Milliseconds 300; Check 'a second click on the icon closes it' ($o -and -not (Seen))
     Click $i; Start-Sleep -Milliseconds 300; $o = Seen; Click @(30, 15); Start-Sleep -Milliseconds 300; Check 'clicking a menu title swaps it for the menu' ($o -and -not (Seen) -and [CC.W]::IsWindowVisible([CC.W]::FindWindow('MacShellWindow', 'mac-shell menu')))
