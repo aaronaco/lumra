@@ -365,6 +365,7 @@ struct Settings {
     page: Cell<usize>,
     hover: Cell<Option<Zone>>,
     pressed: Cell<Option<Zone>>,
+    mouse: Cell<isize>, // where it was last
     focus: Cell<Option<Zone>>,
     tried: Cell<Option<(usize, f32)>>, // a slider that is being moved: its row and value
     active: Cell<bool>,
@@ -786,6 +787,8 @@ impl Win for Shell {
                     }
                     return None;
                 }
+                // Windows also tells about a mouse that rests, after windows around it changed. That must not end the use of the keys.
+                WM_MOUSEMOVE if w.0 & 1 == 0 && me.mouse.replace(l.0) == l.0 => {}
                 WM_MOUSEMOVE => {
                     let (x, y) = spot(l);
                     if let (Some(Zone::Row(i)), Some(_)) = (me.pressed.get(), me.tried.get()) {
@@ -877,6 +880,7 @@ pub fn run(page: usize) -> Result<()> {
             focus: Default::default(),
             tried: Default::default(),
             active: Cell::new(true),
+            mouse: Cell::new(-1),
         });
         me.show()?;
         attach(hwnd, Rc::new(Shell(me.clone())));

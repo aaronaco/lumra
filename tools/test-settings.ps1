@@ -50,13 +50,13 @@ try {
     Check 'the dock grows while the slider moves' ($b -gt $a + 40 -and $file -eq '40') "$a to $b pixels wide, file still $file"
     Send 0x202 (Spot 'dock.size' 0.6); Start-Sleep -Milliseconds 400
     Check 'and the size is saved when it is let go' ((Saved 'dock.size') -eq $now -and [int]$now -gt 50) (Saved 'dock.size')
-    Check 'comments and all other lines stay' (@(Compare-Object ($default.TrimEnd() -split '\r?\n') ((Get-Content "$dir\config.toml" -Raw).TrimEnd() -split '\r?\n')).Count -eq 2 -and ((Get-Content "$dir\config.toml") -match '^size').Contains('# icon size'))
+    Check 'comments and all other lines stay' (@(Compare-Object ($default.TrimEnd() -split '\r?\n') ((Get-Content "$dir\config.toml" -Raw).TrimEnd() -split '\r?\n')).Count -eq 2 -and ((Get-Content "$dir\config.toml") -match '^size = .*# icon size').Count -eq 1) ((Compare-Object ($default.TrimEnd() -split '\r?\n') ((Get-Content "$dir\config.toml" -Raw).TrimEnd() -split '\r?\n') | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) -join ' | ')
     Send 0x201 (Spot 'dock.magnify' 0.5); Send 0x200 (Spot 'dock.magnify' -3) (Win) 1; Send 0x202 (Spot 'dock.magnify' -3); Start-Sleep -Milliseconds 300; Check 'magnification goes down to off' ((Saved 'dock.magnify') -eq '1') (Saved 'dock.magnify')
     Check 'the waiting time only counts with hiding on' (-not (Shown 'dock.autohide_delay'))
     Click (Spot 'dock.autohide'); $on = Saved 'dock.autohide'; $d = Shown 'dock.autohide_delay'; Click (Spot 'dock.autohide')
     Check 'hiding switches on and off' ($on -eq 'true' -and $d -eq '100' -and (Saved 'dock.autohide') -eq 'false')
     # keyboard
-    foreach ($k in 0x09, 0x27) { Key $k }; Start-Sleep -Milliseconds 300; Check 'Tab and the arrow keys move a slider' ([int](Saved 'dock.size') -eq [int]$now + 5) (Saved 'dock.size')
+    foreach ($k in 0x09, 0x27) { Key $k }; Start-Sleep -Milliseconds 300; Check 'Tab and the arrow keys move a slider' ([int](Saved 'dock.size') -eq [int]$now + 5) "$(Saved 'dock.size'), $((List)[0])"
     # look and a list of choices
     Click (Spot 'page=Appearance'); $to = if ($Theme -eq 'light') { 'dark' } else { 'light' }; Click (Spot "look=$to"); $c = Saved 'look.theme'; Click (Spot "look=$Theme"); Check 'light and dark' ($c -eq $to -and (Saved 'look.theme') -eq $Theme)
     Click (Spot 'page=Search'); Click (Spot 'search.hotkey' 0.9); Start-Sleep -Milliseconds 300
