@@ -1,5 +1,5 @@
-//! A first test, only for a virtual machine: can a sign-in add-on (a "credential provider") cover the whole sign-in
-//! screen of Windows, and can it hand over a password or a PIN that was typed there?
+//! A sign-in page for Windows that looks like the lock screen of a Mac. It is a "credential provider", an add-on for the
+//! sign-in screen of Windows. So far only for a virtual machine.
 //!
 //! It runs inside LogonUI.exe, so three rules hold everywhere:
 //! - It does nothing when nobody is signed in yet, so starting the PC always shows Windows' own sign-in.
@@ -8,6 +8,25 @@
 #![allow(non_snake_case)]
 mod overlay;
 mod provider;
+mod user;
+// The drawing comes from mac-shell, so this page and its lock screen always look the same.
+#[allow(dead_code)]
+#[path = "../../mac-shell/src/dates.rs"]
+mod dates;
+#[allow(dead_code)]
+#[path = "../../mac-shell/src/gfx.rs"]
+mod gfx;
+#[path = "../../mac-shell/src/page.rs"]
+mod page;
+#[allow(dead_code)]
+#[path = "../../mac-shell/src/signs.rs"]
+mod signs;
+#[allow(dead_code)]
+#[path = "../../mac-shell/src/sys.rs"]
+mod sys;
+#[allow(dead_code)]
+#[path = "../../mac-shell/src/win.rs"]
+mod win;
 
 use std::{ffi::c_void, fs::OpenOptions, io::Write, sync::atomic::AtomicIsize};
 use windows::{
@@ -28,7 +47,7 @@ pub const CLSID: GUID = GUID::from_u128(0x5b0e6c52_7c1d_4f0a_9a53_1f6f0f6f7a11);
 /// Windows' own provider for the PIN.
 pub const PIN: GUID = GUID::from_u128(0xd6886603_9d2f_4eb2_b667_1971041fa96b);
 pub static HERE: AtomicIsize = AtomicIsize::new(0);
-const HOME: &str = "C:\\mac-signin";
+pub const HOME: &str = "C:\\mac-signin";
 
 /// Steps and error codes for the test. Never call this with anything that was typed.
 pub fn log(s: impl AsRef<str>) {
@@ -43,21 +62,37 @@ pub fn setting(file: &str) -> String {
     std::fs::read_to_string(format!("{HOME}\\{file}")).unwrap_or_default().trim().to_string()
 }
 
-/// "password", "pin" or "crash". Nothing: this add-on does nothing.
+/// "password" or "pin". Nothing: this add-on does nothing. "crash" and "crash late" are for the tests.
 pub fn mode() -> String {
     setting("mode.txt")
 }
 
 /// Windows starts a crashed sign-in screen again, with us in it, so a mistake of ours could lock somebody out. Each start
-/// is counted here until our screen has lived for two seconds. After two starts that did not, we stay away.
-const TRIES: &str = "C:\\mac-signin\\tries.txt";
+/// is counted here until our page has lived for two seconds, and each PIN or password until Windows has answered. After
+/// two that did not get that far, we stay away.
+const STARTS: &str = "tries.txt";
+const SENDS: &str = "sends.txt";
+fn count(file: &str) -> u32 {
+    setting(file).parse().unwrap_or(0)
+}
+fn one_more(file: &str) -> bool {
+    std::fs::write(format!("{HOME}\\{file}"), (count(file) + 1).to_string()).is_ok()
+}
+fn forget(file: &str) {
+    let _ = std::fs::remove_file(format!("{HOME}\\{file}"));
+}
 pub fn may_try() -> bool {
-    let n: u32 = setting("tries.txt").parse().unwrap_or(0);
     // Without a way to count there is no way to stop, so then we stay away too.
-    n < 2 && std::fs::write(TRIES, (n + 1).to_string()).is_ok()
+    count(STARTS) < 2 && count(SENDS) < 2 && one_more(STARTS)
 }
 pub fn lived() {
-    let _ = std::fs::remove_file(TRIES);
+    forget(STARTS);
+}
+pub fn sending() {
+    one_more(SENDS);
+}
+pub fn answered() {
+    forget(SENDS);
 }
 
 /// Whether somebody is signed in behind this sign-in screen. Windows says "sign in" for unlocking too, so it does not tell us.

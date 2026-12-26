@@ -1,25 +1,49 @@
-//! Our own full-screen window over Windows' sign-in screen, on a thread of its own.
-use crate::{HERE, log};
-use std::sync::{
-    Mutex,
-    atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst},
+//! Our own full-screen page over Windows' sign-in screen, on a thread of its own. It looks like the lock screen of mac-shell
+//! (the drawing is the same file), with a field for the PIN or the password where a Mac has it.
+use crate::{HERE, dates, gfx::*, log, page::*, sys, user::User};
+use std::{
+    cell::RefCell,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering::SeqCst},
+    },
+    time::{Duration, Instant},
 };
 use windows::{
-    Win32::{Foundation::*, Graphics::Gdi::*, System::{LibraryLoader::{GetModuleHandleW, GetProcAddress}, Threading::GetCurrentThreadId}, UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*}},
+    Win32::{
+        Foundation::*,
+        Graphics::Direct2D::*,
+        System::{Com::*, SystemInformation::GetLocalTime, Threading::*},
+        UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    },
     core::*,
 };
+use windows_numerics::Vector2;
 
-/// What is typed. Wiped as soon as Windows has it.
+/// What is typed. Wiped as soon as Windows has it. It has its full size from the start, so it never moves in memory and
+/// leaves nothing behind.
 static TYPED: Mutex<Vec<u16>> = Mutex::new(Vec::new());
-static NOTE: Mutex<String> = Mutex::new(String::new());
+const MOST: usize = 127;
+static WORDS: Mutex<String> = Mutex::new(String::new());
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static STARTED: AtomicBool = AtomicBool::new(false);
+static WRONG: AtomicU32 = AtomicU32::new(0);
 /// Enter was pressed and Windows has not asked for it yet.
 pub static SEND: AtomicBool = AtomicBool::new(false);
-/// Esc was pressed: until this sign-in screen ends, only Windows' own is there.
+/// Until this sign-in screen ends, only Windows' own is there.
 pub static AWAY: AtomicBool = AtomicBool::new(false);
 /// Tells Windows to ask our provider again.
 static ASK: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);
+
+const RESULT: u32 = WM_APP + 1; // 0 is right, 1 is wrong, 2 is anything else
+const FRONT: usize = 1; // looks after the front and the clock
+const LIVED: usize = 2;
+const MOVE: usize = 3; // the shake and the wheel
+const PRESS: usize = 4; // Windows' OK button
+const BACK: usize = 5;
+const WATCH: usize = 6; // no answer
+const LEAVE: usize = 7;
+const SHAKE: f32 = 0.45; // seconds
 
 pub fn wipe(v: &mut Vec<u16>) {
     v.iter_mut().for_each(|c| unsafe { std::ptr::write_volatile(c, 0) });
@@ -28,7 +52,8 @@ pub fn wipe(v: &mut Vec<u16>) {
 
 pub fn take() -> Vec<u16> {
     let mut t = TYPED.lock().unwrap();
-    let v = t.clone();
+    let mut v = Vec::with_capacity(t.len() + 1); // one more for the zero at the end
+    v.extend_from_slice(&t);
     wipe(&mut t);
     v
 }
@@ -37,63 +62,239 @@ pub fn on_enter(f: Box<dyn Fn() + Send>) {
     *ASK.lock().unwrap() = Some(f);
 }
 
-pub fn note(s: &str) {
-    *NOTE.lock().unwrap() = s.into();
-    let h = HWND(WINDOW.load(SeqCst) as *mut _);
-    if !h.is_invalid() {
-        let _ = unsafe { InvalidateRect(Some(h), None, false) };
+fn ask() {
+    if let Some(f) = &*ASK.lock().unwrap() {
+        f();
     }
 }
 
-pub fn show(owner: HWND) {
+fn post(m: u32, w: usize) {
+    let h = WINDOW.load(SeqCst);
+    if h != 0 {
+        let _ = unsafe { PostMessageW(Some(HWND(h as *mut _)), m, WPARAM(w), LPARAM(0)) };
+    }
+}
+
+/// What Windows says about the PIN or the password, with its words for it.
+pub fn result(status: NTSTATUS, words: &str) {
+    *WORDS.lock().unwrap() = words.lines().next().unwrap_or_default().into();
+    let known = matches!(status.0 as u32, 0xc000006d | 0xc000006a); // wrong name or password, wrong password
+    // After three wrong ones Windows' own screen goes on. It may want more than a field, such as a new PIN.
+    let again = known && WRONG.fetch_add(!status.is_ok() as u32, SeqCst) < 2;
+    post(RESULT, if status.is_ok() { 0 } else if again { 1 } else { 2 });
+}
+
+pub fn hide() {
+    post(WM_CLOSE, 0);
+}
+
+pub fn show(owner: HWND, user: User) {
     if AWAY.load(SeqCst) || STARTED.swap(true, SeqCst) {
         return;
     }
     let owner = owner.0 as isize;
     std::thread::spawn(move || {
-        let r = std::panic::catch_unwind(|| run(HWND(owner as *mut _)));
-        log(format!("overlay ended: {:?}", r.map(|r| r.map_err(|e| e.code()))));
+        let r = std::panic::catch_unwind(move || run(HWND(owner as *mut _), user));
+        let well = matches!(r, Ok(Ok(())));
+        log(format!("page ended: {:?}", r.map(|r| r.map_err(|e| e.code())).map_err(|_| "a mistake of ours")));
         WINDOW.store(0, SeqCst);
+        PAGE.take();
+        wipe(&mut TYPED.lock().unwrap());
         STARTED.store(false, SeqCst);
+        if !well {
+            AWAY.store(true, SeqCst); // Windows' own goes on
+            ask();
+        }
     });
 }
 
-pub fn hide() {
-    let h = WINDOW.load(SeqCst);
-    if h != 0 {
-        let _ = unsafe { PostMessageW(Some(HWND(h as *mut _)), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+thread_local! {
+    static PAGE: RefCell<Option<Ours>> = const { RefCell::new(None) };
+}
+
+struct Ours {
+    g: Gfx,
+    v: View,
+    user: User,
+    owner: HWND,
+    drawn: String,
+    dots: usize,
+    since: Instant, // the last key
+    busy: Option<Instant>,
+    shake: Option<Instant>,
+    pressed: bool,  // Windows' OK button, after no answer
+    resting: bool,  // Windows' window has the keyboard for a moment
+    done: bool,
+}
+
+/// Places in the field, in points from its middle.
+const FIELD: (f32, f32) = (196.0, 30.0);
+/// The part of the page that changes while typing: left and right of the middle, and up from the bottom.
+const PART: (f32, f32, f32) = (190.0, 92.0, 8.0);
+const FIELD_Y: f32 = 62.0; // its middle, up from the bottom
+const WAY_OUT: &str = "Windows\u{2019} own sign-in (Esc)";
+
+impl Ours {
+    fn spot(&self) -> (i32, i32, i32, i32) {
+        let (s, w, h) = (self.v.s, self.v.page.w, self.v.page.h);
+        let half = ((PART.0 * s) as i32).min(w / 2);
+        (w / 2 - half, h - (PART.1 * s) as i32, w / 2 + half, h - (PART.2 * s) as i32)
+    }
+
+    /// The clock and everything else, when something of it has changed.
+    fn all(&mut self) -> Result<()> {
+        let date = dates::name(&unsafe { GetLocalTime() }, "ddd MMM d");
+        let time = sys::time(&self.user.clock);
+        let (bat, net) = (sys::battery(), sys::net());
+        let key = format!("{date}|{time}|{bat:?}|{net:?}");
+        if self.drawn != key {
+            self.v.draw(&self.g, &date, &time, bat, net)?;
+            self.drawn = key;
+            self.field()?;
+        }
+        Ok(())
+    }
+
+    fn field(&self) -> Result<()> {
+        let (s, (l, t, r, b)) = (self.v.s, self.spot());
+        let (w, h) = ((r - l) as f32, (b - t) as f32);
+        let p = &self.v.page;
+        let base: Vec<u32> = (t..b).flat_map(|y| p.px[(y * p.w + l) as usize..(y * p.w + r) as usize].iter().copied()).collect();
+        let slide = self.shake.map_or(0.0, |at| {
+            let k = (at.elapsed().as_secs_f32() / SHAKE).min(1.0);
+            (k * std::f32::consts::TAU * 3.0).sin() * (1.0 - k) * 11.0 * s
+        });
+        let (cx, cy) = (w / 2.0 + slide, h - (FIELD_Y - PART.2) * s);
+        let pic = self.g.sprite(w as i32, h as i32, |rt| unsafe {
+            let white = |a: f32| brush(rt, rgba(1.0, 1.0, 1.0, a));
+            let (fw, fh) = (FIELD.0 * s, FIELD.1 * s);
+            let pill = |grow: f32| D2D1_ROUNDED_RECT {
+                rect: rect(cx - fw / 2.0 - grow, cy - fh / 2.0 - grow, cx + fw / 2.0 + grow, cy + fh / 2.0 + grow),
+                radiusX: fh / 2.0 + grow,
+                radiusY: fh / 2.0 + grow,
+            };
+            // Glass: a soft shade around it, light inside, and a rim that is bright at the top.
+            for i in 1..=4 {
+                rt.DrawRoundedRectangle(&pill(i as f32 * s), &brush(rt, rgba(0.0, 0.0, 0.0, 0.05 - 0.01 * i as f32))?, 1.5 * s, None);
+            }
+            rt.FillRoundedRectangle(&pill(0.0), &brush(rt, rgba(0.0, 0.0, 0.0, 0.10))?);
+            rt.FillRoundedRectangle(&pill(0.0), &white(0.20)?);
+            let rim = whites(rt, &[(0.0, 0.55), (0.5, 0.16), (1.0, 0.30)], (cx, cy - fh / 2.0), (cx, cy + fh / 2.0))?;
+            rt.DrawRoundedRectangle(&pill(-0.5 * s), &rim, s, None);
+            let (left, right) = (cx - fw / 2.0 + 14.0 * s, cx + fw / 2.0 - fh / 2.0);
+            let ink = white(0.96)?;
+            if self.dots == 0 {
+                text(rt, &self.g.font(13.0 * s, 450)?, if self.user.pin { "Enter PIN" } else { "Enter Password" }, rect(left + 5.0 * s, cy - fh / 2.0, right, cy + fh / 2.0), &white(0.72)?, Align::Left);
+            }
+            // The last dots stay in sight when there are too many.
+            let (step, end) = (10.5 * s, right - 16.0 * s);
+            let over = (left + self.dots as f32 * step - end).max(0.0);
+            rt.PushAxisAlignedClip(&rect(left - 2.0 * s, cy - fh, end + 3.0 * s, cy + fh), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            for i in 0..self.dots {
+                let x = left + (i as f32 + 0.5) * step - over;
+                rt.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: x, Y: cy }, radiusX: 3.6 * s, radiusY: 3.6 * s }, &ink);
+            }
+            let on = self.since.elapsed().as_millis() / 500 % 2 == 0;
+            if self.busy.is_none() && on && !self.done {
+                let x = left + self.dots as f32 * step - over + s;
+                rt.FillRectangle(&rect(x, cy - 8.0 * s, x + 1.5 * s, cy + 8.0 * s), &ink);
+            }
+            rt.PopAxisAlignedClip();
+            if let Some(at) = self.busy {
+                // The turning wheel: eight lines, one after the other bright.
+                let first = (at.elapsed().as_millis() / 90) as i32;
+                for i in 0..8 {
+                    let a = i as f32 * std::f32::consts::TAU / 8.0;
+                    let d = |r: f32| Vector2 { X: right + a.sin() * r * s, Y: cy - a.cos() * r * s };
+                    let bright = 1.0 - (first - i).rem_euclid(8) as f32 / 9.0;
+                    rt.DrawLine(d(3.6), d(7.4), &white(bright)?, 1.9 * s, None);
+                }
+            } else if self.dots > 0 {
+                rt.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: right, Y: cy }, radiusX: 10.0 * s, radiusY: 10.0 * s }, &white(0.9)?);
+                let dark = brush(rt, rgba(0.16, 0.18, 0.24, 1.0))?;
+                let at = |x: f32, y: f32| Vector2 { X: right + x * s, Y: cy + y * s };
+                for (a, b) in [((-4.4, 0.0), (4.2, 0.0)), ((0.6, -3.8), (4.4, 0.0)), ((0.6, 3.8), (4.4, 0.0))] {
+                    rt.DrawLine(at(a.0, a.1), at(b.0, b.1), &dark, 1.7 * s, None);
+                }
+            }
+            let words = WORDS.lock().unwrap().clone();
+            let words = if !words.is_empty() { words } else if !self.user.pin && GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0 { "Caps Lock is on".into() } else { String::new() };
+            let line = |up: f32, size: f32, words: &str, weight: i32, a: f32| -> Result<()> {
+                let y = h - (up - PART.2) * s;
+                let f = self.g.font(size * s, weight)?;
+                let at = |d: f32| rect(0.0, y - 9.0 * s + d, w, y + 9.0 * s + d);
+                text(rt, &f, words, at(s), &brush(rt, rgba(0.0, 0.0, 0.0, a * 0.35))?, Align::Center);
+                text(rt, &f, words, at(0.0), &white(a)?, Align::Center);
+                Ok(())
+            };
+            line(36.0, 12.0, &words, 550, 0.95)?;
+            line(18.0, 11.0, WAY_OUT, 450, 0.55)
+        })?;
+        let (ox, oy) = (self.v.main.0 + l, self.v.main.1 + t);
+        let c = self.v.surf.canvas();
+        c.paste(&base, r - l, ox, oy);
+        c.put(&pic, ox as f32, oy as f32, w, h);
+        self.v.surf.patch(RECT { left: ox, top: oy, right: ox + r - l, bottom: oy + b - t })
+    }
+
+    /// What is at this place: Some(true) is the arrow, Some(false) the way out.
+    fn hit(&self, x: i32, y: i32) -> Option<bool> {
+        let s = self.v.s;
+        let (x, up) = ((x - self.v.main.0) as f32 - self.v.page.w as f32 / 2.0, (self.v.page.h - (y - self.v.main.1)) as f32);
+        if up < 27.0 * s && x.abs() < 90.0 * s {
+            Some(false)
+        } else if (up - FIELD_Y * s).abs() < 15.0 * s && (x - (FIELD.0 - FIELD.1) / 2.0 * s).abs() < 15.0 * s && self.dots > 0 {
+            Some(true)
+        } else {
+            None
+        }
     }
 }
 
-fn run(owner: HWND) -> Result<()> {
+fn view(g: &Gfx, h: HWND, u: &User) -> Result<View> {
+    View::new(g, h, &u.me, u.wall.as_deref().ok_or(0xff20242c), "")
+}
+
+/// Puts our window in front, with the keyboard. Windows' own window lives on another thread, which has it now.
+unsafe fn to_front(h: HWND) {
     unsafe {
+        let front = GetWindowThreadProcessId(GetForegroundWindow(), None);
+        let me = GetCurrentThreadId();
+        let joined = front != 0 && front != me && AttachThreadInput(me, front, true).as_bool();
+        let _ = SetForegroundWindow(h);
+        let _ = SetFocus(Some(h));
+        if joined {
+            let _ = AttachThreadInput(me, front, false);
+        }
+    }
+}
+
+fn run(owner: HWND, user: User) -> Result<()> {
+    unsafe {
+        let start = Instant::now();
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        *TYPED.lock().unwrap() = Vec::with_capacity(MOST + 1);
+        WORDS.lock().unwrap().clear();
         let hi = HINSTANCE(HERE.load(SeqCst) as *mut _);
         let class = w!("mac-signin");
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi, lpszClassName: class, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
-        let (w, h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-        // Three ways to try: a window of its own, one that belongs to Windows' window, and one inside it.
-        let how = crate::setting("how.txt");
-        let (own, style) = match how.as_str() {
-            "alone" => (None, WS_POPUP),
-            "inside" => ((!owner.is_invalid()).then_some(owner), WS_CHILD),
-            _ => ((!owner.is_invalid()).then_some(owner), WS_POPUP),
-        };
-        let top = if style == WS_CHILD { WINDOW_EX_STYLE(0) } else { WS_EX_TOPMOST | WS_EX_TOOLWINDOW };
-        let win = CreateWindowExW(top, class, w!("mac-signin"), style | WS_VISIBLE, 0, 0, w, h, own, None, Some(hi), None)?;
-        let _ = SetWindowPos(win, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        // It belongs to Windows' window, so it always lies above it.
+        let win = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, class, w!("mac-signin"), WS_POPUP, 0, 0, 0, 0, (!owner.is_invalid()).then_some(owner), None, Some(hi), None)?;
         WINDOW.store(win.0 as isize, SeqCst);
-        // The keyboard belongs to the window in front, which lives on another thread of LogonUI.
-        let front = GetWindowThreadProcessId(GetForegroundWindow(), None);
-        let me = GetCurrentThreadId();
-        let joined = front != 0 && front != me && windows::Win32::System::Threading::AttachThreadInput(me, front, true).as_bool();
-        let a = SetForegroundWindow(win).as_bool();
-        let f = SetFocus(Some(win)).is_ok();
-        if joined {
-            let _ = windows::Win32::System::Threading::AttachThreadInput(me, front, false);
-        }
-        log(format!("overlay \"{how}\" {w} x {h}, owner {}, in front {a}, focus {f}, really in front {}", own.is_some(), GetForegroundWindow() == win));
-        SetTimer(Some(win), 1, 500, None);
-        SetTimer(Some(win), 2, 2000, None);
+        let _ = FONT.set(format!("{}\\Inter.ttf", crate::HOME).into());
+        let g = Gfx::new()?;
+        g.use_font("Inter");
+        let v = view(&g, win, &user)?;
+        let mut o = Ours { g, v, user, owner, drawn: String::new(), dots: 0, since: Instant::now(), busy: None, shake: None, pressed: false, resting: false, done: false };
+        o.all()?;
+        PAGE.replace(Some(o));
+        let _ = SetWindowPos(win, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        to_front(win);
+        let (_, _, w, h) = whole();
+        log(format!("page {w} x {h} at {} dpi after {} ms, owner {}, in front {}", GetDpiForSystem(), start.elapsed().as_millis(), !owner.is_invalid(), GetForegroundWindow() == win));
+        SetTimer(Some(win), FRONT, 500, None);
+        SetTimer(Some(win), LIVED, 2000, None);
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&m);
@@ -103,52 +304,189 @@ fn run(owner: HWND) -> Result<()> {
     }
 }
 
+/// Gives the screen back to Windows' own sign-in, until this sign-in screen ends.
+fn step_aside(h: HWND, why: &str) {
+    log(format!("Windows' own sign-in goes on: {why}"));
+    wipe(&mut TYPED.lock().unwrap());
+    SEND.store(false, SeqCst);
+    AWAY.store(true, SeqCst);
+    crate::answered();
+    ask();
+    let _ = unsafe { DestroyWindow(h) };
+}
+
+fn submit(h: HWND, o: &mut Ours) {
+    if o.dots == 0 || o.busy.is_some() || o.done {
+        return;
+    }
+    o.busy = Some(Instant::now());
+    o.pressed = false;
+    WORDS.lock().unwrap().clear();
+    let _ = o.field();
+    crate::sending();
+    SEND.store(true, SeqCst);
+    unsafe {
+        SetTimer(Some(h), MOVE, 45, None);
+        SetTimer(Some(h), WATCH, 3000, None);
+    }
+    ask();
+}
+
+/// Windows waits for its OK button behind our page before it takes anything new. This presses it.
+unsafe fn press_ok(h: HWND, o: &mut Ours) {
+    unsafe {
+        o.resting = true;
+        to_front(o.owner);
+        let key = |f| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_RETURN, dwFlags: f, ..Default::default() } } };
+        let n = SendInput(&[key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)], size_of::<INPUT>() as i32);
+        log(format!("pressed Windows' OK: {n}, it was in front {}", GetForegroundWindow() == o.owner));
+        SetTimer(Some(h), BACK, 200, None);
+    }
+}
+
+fn timer(h: HWND, id: usize, o: &mut Ours) -> Option<&'static str> {
+    unsafe {
+        match id {
+            FRONT => {
+                let _ = o.all();
+                let _ = o.field(); // the blinking line
+                // Windows sometimes puts its own window in front again after ours came.
+                if !o.resting && GetForegroundWindow() != h {
+                    to_front(h);
+                }
+            }
+            LIVED => {
+                let _ = KillTimer(Some(h), LIVED);
+                crate::lived();
+            }
+            MOVE => {
+                if o.shake.is_some_and(|at| at.elapsed() > Duration::from_secs_f32(SHAKE)) {
+                    o.shake = None;
+                }
+                if o.shake.is_none() && o.busy.is_none() {
+                    let _ = KillTimer(Some(h), MOVE);
+                }
+                let _ = o.field();
+            }
+            PRESS => {
+                let _ = KillTimer(Some(h), PRESS);
+                press_ok(h, o);
+            }
+            BACK => {
+                let _ = KillTimer(Some(h), BACK);
+                o.resting = false;
+                to_front(h);
+            }
+            WATCH => {
+                if o.busy.is_none() || o.pressed {
+                    let _ = KillTimer(Some(h), WATCH);
+                }
+                if o.busy.is_some() {
+                    if o.pressed {
+                        return Some("no answer");
+                    }
+                    o.pressed = true;
+                    press_ok(h, o);
+                }
+            }
+            LEAVE => return Some("signed in, but this screen is still here"),
+            _ => {}
+        }
+        None
+    }
+}
+
+fn answer(h: HWND, what: usize, o: &mut Ours) -> Option<&'static str> {
+    unsafe {
+        let _ = KillTimer(Some(h), WATCH);
+        match what {
+            // The page stays until Windows takes the whole sign-in screen away, so nothing flashes up in between.
+            0 => {
+                o.done = true;
+                SetTimer(Some(h), LEAVE, 6000, None);
+            }
+            1 => {
+                (o.busy, o.dots, o.shake) = (None, 0, Some(Instant::now()));
+                SetTimer(Some(h), MOVE, 15, None);
+                SetTimer(Some(h), PRESS, 300, None);
+            }
+            _ => return Some("it has something to say"),
+        }
+        None
+    }
+}
+
+fn key(h: HWND, c: u16, o: &mut Ours) {
+    if o.busy.is_some() || o.done {
+        return;
+    }
+    let mut t = TYPED.lock().unwrap();
+    match c {
+        8 => {
+            if let Some(last) = t.last_mut() {
+                unsafe { std::ptr::write_volatile(last, 0) };
+            }
+            t.pop();
+        }
+        127 => wipe(&mut t), // Ctrl+Backspace
+        c if c >= 32 && t.len() < MOST => t.push(c),
+        _ => {}
+    }
+    o.dots = t.len();
+    drop(t);
+    if c == 13 {
+        return submit(h, o);
+    }
+    o.since = Instant::now();
+    WORDS.lock().unwrap().clear();
+    let _ = o.field();
+}
+
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // A mistake of ours must not take the whole sign-in screen down.
+    std::panic::catch_unwind(|| unsafe { handle(h, m, w, l) }).unwrap_or_else(|_| {
+        step_aside(h, "a mistake of ours");
+        LRESULT(0)
+    })
+}
+
+unsafe fn handle(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // Not borrowed while our window goes, because that sends messages here again.
+    let with = |f: &mut dyn FnMut(&mut Ours) -> Option<&'static str>| {
+        let why = PAGE.with(|p| p.try_borrow_mut().ok().and_then(|mut p| p.as_mut().and_then(f)));
+        if let Some(why) = why {
+            step_aside(h, why);
+        }
+        LRESULT(0)
+    };
+    let (x, y) = ((l.0 & 0xffff) as i16 as i32, (l.0 >> 16 & 0xffff) as i16 as i32);
     unsafe {
         match m {
-            WM_CHAR => {
-                let c = w.0 as u16;
-                match c {
-                    27 => {
-                        log("Esc: back to Windows' own sign-in");
-                        wipe(&mut TYPED.lock().unwrap());
-                        AWAY.store(true, SeqCst);
-                        if let Some(f) = &*ASK.lock().unwrap() {
-                            f();
-                        }
-                        let _ = DestroyWindow(h);
-                    }
-                    8 => drop(TYPED.lock().unwrap().pop()),
-                    13 => {
-                        SEND.store(true, SeqCst);
-                        note("...");
-                        if let Some(f) = &*ASK.lock().unwrap() {
-                            f();
-                        }
-                    }
-                    c if c >= 32 => TYPED.lock().unwrap().push(c),
-                    _ => {}
+            WM_CHAR if w.0 == 27 => with(&mut |_| Some("Esc")),
+            WM_CHAR => with(&mut |o| {
+                key(h, w.0 as u16, o);
+                None
+            }),
+            WM_LBUTTONDOWN => with(&mut |o| match o.hit(x, y) {
+                Some(true) => {
+                    submit(h, o);
+                    None
                 }
-                let _ = InvalidateRect(Some(h), None, false);
-                LRESULT(0)
-            }
-            WM_TIMER if w.0 == 2 => {
-                let _ = KillTimer(Some(h), 2);
-                crate::lived();
-                list();
-                LRESULT(0)
-            }
-            WM_TIMER => {
-                // Windows sometimes puts its own window in front again after ours came.
-                if GetForegroundWindow() != h {
-                    let _ = SetForegroundWindow(h);
-                    let _ = SetFocus(Some(h));
-                }
-                LRESULT(0)
-            }
-            WM_ERASEBKGND => LRESULT(1),
-            WM_PAINT => {
-                paint(h);
+                Some(false) => Some("a click"),
+                None => None,
+            }),
+            WM_TIMER => with(&mut |o| timer(h, w.0, o)),
+            WM_DISPLAYCHANGE => with(&mut |o| {
+                o.drawn.clear();
+                let r = view(&o.g, h, &o.user).and_then(|v| {
+                    o.v = v;
+                    o.all()
+                });
+                r.err().map(|_| "it cannot draw on this screen")
+            }),
+            RESULT => with(&mut |o| answer(h, w.0, o)),
+            WM_CLOSE => {
+                let _ = DestroyWindow(h);
                 LRESULT(0)
             }
             WM_DESTROY => {
@@ -160,55 +498,45 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
 }
 
-/// Writes down which windows are on this desktop, from the top. "band" is the layer that Windows puts them in.
-unsafe fn list() {
-    unsafe extern "system" fn each(h: HWND, _: LPARAM) -> BOOL {
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_text_is_wiped() {
+        let mut v: Vec<u16> = "secret".encode_utf16().collect();
+        let (p, n) = (v.as_ptr(), v.len());
+        wipe(&mut v);
+        assert!(v.is_empty() && v.capacity() >= n);
+        assert!((0..n).all(|i| unsafe { std::ptr::read_volatile(p.add(i)) } == 0)); // still ours, the memory is not given back
+    }
+
+    /// Draws the page for whoever runs this, at the size of the screen, without showing it:
+    /// SID=S-1-5-... cargo test picture -- --ignored
+    #[test]
+    #[ignore]
+    fn picture() {
         unsafe {
-            if IsWindowVisible(h).as_bool() {
-                let mut c = [0u16; 80];
-                let n = GetClassNameW(h, &mut c) as usize;
-                let mut r = RECT::default();
-                let _ = GetWindowRect(h, &mut r);
-                let mut pid = 0;
-                GetWindowThreadProcessId(h, Some(&mut pid));
-                type Band = unsafe extern "system" fn(HWND, *mut u32) -> BOOL;
-                let mut band = u32::MAX;
-                if let Some(f) = GetModuleHandleW(w!("user32.dll")).ok().and_then(|m| GetProcAddress(m, s!("GetWindowBand"))) {
-                    let _ = std::mem::transmute::<_, Band>(f)(h, &mut band);
-                }
-                log(format!("  window {} of {pid}, band {band}, {},{} to {},{}", String::from_utf16_lossy(&c[..n]), r.left, r.top, r.right, r.bottom));
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let _ = FONT.set("../mac-shell/assets/Inter.ttf".into());
+            let user = User::read(&std::env::var("SID").unwrap(), &std::env::var("SHOWN").unwrap_or("Test User".into()), true);
+            let h = CreateWindowExW(WS_EX_LAYERED, w!("Static"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None).unwrap();
+            let g = Gfx::new().unwrap();
+            g.use_font("Inter");
+            let v = view(&g, h, &user).unwrap();
+            let mut o = Ours { g, v, user, owner: HWND::default(), drawn: String::new(), dots: 0, since: Instant::now(), busy: None, shake: None, pressed: false, resting: false, done: false };
+            for (name, dots, busy, words) in [("empty", 0, false, ""), ("typed", 6, false, ""), ("many", 40, false, ""), ("busy", 6, true, ""), ("wrong", 0, false, "The PIN is incorrect. Try again.")] {
+                (o.dots, o.busy) = (dots, busy.then(Instant::now));
+                *WORDS.lock().unwrap() = words.into();
+                o.drawn.clear();
+                o.all().unwrap();
+                let (_, _, w, _) = whole();
+                let px = o.v.surf.pixels();
+                let mut f = format!("P7\nWIDTH {w}\nHEIGHT {}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n", px.len() as i32 / w).into_bytes();
+                f.extend(px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, (p >> 24) as u8]));
+                std::fs::write(format!("target/page-{name}.pam"), f).unwrap();
             }
         }
-        true.into()
-    }
-    let _ = unsafe { EnumWindows(Some(each), LPARAM(0)) };
-}
-
-/// Only a test picture: a colour, a line of text and one dot for each character.
-unsafe fn paint(h: HWND) {
-    unsafe {
-        let mut p = PAINTSTRUCT::default();
-        let dc = BeginPaint(h, &mut p);
-        let mut r = RECT::default();
-        let _ = GetClientRect(h, &mut r);
-        let b = CreateSolidBrush(COLORREF(0x6B2A4B));
-        FillRect(dc, &r, b);
-        let _ = DeleteObject(b.into());
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, COLORREF(0xFFFFFF));
-        let f = CreateFontW(48, 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, w!("Segoe UI"));
-        let old = SelectObject(dc, f.into());
-        // Not DrawTextW: that crashed the sign-in screen, in user32.dll.
-        SetTextAlign(dc, TA_CENTER);
-        let line = |s: &str, y: i32| {
-            let t: Vec<u16> = s.encode_utf16().collect();
-            let _ = TextOutW(dc, r.right / 2, y, &t);
-        };
-        line("mac-signin test", r.bottom / 4);
-        line(&"\u{2022}".repeat(TYPED.lock().unwrap().len()), r.bottom * 3 / 4);
-        line(&NOTE.lock().unwrap(), r.bottom * 3 / 4 + 80);
-        SelectObject(dc, old);
-        let _ = DeleteObject(f.into());
-        let _ = EndPaint(h, &p);
     }
 }

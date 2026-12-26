@@ -32,3 +32,17 @@ off() { "$V" guestcontrol $N run --username tester --passwordfile "$W\\password.
 newdll() { gcmd 'del C:\mac-signin\old-*.dll 2>nul & move C:\mac-signin\mac_signin.dll C:\mac-signin\old-%random%.dll & del C:\mac-signin\tries.txt 2>nul' >/dev/null; put 'D:\codes\mac-signin\target\release\mac_signin.dll' 'C:\mac-signin' 2>&1 | grep -i error; }
 # Whether the VM is unlocked right now.
 open() { ! gcmd 'tasklist' | grep -qi logonui; }
+# Unlocks the VM with Windows' own PIN box, wherever the sign-in screen is right now.
+unlock() {
+  local w
+  open && return 0
+  for i in 1 2 3 4 5 6; do
+    shot where; w=$(python D:/codes/mac-signin/vm/where.py where | tr -d '\r')
+    case $w in
+      pin) typefile pin.txt; sleep 5; open && return 0;;
+      message) enter; sleep 2;;
+      *) open && return 0; if [ $((i % 2)) = 1 ]; then esc; else space; fi; sleep 4;;
+    esac
+  done
+  echo "could not unlock"; return 1
+}

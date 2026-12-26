@@ -1,11 +1,11 @@
 #!/bin/bash
-# One try inside the VM: lock it, look, type, look again. try.sh <mode> <how> <files with what to type, a+b> <name>
+# One try inside the VM: lock it, look, type, look again. try.sh <mode> <files with what to type, a+b> <name>
 # Pictures go to D:\VMs\mac-signin\shots, the steps are in C:\mac-signin\log.txt inside the VM.
 . "$(dirname "$0")/vm.sh"
-mode=$1 how=$2 what=$3 name=$4
+mode=$1 what=$2 name=$3
 open || { echo 'the VM is locked, sign in first'; exit 1; }
 rm -f $H/shots/$name-[0-9]*.png
-gcmd "(echo $mode)>C:\\mac-signin\\mode.txt & (echo $how)>C:\\mac-signin\\how.txt & del C:\\mac-signin\\log.txt 2>nul"
+gcmd "(echo $mode)>C:\\mac-signin\\mode.txt & del C:\\mac-signin\\log.txt 2>nul"
 keys 2a aa; sleep 2; winl; sleep 6; shot "$name-1-locked"
 space; sleep 6; shot "$name-2-after-a-key"
 n=3

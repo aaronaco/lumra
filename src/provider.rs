@@ -1,8 +1,9 @@
 //! What Windows talks to: one way to sign in for the user who is already signed in.
-use crate::{CLSID, PIN, log, may_try, mode, overlay, someone_is_signed_in};
+use crate::{CLSID, PIN, log, may_try, mode, overlay, someone_is_signed_in, user::User};
 use std::{
     cell::RefCell,
-    sync::atomic::Ordering::SeqCst,
+    ffi::c_void,
+    sync::{OnceLock, atomic::Ordering::SeqCst},
 };
 use windows::{
     Win32::{
@@ -16,6 +17,7 @@ use windows::{
 };
 
 const NAME: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xda520e51_f4e9_4739_ac82_02e0a95c9030), pid: 100 }; // PKEY_Identity_QualifiedUserName
+const SHOWN: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x7d683fc9_d155_45a8_bb1f_89d19bcb792f), pid: 100 }; // PKEY_Identity_DisplayName
 const FIELDS: [(CREDENTIAL_PROVIDER_FIELD_TYPE, &str); 2] = [(CPFT_TILE_IMAGE, "Picture"), (CPFT_LARGE_TEXT, "Mac sign-in")];
 
 /// A string that Windows frees.
@@ -41,7 +43,7 @@ struct Inner {
 #[derive(Default)]
 struct State {
     unlock: bool, // Windows says so itself
-    user: Option<(String, String)>, // id and name
+    user: Option<[String; 3]>, // id, name, and the name as people read it
     inner: Option<Inner>,
     card: Option<ICredentialProviderCredential>,
 }
@@ -149,7 +151,7 @@ impl ICredentialProvider_Impl for Provider_Impl {
         }
         let mut s = self.s.borrow_mut();
         if s.card.is_none() {
-            let (sid, name) = s.user.clone().ok_or(E_UNEXPECTED)?;
+            let [sid, name, shown] = s.user.clone().ok_or(E_UNEXPECTED)?;
             let mut inner = None;
             if let Some(i) = s.inner.as_mut() {
                 unsafe {
@@ -169,7 +171,7 @@ impl ICredentialProvider_Impl for Provider_Impl {
                     inner = Some((self.did("  its way to sign in", i.provider.GetCredentialAt(0))?, i.field));
                 }
             }
-            let c: ICredentialProviderCredential2 = Card { sid, name, unlock: s.unlock, inner, listener: Default::default() }.into();
+            let c: ICredentialProviderCredential2 = Card { sid, name, shown, unlock: s.unlock, inner, listener: Default::default() }.into();
             s.card = Some(c.into());
         }
         s.card.clone().ok_or(E_UNEXPECTED.into())
@@ -188,7 +190,10 @@ impl ICredentialProviderSetUserArray_Impl for Provider_Impl {
             log(format!("users: {}", users.GetCount()?));
             if users.GetCount()? > 0 {
                 let u = users.GetAt(0)?;
-                s.user = Some((take(u.GetSid()?), take(u.GetStringValue(&NAME)?)));
+                let (sid, name) = (take(u.GetSid()?), take(u.GetStringValue(&NAME)?));
+                let shown = u.GetStringValue(&SHOWN).map(|p| take(p)).ok().filter(|n| !n.trim().is_empty());
+                let shown = shown.unwrap_or_else(|| name.rsplit('\\').next().unwrap_or_default().into());
+                s.user = Some([sid, name, shown]);
             }
         }
         Ok(())
@@ -234,35 +239,37 @@ impl ICredentialProviderCredentialEvents_Impl for Quiet_Impl {
     }
 }
 
-/// A kind of listener that only Windows knows. Its PIN part does not work without it.
+/// A kind of listener that Microsoft does not describe. Windows' PIN part asks for it, and does not work without.
 const INSIDE: GUID = GUID::from_u128(0xc4a56475_d6f5_43e3_80ae_1aa99833cc05);
 thread_local! {
-    /// Windows' own listener, which knows that kind.
+    /// The sign-in screen's own listener, which is of that kind.
     static WINDOWS: RefCell<Option<ICredentialProviderCredentialEvents>> = const { RefCell::new(None) };
 }
 
-/// Writes down which kinds of listener Windows' PIN part asks ours for. Only our own object is changed.
-unsafe fn spy(q: &ICredentialProviderCredentialEvents2) {
-    static REAL: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    unsafe extern "system" fn ask(this: *mut std::ffi::c_void, iid: *const GUID, out: *mut *mut std::ffi::c_void) -> HRESULT {
-        type Ask = unsafe extern "system" fn(*mut std::ffi::c_void, *const GUID, *mut *mut std::ffi::c_void) -> HRESULT;
+/// Lets our listener answer "yes" for that kind, with the one of the sign-in screen. The windows crate has no way to add
+/// a kind that it does not know, so our own object gets a copy of its table of functions with one of them changed.
+unsafe fn know_inside(q: &ICredentialProviderCredentialEvents2) {
+    type Ask = unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT;
+    static PLAIN: OnceLock<Ask> = OnceLock::new();
+    static TABLE: OnceLock<[usize; N]> = OnceLock::new();
+    const N: usize = size_of::<ICredentialProviderCredentialEvents2_Vtbl>() / size_of::<usize>();
+    unsafe extern "system" fn ask(this: *mut c_void, iid: *const GUID, out: *mut *mut c_void) -> HRESULT {
         unsafe {
-            let mut r = std::mem::transmute::<usize, Ask>(*REAL.get().unwrap())(this, iid, out);
-            let ours = r;
-            if *iid == INSIDE {
-                r = WINDOWS.with_borrow(|w| w.as_ref().map_or(r, |w| w.query(iid, out)));
+            if *iid == INSIDE && let Some(r) = WINDOWS.with_borrow(|w| w.as_ref().map(|w| w.query(iid, out))) {
+                return r;
             }
-            log(format!("    it asks our listener for {:?}: {:08x}, then {:08x}", *iid, ours.0, r.0));
-            r
+            PLAIN.get().map_or(E_NOINTERFACE, |f| f(this, iid, out))
         }
     }
     unsafe {
-        let at = q.as_raw() as *mut *const usize;
-        const N: usize = size_of::<ICredentialProviderCredentialEvents2_Vtbl>() / size_of::<usize>();
-        let mut table = *(*at as *const [usize; N]);
-        let _ = REAL.set(table[0]);
-        table[0] = ask as *const () as usize;
-        *at = Box::leak(Box::new(table)).as_ptr();
+        let at = q.as_raw() as *mut *const [usize; N];
+        let table = TABLE.get_or_init(|| {
+            let mut t = **at;
+            let _ = PLAIN.set(std::mem::transmute::<usize, Ask>(t[0])); // the first one is always "are you of this kind?"
+            t[0] = ask as *const () as usize;
+            t
+        });
+        *at = table;
     }
 }
 
@@ -282,6 +289,7 @@ impl ICredentialProviderCredentialEvents2_Impl for Quiet_Impl {
 struct Card {
     sid: String,
     name: String,
+    shown: String, // the name as people read it
     unlock: bool,
     inner: Option<(ICredentialProviderCredential, u32)>,
     listener: RefCell<Option<ICredentialProviderCredentialEvents>>,
@@ -301,12 +309,12 @@ impl ICredentialProviderCredential_Impl for Card_Impl {
         if let Some((c, _)) = &self.inner {
             let q: ICredentialProviderCredentialEvents2 = Quiet(e.clone()).into(); // it wants the newer kind
             WINDOWS.replace(e.clone());
-            unsafe { spy(&q) };
+            unsafe { know_inside(&q) };
             log(format!("  its own: {:?}", unsafe { c.Advise(&q) }.map_err(|e| e.code())));
         }
         *self.listener.borrow_mut() = e;
         if !overlay::SEND.load(SeqCst) {
-            overlay::show(owner.and_then(|o| o.ok()).unwrap_or_default());
+            overlay::show(owner.and_then(|o| o.ok()).unwrap_or_default(), User::read(&self.sid, &self.shown, self.inner.is_some()));
         }
         Ok(())
     }
@@ -384,6 +392,10 @@ impl ICredentialProviderCredential_Impl for Card_Impl {
             log("asked to sign in, but nothing was typed");
             return Ok(());
         }
+        if mode() == "crash late" {
+            log("crashing on purpose while signing in");
+            std::process::abort();
+        }
         let mut typed = overlay::take();
         typed.push(0);
         let r = unsafe {
@@ -404,7 +416,7 @@ impl ICredentialProviderCredential_Impl for Card_Impl {
         };
         overlay::wipe(&mut typed);
         if r.is_err() || unsafe { *answer } != CPGSR_RETURN_CREDENTIAL_FINISHED {
-            overlay::note("Try again");
+            overlay::result(NTSTATUS(0xc000006d_u32 as i32), "Try again");
         }
         log(format!("handed over: {:?}", r.as_ref().map_err(|e| e.code())));
         r
@@ -412,14 +424,18 @@ impl ICredentialProviderCredential_Impl for Card_Impl {
 
     fn ReportResult(&self, status: NTSTATUS, sub: NTSTATUS, text: *mut PWSTR, icon: *mut CREDENTIAL_PROVIDER_STATUS_ICON) -> Result<()> {
         log(format!("Windows says {:08x} {:08x}", status.0, sub.0));
+        crate::answered();
+        // Windows shows its message behind our page, with an OK button. The words go on our page instead.
+        let (mut words, mut sign) = (PWSTR::null(), CPSI_NONE);
         if let Some((c, _)) = &self.inner {
-            let _ = unsafe { c.ReportResult(status, sub, text, icon) };
+            let _ = unsafe { c.ReportResult(status, sub, &mut words, &mut sign) };
         }
-        if status.is_ok() {
-            overlay::hide();
-        } else {
-            overlay::note("Try again");
+        let words = if words.is_null() { String::new() } else { unsafe { take(words) } };
+        unsafe {
+            *text = if words.is_empty() { PWSTR::null() } else { give(&words)? };
+            *icon = sign;
         }
+        overlay::result(status, if words.is_empty() { "Try again" } else { &words });
         Ok(())
     }
 }
