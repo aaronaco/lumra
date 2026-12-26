@@ -194,6 +194,9 @@ pub fn open(what: &str) {
     unsafe {
         ShellExecuteW(None, w!("open"), PCWSTR(wide(&path).as_ptr()), None, None, SW_SHOWNORMAL);
     }
+    if let Some(d) = crate::app::ready().then(|| crate::app::app().dock.get()).flatten() {
+        d.launching(what);
+    }
 }
 
 /// Square icon pixels, premultiplied BGRA.

@@ -105,6 +105,13 @@ fn fullscreen(on: bool) {
     }
 }
 
+/// What Windows sends with that question. Its own description names 32-bit numbers, but what arrives are 16-bit ones.
+#[repr(C)]
+struct MinRect {
+    window: HWND,
+    place: [i16; 4],
+}
+
 struct Main {
     hook: u32,
     explorer: u32,
@@ -310,6 +317,12 @@ impl win::Win for Main {
                 8 => if let Some(s) = a.search.get() { let _ = std::fs::write(cfg::dir().join("search.txt"), s.describe()); },
                 _ => {}
             },
+            _ if m == self.hook && w.0 & 0x7fff == HSHELL_GETMINRECT as usize => {
+                // Windows asks where a window shrinks to, or comes from: its icon in the dock.
+                let (Some(d), p) = (a.dock.get(), l.0 as *mut MinRect) else { return None };
+                let Some(r) = (!p.is_null()).then(|| d.place_of(unsafe { (*p).window })).flatten() else { return None };
+                unsafe { (*p).place = [r.left, r.top, r.right, r.bottom].map(|v| v.clamp(-32000, 32000) as i16) };
+            }
             _ if m == self.hook => {
                 // A window opened, closed or came to the front.
                 if matches!(w.0 & 0x7fff, 4) {

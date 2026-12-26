@@ -63,7 +63,8 @@ pub struct Dock {
     shown: Cell<f32>,    // 1 = on screen, 0 = slid away
     visible: Cell<bool>, // the windows are on
     boxes: RefCell<Vec<(f32, f32)>>,
-    bounce: RefCell<HashMap<String, Instant>>,
+    bounce: RefCell<HashMap<String, Launch>>, // apps that are starting
+    hopping: Cell<bool>,                      // nothing moves but those
     bin: Cell<bool>, // the bin is drawn with something in it
     last: Cell<Instant>,
     covered: Cell<bool>, // a full-screen app is in front
@@ -306,6 +307,7 @@ impl Dock {
             visible: Default::default(),
             boxes: Default::default(),
             bounce: Default::default(),
+            hopping: Default::default(),
             bin: sys::bin_full().into(),
             last: Cell::new(Instant::now()),
             covered: Default::default(),
@@ -448,7 +450,33 @@ impl Dock {
 
     /// Slow work can wait while this is true, so the movement stays smooth.
     pub fn moving(&self) -> bool {
-        self.pace.on()
+        self.pace.on() && !self.hopping.get()
+    }
+
+    /// An app was started, here or from the search window: its icon hops until its first window is there.
+    pub fn launching(&self, id: &str) {
+        let has = self.tiles.borrow().iter().any(|t| t.entry.id.eq_ignore_ascii_case(id) && !t.wins.is_empty());
+        let real = app().catalog.borrow().by_id(id).map(|e| e.id.clone());
+        if let (false, Some(id)) = (has || [APPS, BIN].contains(&id), real) {
+            self.bounce.borrow_mut().entry(id).or_insert_with(Launch::new);
+            let _ = self.reload();
+            self.animate();
+        }
+    }
+
+    /// Where a window goes when it is minimised, and comes from: its icon. A hidden dock comes out for that.
+    pub fn place_of(&self, h: HWND) -> Option<RECT> {
+        if self.covered.get() {
+            return None;
+        }
+        let i = self.tiles.borrow().iter().position(|t| t.wins.contains(&h))?;
+        let (x, s) = *self.boxes.borrow().get(i)?;
+        if self.autohide() {
+            self.stay();
+            self.animate();
+        }
+        let y = self.size().middle(s) - s / 2.0;
+        Some(RECT { left: x as i32, top: y as i32, right: (x + s) as i32, bottom: (y + s) as i32 })
     }
 
     pub fn left_alone(&self) {
@@ -480,6 +508,13 @@ impl Dock {
             match v.iter_mut().chain(extra.iter_mut()).find(|t| t.entry.id.eq_ignore_ascii_case(&e.id)) {
                 Some(t) => t.wins.push(h),
                 None => extra.push(Tile { entry: e, pinned: false, wins: vec![h] }),
+            }
+        }
+        for (id, b) in self.bounce.borrow_mut().iter_mut() {
+            match v.iter().chain(&extra).find(|t| t.entry.id == *id) {
+                Some(t) if t.wins.is_empty() => {}
+                Some(_) => b.arrived(),
+                None => extra.push(Tile { entry: known(id, id), pinned: false, wins: vec![] }),
             }
         }
         extra.sort_by_key(|t| old.iter().position(|o| *o == t.entry.id).unwrap_or(usize::MAX));
@@ -661,10 +696,7 @@ impl Dock {
         let lifted = self.held_at().filter(|_| self.lifted());
         for (i, t) in tiles.iter().enumerate().filter(|(i, _)| Some(*i) != lifted) {
             let (x, s) = pos[i];
-            let lift = self.bounce.borrow().get(&t.entry.id).map_or(0.0, |b| {
-                let p = b.elapsed().as_secs_f32();
-                if p < 1.4 { (p * PI / 0.47).sin().abs() * z.icon * 0.28 * (1.0 - p / 1.6) } else { 0.0 }
-            });
+            let lift = self.bounce.borrow().get(&t.entry.id).map_or(0.0, |b| b.height() * z.icon * 0.44);
             self.icons.paint(&to, &t.entry.id, x - x0, bottom - z.pad - s - lift, s);
             if !t.wins.is_empty() {
                 let d = if t.wins.contains(&a.active.get()) { &art.front } else { &art.dot };
@@ -734,8 +766,12 @@ impl Dock {
         self.grow.set(toward(self.grow.get(), want, 150.0));
         let show = if !self.autohide() || inside || self.waking.get() || self.linger.get() || self.held.get() || self.drag.borrow().is_some() { 1.0 } else { 0.0 };
         self.shown.set(toward(self.shown.get(), show, 230.0));
-        self.bounce.borrow_mut().retain(|_, t| t.elapsed().as_millis() < 1400);
-        let still = calm && x.is_none_or(|x| x == self.aim.get()) && self.grow.get() == want && self.shown.get() == show && self.bounce.borrow().is_empty();
+        let starting = self.bounce.borrow().len();
+        self.bounce.borrow_mut().retain(|_, b| !b.over());
+        let ended = self.bounce.borrow().len() < starting;
+        let rests = calm && x.is_none_or(|x| x == self.aim.get()) && self.grow.get() == want && self.shown.get() == show;
+        self.hopping.set(rests);
+        let still = rests && (self.bounce.borrow().is_empty() || self.shown.get() == 0.0); // a hidden dock hops for nobody
         if still {
             self.pace.set(false);
             if want == 0.0 {
@@ -744,6 +780,9 @@ impl Dock {
         }
         let _ = self.render();
         self.appear();
+        if ended {
+            let _ = self.reload(); // an app that never showed a window leaves again
+        }
     }
 
     /// The number of the dragged icon, as long as it is in the dock.
@@ -950,8 +989,6 @@ impl Dock {
             None if !wins.is_empty() => apps::activate(wins[0]),
             None => {
                 apps::open(&id);
-                self.bounce.borrow_mut().insert(id, Instant::now());
-                self.animate();
             }
         }
     }
@@ -1030,7 +1067,8 @@ impl Dock {
         let line = |(i, t): (usize, &Tile)| {
             let x = boxes.get(i).map_or(0.0, |b| b.0 + b.1 / 2.0);
             let held = drag.as_ref().filter(|_| lifted == Some(i)).map_or(String::new(), |d| format!(" | lands at {:?}", d.to));
-            format!("{} | {} | pinned={} | x={x:.0}{held} | windows={}", t.entry.name, t.entry.id, t.pinned, t.wins.len())
+            let hop = self.bounce.borrow().get(&t.entry.id).map_or(String::new(), |b| format!(" | hops={:.2}", b.height()));
+            format!("{} | {} | pinned={} | x={x:.0}{held}{hop} | windows={}", t.entry.name, t.entry.id, t.pinned, t.wins.len())
         };
         tiles.iter().enumerate().map(line).collect::<Vec<_>>().join("\n")
     }
@@ -1038,6 +1076,42 @@ impl Dock {
 
 pub fn hiding_label() -> &'static str {
     if app().cfg().b("dock.autohide", false) { "Turn Dock Hiding Off" } else { "Turn Dock Hiding On" }
+}
+
+/// An app that is starting. Its icon hops, and comes to rest at the end of a hop.
+struct Launch {
+    from: Instant,
+    end: Option<f32>, // seconds after `from`
+}
+
+impl Launch {
+    const HOP: f32 = 0.62;
+    /// Some programs never show a window.
+    const LONGEST: f32 = 16.0 * Self::HOP;
+
+    fn new() -> Self {
+        Self { from: Instant::now(), end: None }
+    }
+    /// The first window is there.
+    fn arrived(&mut self) {
+        let t = self.from.elapsed().as_secs_f32();
+        self.end.get_or_insert(Self::rest(t));
+    }
+    fn rest(t: f32) -> f32 {
+        (t / Self::HOP).ceil().max(1.0) * Self::HOP
+    }
+    fn over(&self) -> bool {
+        self.from.elapsed().as_secs_f32() >= self.end.unwrap_or(Self::LONGEST)
+    }
+    /// 0 on the ground, 1 at the top.
+    fn height(&self) -> f32 {
+        if self.over() { 0.0 } else { Self::arc(self.from.elapsed().as_secs_f32()) }
+    }
+    /// Up fast, slower towards the top, and down again, as a ball flies.
+    fn arc(t: f32) -> f32 {
+        let p = (t / Self::HOP).fract();
+        4.0 * p * (1.0 - p)
+    }
 }
 
 /// Switches hiding on or off in the user's settings file.
@@ -1347,6 +1421,16 @@ mod tests {
     }
 
     /// Drags one icon through the whole dock, up and out of it, and back, and looks at every icon once per millisecond.
+    #[test]
+    fn hops_end_on_the_ground() {
+        for t in [0.0, 0.1, 0.62, 0.9, 3.3, 9.9] {
+            let end = Launch::rest(t);
+            assert!(end >= t - 0.001 && end - t <= Launch::HOP + 0.001 && end >= Launch::HOP - 0.001, "{t} ends at {end}");
+            assert!(Launch::arc(end - 0.002) < 0.05 && Launch::arc(end + 0.002) < 0.05, "{t}");
+        }
+        assert!((Launch::arc(Launch::HOP / 2.0) - 1.0).abs() < 0.001);
+    }
+
     #[test]
     fn a_drag_never_makes_icons_jump() {
         let z = SIZE;
