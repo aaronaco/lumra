@@ -16,7 +16,7 @@ if (-not (Test-Path $Before)) {
 }
 Stop-Shell
 Copy-Item $new $Exe -Force
-foreach ($f in 'dunes-dark.png', 'dunes-light.png', 'Inter.ttf', 'Inter-LICENSE.txt') { Copy-Item "$PSScriptRoot\assets\$f" $Home2 -Force }
+foreach ($f in 'folds-dark.png', 'folds-light.png', 'Inter.ttf', 'Inter-LICENSE.txt') { Copy-Item "$PSScriptRoot\assets\$f" $Home2 -Force }
 Set-ItemProperty $RunKey 'mac-shell' "`"$Exe`""
 [void](& "$PSScriptRoot\tools\start-menu.ps1")
 if (-not $KeepSuggestions) { Set-Off $Quiet }
@@ -24,7 +24,7 @@ if (-not $KeepDelay) { Set-Off $Early }
 if (-not $KeepLockScreen) { Set-Off $Lock }
 if (-not $KeepWallpaper) {
     $light = (Read-Value 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' 'AppsUseLightTheme') -eq 1
-    Set-Wallpaper (Join-Path $Home2 $(if ($light) { 'dunes-light.png' } else { 'dunes-dark.png' }))
+    Set-Wallpaper (Join-Path $Home2 $(if ($light) { 'folds-light.png' } else { 'folds-dark.png' }))
 }
 explorer.exe $Exe   # started by Windows itself, so closing this window does not close the desktop
 'Installed. Settings: ' + (Join-Path $Home2 'config.toml')

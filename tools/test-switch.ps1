@@ -107,7 +107,7 @@ try {
     $one, $twoA, $twoB, $three = $all; Start-Sleep 1; $first = Desk
     foreach ($h in $all) { Bring $h }
     if ($Shots) {
-        $cover = Start-Cover "$PSScriptRoot\..\assets\dunes-$Mode.png" 20
+        $cover = Start-Cover "$PSScriptRoot\..\assets\folds-$Mode.png" 20
         try { Bring $three; Hold; Start-Sleep -Milliseconds 250; Assert-Covered 300 450 1320 300 @{ Id = @($cover.Id) + $ids }; & "$PSScriptRoot\shot.ps1" -X 300 -Y 450 -W 1320 -H 300 -Out "$Shots\switch-$Mode.png"; Press $ESC; Let-Go }
         finally { Stop-Process $cover -ErrorAction SilentlyContinue; [void]$cover.WaitForExit(2000) }
         Bring $twoB; Bring $three

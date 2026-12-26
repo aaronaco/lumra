@@ -469,7 +469,7 @@ mod tests {
     #[test]
     fn pictures_are_read() {
         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-        let px = picture(Path::new("assets/dunes-dark.png"), 96, 60).unwrap();
+        let px = picture(Path::new("assets/folds-dark.png"), 96, 60).unwrap();
         assert_eq!(px.len(), 96 * 60);
         assert!(px.iter().all(|p| p >> 24 == 255) && px[0] != px[50 * 96]);
         assert!(picture(Path::new("assets/no-such-picture.png"), 96, 60).is_err());

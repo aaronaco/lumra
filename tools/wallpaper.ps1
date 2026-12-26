@@ -1,44 +1,55 @@
-# Draws our own wallpaper: layered dunes at dusk (dark) or in the morning (light). Not an Apple picture.
+# Draws our own wallpaper: folded sheets with bright glass edges, in the spirit of macOS 27. Not an Apple picture.
 param([string]$Out, [int]$W = 1920, [int]$H = 1200, [switch]$Light)
-Add-Type -ReferencedAssemblies System.Drawing.Common, System.Drawing.Primitives, System.Private.Windows.GdiPlus, System.Private.Windows.Core -TypeDefinition @"
-using System; using System.Drawing; using System.Drawing.Imaging; using System.Runtime.InteropServices;
-public static class Dunes {
-  static double[] Mix(double[] a, double[] b, double t) { t = Math.Max(0, Math.Min(1, t)); t = t*t*(3-2*t); return new[]{a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t}; }
+Add-Type -ReferencedAssemblies System.Drawing.Common, System.Drawing.Primitives, System.Private.Windows.GdiPlus, System.Private.Windows.Core, System.Threading.Tasks.Parallel, System.Threading -TypeDefinition @"
+using System; using System.Drawing; using System.Drawing.Imaging; using System.Runtime.InteropServices; using System.Threading.Tasks;
+public static class Folds {
+  // Every sheet covers everything on one side of a bent line: its angle, its place, and two bends (height, waves, start).
+  static double[][] lines = {
+    new[]{ -62.0, .800, .110, 3.4, 0.4, .030, 6.1, 1.0 },
+    new[]{ -50.0, .640, .125, 3.1, 1.5, .028, 5.7, 2.2 },
+    new[]{ -40.0, .455, .120, 3.3, 2.7, .032, 5.2, 0.3 },
+    new[]{ -31.0, .250, .105, 3.6, 3.6, .026, 6.4, 1.7 },
+    new[]{ -24.0, .050, .090, 3.9, 4.6, .022, 6.8, 2.9 },
+  };
   static double[] C(int h) { return new double[]{(h>>16)&255,(h>>8)&255,h&255}; }
+  static double S(double t) { t = Math.Max(0, Math.Min(1, t)); return t*t*(3-2*t); }
+  static void To(double[] c, double[] d, double t) { t = Math.Max(0, Math.Min(1, t)); for (int k = 0; k < 3; k++) c[k] += (d[k]-c[k])*t; }
   public static void Draw(string path, int w, int h, bool light) {
-    int[] sky = light ? new[]{0x8FC4F2,0xCFE3F7,0xFCE6CF} : new[]{0x14163A,0x5A2F78,0xF2785C};
-    int[] top = light ? new[]{0xF7D9BC,0xF3BFA3,0xE79C8E,0xB97F9E,0x7A6BA6} : new[]{0xE8606A,0xB2417A,0x76307F,0x43256F,0x1F1849};
-    int[] low = light ? new[]{0xF4C6A6,0xE8A590,0xC98397,0x8F70A3,0x5A5590} : new[]{0xA23A74,0x6C2C78,0x40236B,0x221A4E,0x0D0D2A};
-    var buf = new byte[w*h*4];
-    for (int y = 0; y < h; y++) {
+    // at its edge a sheet catches the light, further in it falls into its own colour
+    int[] lit  = light ? new[]{0xF3E9DC,0xF1E4D3,0xE9E1E4,0xE3E3EC,0xEAE6E2} : new[]{0x9A6A43,0x81544E,0x62507C,0x434A82,0x2F3F6B};
+    int[] deep = light ? new[]{0xC79F62,0xA98970,0x8C82A6,0x8A9BB4,0xB7B4B4} : new[]{0x2E1A10,0x21121B,0x15102B,0x0C1130,0x080D20};
+    int[] back = light ? new[]{0xE9D3A4,0xB98F55} : new[]{0x4A2E1A,0x140B0A};
+    var glow = light ? new double[]{255,254,248} : new double[]{255,226,188};
+    var buf = new byte[w*h*4]; double u0 = (double)w/h;
+    Parallel.For(0, h, new ParallelOptions{ MaxDegreeOfParallelism = 4 }, y => {
       var rnd = new Random(y*7919+13);
       for (int x = 0; x < w; x++) {
-        double u = (double)x/w, v = (double)y/h;
-        var c = v < .32 ? Mix(C(sky[0]),C(sky[1]),v/.32) : Mix(C(sky[1]),C(sky[2]),(v-.32)/.26);
-        double sx = u-.70, sy = (v-.40)*h/w, d = Math.Sqrt(sx*sx+sy*sy);
-        c = Mix(c, light ? new double[]{255,250,238} : new double[]{255,206,150}, Math.Exp(-d*d*26)*.75);
-        for (int i = 0; i < 5; i++) {
-          double p = i*1.7+.6;
-          double edge = .47+i*.105 + .055*Math.Sin(u*(3.1+i*.35)+p) + .028*Math.Sin(u*(6.3-i*.5)+p*2.3) - .05*(u-.5)*(i%2==0?1:-1);
-          double t = (v-edge)*h; if (t < -1) continue;
-          double depth = (v-edge)/(.16+.03*i);
-          double slope = Math.Cos(u*(3.1+i*.35)+p);
-          var g = Mix(C(top[i]), C(low[i]), depth + .18*slope);
-          double rim = Math.Exp(-Math.Max(0,t)/(9+4*i))*(light?.30:.34)*(.55+.45*slope);
-          g = Mix(g, new double[]{255,226,200}, Math.Max(0,rim));
-          double a = Math.Max(0, Math.Min(1, t+1));
-          for (int k = 0; k < 3; k++) c[k] += (g[k]-c[k])*a;
+        double u = (double)x/h - u0/2, v = (double)y/h - .5;
+        var c = C(back[0]); To(c, C(back[1]), S((v+.5)*.9 + .25*(u/u0+.5)));
+        for (int i = 0; i < lines.Length; i++) {
+          var f = lines[i]; double a = f[0]*Math.PI/180, along = u*Math.Cos(a)+v*Math.Sin(a), across = -u*Math.Sin(a)+v*Math.Cos(a);
+          double bend = f[2]*Math.Sin(f[3]*along+f[4]) + f[5]*Math.Sin(f[6]*along+f[7]);
+          double slope = f[2]*f[3]*Math.Cos(f[3]*along+f[4]) + f[5]*f[6]*Math.Cos(f[6]*along+f[7]);
+          double d = (across - bend - (.62-f[1]*1.24)) / Math.Sqrt(1+slope*slope);   // distance to the line, inside is positive
+          double px = d*h, lip = 5.5 + 2.5*Math.Sin(2.3*along+i);                      // the edge is a few pixels thick
+          if (px < 0) { To(c, new double[]{0,0,0}, Math.Exp(px/(46+10*i))*(light?.20:.42)); if (px < -1) continue; }
+          var g = C(lit[i]); To(g, C(deep[i]), S(d/((light?.34:.25)+.05*i)) * (.80+.20*Math.Sin(2.0*along+i*1.3)));
+          To(g, glow, Math.Exp(-Math.Max(0,px)/26)*(light?.55:.20));
+          double shine = .62+.38*Math.Sin(2.6*along+i*2.1);
+          To(g, new double[]{0,0,0}, (light?.12:.26)*Math.Max(0, 1-Math.Abs(px-lip-1)/2.2));
+          To(g, glow, (light?.96:.86)*shine*(1-.45*S(px/lip))*Math.Max(0, Math.Min(1, lip-px+.5)));
+          To(c, g, px+1);
         }
-        int o = (y*w+x)*4; double n = rnd.NextDouble()*2-1;
+        int o = (y*w+x)*4; double n = rnd.NextDouble()*1.4-.7;
         for (int k = 0; k < 3; k++) buf[o+2-k] = (byte)Math.Max(0, Math.Min(255, c[k]+n+.5));
         buf[o+3] = 255;
       }
-    }
+    });
     using (var b = new Bitmap(w, h, PixelFormat.Format32bppArgb)) {
       var l = b.LockBits(new Rectangle(0,0,w,h), ImageLockMode.WriteOnly, b.PixelFormat); Marshal.Copy(buf, 0, l.Scan0, buf.Length); b.UnlockBits(l); b.Save(path, ImageFormat.Png);
     }
   }
 }
 "@
-[Dunes]::Draw($Out, $W, $H, $Light.IsPresent)
+[Folds]::Draw($Out, $W, $H, $Light.IsPresent)
 Get-Item $Out | ForEach-Object { "$($_.Name) $([math]::Round($_.Length/1MB,2)) MB" }

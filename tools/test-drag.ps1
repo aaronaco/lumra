@@ -61,7 +61,7 @@ try {
     Start-Process $exe; $map = Start-Process "$env:WINDIR\System32\charmap.exe" -WindowStyle Minimized -PassThru
     [void](Wait { (Win main) -ne 0 } 5000); [void](Wait { (Shown) -eq 'winver msinfo32 dxdiag mstsc' -and @(Tiles | Where-Object { -not $_.Pinned -and $_.Id -match 'charmap' }).Count } 7000); Start-Sleep 1
     if ($start.Y -ge (Dock).T) { throw 'the mouse is on the dock, move it away and start again' }
-    if ($Shots) { $cover = Start-Cover "$PSScriptRoot\..\assets\dunes-dark.png" 60 }
+    if ($Shots) { $cover = Start-Cover "$PSScriptRoot\..\assets\folds-dark.png" 60 }
     $first = Desk; $t = @(Tiles); $x = $t.X; $step = $x[1] - $x[0]; $n = $t.Count
     Check 'the dock starts with the saved order' ((Shown) -eq 'winver msinfo32 dxdiag mstsc') "$n icons, $step pixels apart"
 

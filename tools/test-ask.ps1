@@ -72,7 +72,7 @@ try {
     $id = (Get-Process mac-shell | Sort-Object PrivateMemorySize64 | Select-Object -Last 1).Id
     $a = (Get-Process -Id $id).PrivateMemorySize64; foreach ($i in 1..25) { & $exe ask 0; Start-Sleep -Milliseconds 40; Key 0x1B; Start-Sleep -Milliseconds 25 }; Start-Sleep -Milliseconds 400
     $g = [math]::Round(((Get-Process -Id $id).PrivateMemorySize64 - $a) / 1KB); Check '25 questions leave nothing behind in memory' ($g -lt 800 -and (State).open -eq 'false' -and (Would) -eq 'nothing') "$g KB"
-    if ($Mouse -or $Out) { $cover = Start-Cover "$root\assets\dunes-dark.png" 40 }
+    if ($Mouse -or $Out) { $cover = Start-Cover "$root\assets\folds-dark.png" 40 }
     if ($Out) { [void](Open-It 0); Picture 'dark-restart'; Key 0x1B; [void](Closed); $s = Open-It 1; Key 0x09; Picture 'dark-shutdown-tab'; Key 0x1B; [void](Closed) }
     if ($Mouse) {
         function Go($p) { [void][QA.W]::SetCursorPos($p[0], $p[1]); Start-Sleep -Milliseconds 120 }
@@ -87,7 +87,7 @@ try {
         [void](From-Menu 2.85); Tap 0x0D; $o = Closed; $w = Would; Check 'real keyboard: Enter' ($o -and $w -eq '/s /t 0') "shutdown.exe $w"
     }
     if ($Out) {
-        Stop-Copy; if (-not $cover.HasExited) { Stop-Process $cover }; Start-Copy 'light'; $cover = Start-Cover "$root\assets\dunes-light.png" 15
+        Stop-Copy; if (-not $cover.HasExited) { Stop-Process $cover }; Start-Copy 'light'; $cover = Start-Cover "$root\assets\folds-light.png" 15
         [void](Open-It 0); Picture 'light-restart'; Key 0x1B; [void](Closed); [void](Open-It 1); Picture 'light-shutdown'; Key 0x1B
     }
 } catch { "FAIL  stopped early: $_"; $fail++ }
