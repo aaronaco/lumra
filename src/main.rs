@@ -367,6 +367,7 @@ fn run() -> Result<i32> {
         }
         a.look.set((a.light(), sys::transparency()));
         relayout();
+        let _ = std::fs::write(cfg::dir().join("started.txt"), "The time of this file is when the desktop was last ready, for tools/startup.ps1.\n");
         switcher::apply();
         let _ = RegisterShellHookWindow(main);
         load_catalog(main);

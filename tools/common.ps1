@@ -15,8 +15,18 @@ $Quiet = @(
     , @('HKCU:\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement', 'ScoobeSystemSettingEnabled')
     , @('HKCU:\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo', 'Enabled')
 )
+# Windows waits until the PC is idle before it starts the programs that belong to signing in. 0 means it does not wait.
+$ser = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize'
+$Early = @(@($ser, 'StartupDelayInMSec'), @($ser, 'WaitForIdleState'))
 Add-Type -Namespace MacShell -Name Desk -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern bool SystemParametersInfo(uint a, uint b, string c, uint d);'
 function Read-Value($key, $name) { $i = Get-ItemProperty -Path $key -ErrorAction SilentlyContinue; if ($i -and $i.PSObject.Properties[$name]) { $i.$name } }
+# Switches values off and first writes down what they were, but only the first time, so uninstall.ps1 can put them back.
+function Set-Off($list) {
+    $b = Get-Content $Before -Raw | ConvertFrom-Json
+    $new = @($list | Where-Object { $q = $_; -not ($b.values | Where-Object { $_.key -eq $q[0] -and $_.name -eq $q[1] }) })
+    if ($new) { $b.values = @($b.values) + @($new | ForEach-Object { [pscustomobject]@{ key = $_[0]; name = $_[1]; old = Read-Value $_[0] $_[1] } }); $b | ConvertTo-Json -Depth 4 | Set-Content $Before }
+    foreach ($q in $list) { if (-not (Test-Path $q[0])) { New-Item $q[0] -Force | Out-Null }; Set-ItemProperty $q[0] $q[1] 0 -Type DWord }
+}
 function Set-Wallpaper($path) { [void][MacShell.Desk]::SystemParametersInfo(20, 0, $path, 3) }
 function Stop-Shell {
     if (Get-Process mac-shell -ErrorAction SilentlyContinue) {
