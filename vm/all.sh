@@ -6,7 +6,7 @@ check() { if [ "$2" = "$3" ]; then echo "PASS  $1"; else echo "FAIL  $1 (is $2, 
 is() { open && echo open || echo locked; }
 has() { glog | grep -c "$1"; }
 where() { shot where; python D:/codes/mac-signin/vm/where.py where | tr -d '\r'; }
-ready() { unlock >/dev/null || exit 1; gcmd 'del C:\mac-signin\tries.txt C:\mac-signin\sends.txt 2>nul' >/dev/null; }
+ready() { unlock >/dev/null || exit 1; }
 try() { ready; bash vm/try.sh "$1" "$2" "$3" >/dev/null; }
 t_pin() { try pin pin.txt t-pin; check 'the right PIN unlocks' $(is) open; }
 t_wrong() { try pin wrong.txt+pin.txt t-wrong; check 'a wrong PIN, then the right one, unlocks' $(is) open; }
@@ -18,4 +18,4 @@ t_click() { try pin "" t-click; typefile pin.txt; sleep 1; click 595 706; sleep 
 t_crash() { try crash "" t-crash; sleep 12; space; sleep 5; check 'after crashes at the start the PIN box of Windows is there' $(where) pin; check 'after two tries' $(has 'crashing on purpose') 2; }
 t_late() { try 'crash late' wrong.txt t-late; sleep 6; space; sleep 5; typefile wrong.txt; sleep 1; enter; sleep 10; space; sleep 5; shot t-late-9; check 'after two crashes while signing in it stays away' $(where) pin; check 'two of them' $(has 'crashing on purpose') 2; }
 for t in ${@:-pin wrong password wrongpw three esc click crash late}; do s=$SECONDS; t_$t; echo "      $t: $((SECONDS-s)) s"; done
-unlock >/dev/null; gcmd 'del C:\mac-signin\tries.txt C:\mac-signin\sends.txt 2>nul' >/dev/null
+unlock >/dev/null; behave pin

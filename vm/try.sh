@@ -1,11 +1,11 @@
 #!/bin/bash
 # One try inside the VM: lock it, look, type, look again. try.sh <mode> <files with what to type, a+b> <name>
-# Pictures go to D:\VMs\mac-signin\shots, the steps are in C:\mac-signin\log.txt inside the VM.
+# Pictures go to D:\VMs\mac-signin\shots, the steps are in log.txt inside the VM.
 . "$(dirname "$0")/vm.sh"
 mode=$1 what=$2 name=$3
 open || { echo 'the VM is locked, sign in first'; exit 1; }
 rm -f $H/shots/$name-[0-9]*.png
-gcmd "(echo $mode)>C:\\mac-signin\\mode.txt & del C:\\mac-signin\\log.txt 2>nul"
+behave "$mode"
 keys 2a aa; sleep 2; winl; sleep 6; shot "$name-1-locked"
 # A key takes Windows' clock picture away. A slow VM may miss it, so again until our page is there, and then empty it.
 if [[ $mode == crash* ]]; then space; sleep 6

@@ -1,20 +1,50 @@
 # mac-signin
 
-An experiment, only for a virtual machine: a sign-in page for Windows 11 that looks like the lock screen of a Mac, with
-the wallpaper, a glass clock, your picture, your name and a field for the PIN or the password.
+A page for unlocking Windows 11 that looks like the lock screen of a Mac, with the wallpaper, a glass clock, your
+picture, your name and a field for the PIN or the password.
 
-It is a Windows "credential provider", which means it runs inside Windows' own sign-in screen. **Do not install this on a
-real PC.** `vm/guest-setup.cmd` refuses to run outside VirtualBox.
+It is a Windows "credential provider", which means it runs inside Windows' own sign-in screen. So far it was only tested
+in a virtual machine, and `signin.exe install` refuses to run anywhere else without `--on-this-pc`.
+
+## Putting it in, switching it off, taking it out
+
+`bash pack.sh` builds everything into `target/pack`. In there:
+
+    signin install [pin | password] [--straight]
+    signin off
+    signin on
+    signin status
+    signin remove
+
+Windows asks for administrator rights before each change. `--straight` takes away Windows' clock picture, so Win+L goes
+straight to the page. After installing there is also "Mac sign-in" in the Start menu, which switches the page on or off,
+and in Settings > Apps, which removes it.
+
+What it changes: the folder `C:\Program Files\mac-signin`, the two registry keys of a credential provider, the Start menu
+entry, the entry in Settings > Apps, and with `--straight` the policy `NoLockScreen`. `off` takes back the registry keys
+and the policy, `remove` takes back everything. A file that is in use goes to `C:\Windows\Temp` and is deleted when the
+PC restarts.
+
+## When you cannot get in
+
+1. **Esc**, or a click on the line at the bottom, brings Windows' own sign-in.
+2. **Wait ten seconds.** If the page is frozen, it is closed by itself, and stays away from then on.
+3. **Restart the PC**, with the power button if you have to. The page never comes when nobody is signed in yet. Then
+   switch it off in the Start menu.
+4. If even that does not work: hold Shift while you click Restart on the sign-in screen, then Troubleshoot, Advanced
+   options, Command Prompt, and `ren "C:\Program Files\mac-signin" off`. Without its folder the page does not exist for
+   Windows. (The disk can have another letter there, and Windows may want the BitLocker key.)
 
 ## How it works
 
 - The page is only for unlocking. When nobody is signed in yet, such as after a start of the PC, it does nothing.
 - A password goes straight to Windows. A PIN goes to Windows' own PIN part, which checks it. What is typed is never
   written down, not even its length, and is wiped from memory right after.
-- Windows' own ways to sign in stay. Esc, or a click on the line at the bottom, brings them back.
+- Windows' own ways to sign in stay. After Esc Windows shows the one that was used last.
 - Windows' own screen also takes over after three wrong tries, when Windows gives no answer, when it says anything other
   than "right" or "wrong", and when this program makes a mistake.
-- Two crashes and it stays away for good, until `tries.txt` and `sends.txt` are deleted.
+- Two crashes, or a page that does not move for eight seconds, and it stays away until `signin on`.
+- The sign-in screen has all rights, so only administrators can change the files that it loads.
 - The drawing comes from [mac-shell](../mac-shell) (`src/page.rs`), so both look the same.
 
 One part is not documented by Microsoft: the PIN part only works with a kind of listener that Windows does not describe
@@ -22,20 +52,19 @@ One part is not documented by Microsoft: the PIN part only works with a kind of 
 
 ## Testing
 
-`vm/vm.sh` has the controls for the test VM, `vm/all.sh` runs the tests: right and wrong PIN and password, three wrong
-ones, Esc, clicks, and crashes on purpose. All of them press keys only inside the VM.
+`vm/vm.sh` has the controls for the test VM. All tests press keys only inside the VM.
 
-## State on 26 December 2026
-
-In the test VM (Windows 11 build 26300, a local account): a right PIN, a wrong and then a right one, and the same with a
-password unlock it. Three wrong ones, Esc, a click on the bottom line, two crashes at the start and two while signing in
-all lead to Windows' own sign-in. After signing out or a restart the page does not come, because nobody is signed in.
-With the policy `NoLockScreen` Win+L goes straight to the page, without Windows' clock picture before it.
-
-After Esc Windows shows whichever of its own ways to sign in was used last, so that can be the password box.
+- `vm/all.sh`: right and wrong PIN and password, three wrong ones, Esc, clicks, and crashes on purpose.
+- `vm/tool.sh`: installing, protection of the files, off, on, a frozen page, a missing folder, and removing.
+- `vm/more.sh`: a long wait, another screen size, signing out, a restart.
+- `vm/lockedout.sh`: the power button while the page is frozen, then off through the Start menu.
 
 Not tested: a Microsoft account, a PIN kept in the PC's security chip (TPM), another screen plugged in while locked,
 face or fingerprint, and an update of Windows.
 
-Before this could go on a real PC, everything has to move from `C:\mac-signin` to `C:\Program Files`. The sign-in screen
-has all rights, so nobody but an administrator may be able to change the files it loads.
+## Measured on 26 December 2026
+
+- On an i5-13500HX at 1920 x 1200, drawn without showing it: the whole page 84 to 124 ms, one key 2.8 ms.
+- In the test VM with one core at 1024 x 768: the page is there 353 to 650 ms after Windows asks for it. The sign-in
+  screen uses 100 MB with the page and 88 MB without it.
+- A page that was frozen on purpose was gone after 11 seconds.

@@ -45,6 +45,27 @@ const WATCH: usize = 6; // no answer
 const LEAVE: usize = 7;
 const SHAKE: f32 = 0.45; // seconds
 
+/// Goes up whenever our page does something, which is every half second at least.
+static BEATS: AtomicU32 = AtomicU32::new(0);
+/// So many looks, half a second apart, without any sign of life are a frozen page.
+const FROZEN: u32 = 16;
+
+/// Watches the page from another thread. It counts its own looks and not the time, which jumps when the PC slept.
+fn watch() {
+    std::thread::spawn(|| {
+        let (mut last, mut still) = (BEATS.load(SeqCst), 0);
+        while STARTED.load(SeqCst) {
+            std::thread::sleep(Duration::from_millis(500));
+            let now = BEATS.load(SeqCst);
+            still = if now == last { still + 1 } else { 0 };
+            last = now;
+            if still >= FROZEN && STARTED.load(SeqCst) {
+                crate::frozen();
+            }
+        }
+    });
+}
+
 pub fn wipe(v: &mut Vec<u16>) {
     v.iter_mut().for_each(|c| unsafe { std::ptr::write_volatile(c, 0) });
     v.clear();
@@ -93,6 +114,7 @@ pub fn show(owner: HWND, user: User) {
         return;
     }
     let owner = owner.0 as isize;
+    watch();
     std::thread::spawn(move || {
         let r = std::panic::catch_unwind(move || run(HWND(owner as *mut _), user));
         let well = matches!(r, Ok(Ok(())));
@@ -282,7 +304,7 @@ fn run(owner: HWND, user: User) -> Result<()> {
         // It belongs to Windows' window, so it always lies above it.
         let win = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, class, w!("mac-signin"), WS_POPUP, 0, 0, 0, 0, (!owner.is_invalid()).then_some(owner), None, Some(hi), None)?;
         WINDOW.store(win.0 as isize, SeqCst);
-        let _ = FONT.set(format!("{}\\Inter.ttf", crate::HOME).into());
+        let _ = FONT.set(crate::home().join(crate::names::FONT));
         let g = Gfx::new()?;
         g.use_font("Inter");
         let v = view(&g, win, &user)?;
@@ -358,6 +380,12 @@ fn timer(h: HWND, id: usize, o: &mut Ours) -> Option<&'static str> {
             LIVED => {
                 let _ = KillTimer(Some(h), LIVED);
                 crate::lived();
+                if crate::mode() == "freeze" {
+                    log("freezing on purpose");
+                    loop {
+                        std::thread::sleep(Duration::from_secs(1));
+                    }
+                }
             }
             MOVE => {
                 if o.shake.is_some_and(|at| at.elapsed() > Duration::from_secs_f32(SHAKE)) {
@@ -451,6 +479,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 }
 
 unsafe fn handle(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    BEATS.fetch_add(1, SeqCst);
     // Not borrowed while our window goes, because that sends messages here again.
     let with = |f: &mut dyn FnMut(&mut Ours) -> Option<&'static str>| {
         let why = PAGE.with(|p| p.try_borrow_mut().ok().and_then(|mut p| p.as_mut().and_then(f)));
@@ -509,6 +538,36 @@ mod tests {
         wipe(&mut v);
         assert!(v.is_empty() && v.capacity() >= n);
         assert!((0..n).all(|i| unsafe { std::ptr::read_volatile(p.add(i)) } == 0)); // still ours, the memory is not given back
+    }
+
+    /// How long the page takes on this PC, without showing it: SID=S-1-5-... cargo test --release speed -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn speed() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let _ = FONT.set("../mac-shell/assets/Inter.ttf".into());
+            for _ in 0..3 {
+                let start = Instant::now();
+                let user = User::read(&std::env::var("SID").unwrap(), "Test User", true);
+                let read = start.elapsed();
+                let h = CreateWindowExW(WS_EX_LAYERED, w!("Static"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None).unwrap();
+                let g = Gfx::new().unwrap();
+                g.use_font("Inter");
+                let v = view(&g, h, &user).unwrap();
+                let mut o = Ours { g, v, user, owner: HWND::default(), drawn: String::new(), dots: 0, since: Instant::now(), busy: None, shake: None, pressed: false, resting: false, done: false };
+                o.all().unwrap();
+                let whole = start.elapsed();
+                let key = Instant::now();
+                for n in 0..100 {
+                    o.dots = n % 8;
+                    o.field().unwrap();
+                }
+                println!("read {read:.0?}, page complete after {whole:.0?}, one key {:.2?}", key.elapsed() / 100);
+                let _ = DestroyWindow(h);
+            }
+        }
     }
 
     /// Draws the page for whoever runs this, at the size of the screen, without showing it:

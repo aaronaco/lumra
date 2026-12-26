@@ -1,11 +1,13 @@
 //! A sign-in page for Windows that looks like the lock screen of a Mac. It is a "credential provider", an add-on for the
-//! sign-in screen of Windows. So far only for a virtual machine.
+//! sign-in screen of Windows. `signin.exe` (main.rs) puts it in and takes it out.
 //!
-//! It runs inside LogonUI.exe, so three rules hold everywhere:
+//! It runs inside LogonUI.exe, so four rules hold everywhere:
 //! - It does nothing when nobody is signed in yet, so starting the PC always shows Windows' own sign-in.
 //! - Windows' own ways to sign in stay. Esc takes our screen away and shows them.
+//! - Windows' own screen takes over when we crash or freeze.
 //! - What is typed goes straight to Windows and is wiped after that. It is never written down, not even its length.
 #![allow(non_snake_case)]
+mod names;
 mod overlay;
 mod provider;
 mod user;
@@ -28,7 +30,17 @@ mod sys;
 #[path = "../../mac-shell/src/win.rs"]
 mod win;
 
-use std::{ffi::c_void, fs::OpenOptions, io::Write, sync::atomic::AtomicIsize};
+use names::*;
+use std::{
+    ffi::c_void,
+    fs::OpenOptions,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{
+        OnceLock,
+        atomic::{AtomicIsize, Ordering::Relaxed},
+    },
+};
 use windows::{
     Win32::{
         Foundation::*,
@@ -38,52 +50,59 @@ use windows::{
             RemoteDesktop::*,
             SystemInformation::GetLocalTime,
             SystemServices::DLL_PROCESS_ATTACH,
+            Threading::{GetCurrentProcess, TerminateProcess},
         },
     },
     core::*,
 };
 
-pub const CLSID: GUID = GUID::from_u128(0x5b0e6c52_7c1d_4f0a_9a53_1f6f0f6f7a11);
-/// Windows' own provider for the PIN.
-pub const PIN: GUID = GUID::from_u128(0xd6886603_9d2f_4eb2_b667_1971041fa96b);
 pub static HERE: AtomicIsize = AtomicIsize::new(0);
-pub const HOME: &str = "C:\\mac-signin";
 
-/// Steps and error codes for the test. Never call this with anything that was typed.
+/// The folder that this add-on lies in, which only administrators can change. Everything it reads and writes is there.
+pub fn home() -> &'static Path {
+    static HOME: OnceLock<PathBuf> = OnceLock::new();
+    HOME.get_or_init(|| {
+        let mut b = [0u16; 1024];
+        let n = unsafe { GetModuleFileNameW(Some(HMODULE(HERE.load(Relaxed) as *mut _)), &mut b) } as usize;
+        PathBuf::from(String::from_utf16_lossy(&b[..n])).parent().map(Path::to_path_buf).unwrap_or_default()
+    })
+}
+
+/// Steps and error codes, for finding mistakes. Never call this with anything that was typed, nor how long it is.
 pub fn log(s: impl AsRef<str>) {
     let t = unsafe { GetLocalTime() };
-    if let Ok(mut f) = OpenOptions::new().append(true).create(true).open(format!("{HOME}\\log.txt")) {
+    if let Ok(mut f) = OpenOptions::new().append(true).create(true).open(home().join(LOG)) {
         let _ = writeln!(f, "{:02}:{:02}:{:02}.{:03} {} {}", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, std::process::id(), s.as_ref());
     }
 }
 
-/// A word that the test wrote into a file.
-pub fn setting(file: &str) -> String {
-    std::fs::read_to_string(format!("{HOME}\\{file}")).unwrap_or_default().trim().to_string()
+/// Starts the log again when it is long.
+pub fn short_log() {
+    if std::fs::metadata(home().join(LOG)).is_ok_and(|m| m.len() > 256 << 10) {
+        forget(LOG);
+    }
 }
 
-/// "password" or "pin". Nothing: this add-on does nothing. "crash" and "crash late" are for the tests.
+fn setting(file: &str) -> String {
+    std::fs::read_to_string(home().join(file)).unwrap_or_default().trim().to_string()
+}
+
 pub fn mode() -> String {
-    setting("mode.txt")
+    setting(MODE)
 }
 
-/// Windows starts a crashed sign-in screen again, with us in it, so a mistake of ours could lock somebody out. Each start
-/// is counted here until our page has lived for two seconds, and each PIN or password until Windows has answered. After
-/// two that did not get that far, we stay away.
-const STARTS: &str = "tries.txt";
-const SENDS: &str = "sends.txt";
 fn count(file: &str) -> u32 {
     setting(file).parse().unwrap_or(0)
 }
 fn one_more(file: &str) -> bool {
-    std::fs::write(format!("{HOME}\\{file}"), (count(file) + 1).to_string()).is_ok()
+    std::fs::write(home().join(file), (count(file) + 1).to_string()).is_ok()
 }
 fn forget(file: &str) {
-    let _ = std::fs::remove_file(format!("{HOME}\\{file}"));
+    let _ = std::fs::remove_file(home().join(file));
 }
 pub fn may_try() -> bool {
     // Without a way to count there is no way to stop, so then we stay away too.
-    count(STARTS) < 2 && count(SENDS) < 2 && one_more(STARTS)
+    count(STARTS) < ENOUGH && count(SENDS) < ENOUGH && one_more(STARTS)
 }
 pub fn lived() {
     forget(STARTS);
@@ -93,6 +112,15 @@ pub fn sending() {
 }
 pub fn answered() {
     forget(SENDS);
+}
+
+/// Our page does not move any more and covers Windows' own. Ends the sign-in screen. Windows starts it again, and we stay
+/// away from then on.
+pub fn frozen() -> ! {
+    log("our page is frozen, ending this sign-in screen");
+    let _ = std::fs::write(home().join(STARTS), ENOUGH.to_string());
+    let _ = unsafe { TerminateProcess(GetCurrentProcess(), 1) };
+    std::process::abort()
 }
 
 /// Whether somebody is signed in behind this sign-in screen. Windows says "sign in" for unlocking too, so it does not tell us.
@@ -128,7 +156,7 @@ impl IClassFactory_Impl for Factory_Impl {
 #[unsafe(no_mangle)]
 extern "system" fn DllMain(h: HMODULE, why: u32, _: *mut c_void) -> BOOL {
     if why == DLL_PROCESS_ATTACH {
-        HERE.store(h.0 as isize, std::sync::atomic::Ordering::Relaxed);
+        HERE.store(h.0 as isize, Relaxed);
         let _ = unsafe { DisableThreadLibraryCalls(h) };
     }
     true.into()

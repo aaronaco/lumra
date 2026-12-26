@@ -2,13 +2,17 @@
 name = "mac-signin"
 version = "0.0.1"
 edition = "2024"
-description = "An experiment: a macOS-style sign-in screen as a Windows credential provider. Only for a virtual machine."
+description = "A macOS-style page for unlocking Windows, as a credential provider."
 license = "MIT"
 publish = false
 
 [lib]
 name = "mac_signin"
 crate-type = ["cdylib"]
+
+[[bin]]
+name = "signin"
+path = "src/main.rs"
 
 [dependencies]
 windows-core = "0.62"
@@ -29,6 +33,7 @@ features = [
   "Win32_NetworkManagement_IpHelper",
   "Win32_NetworkManagement_Ndis",
   "Win32_Security_Authentication_Identity",
+  "Win32_Security_Authorization",
   "Win32_Storage_FileSystem",
   "Win32_System_Com_StructuredStorage",
   "Win32_System_IO",

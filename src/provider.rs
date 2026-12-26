@@ -1,5 +1,5 @@
 //! What Windows talks to: one way to sign in for the user who is already signed in.
-use crate::{CLSID, PIN, log, may_try, mode, overlay, someone_is_signed_in, user::User};
+use crate::{log, may_try, mode, names::{CLSID, PIN}, overlay, short_log, someone_is_signed_in, user::User};
 use std::{
     cell::RefCell,
     ffi::c_void,
@@ -68,6 +68,7 @@ impl Provider {
 impl ICredentialProvider_Impl for Provider_Impl {
     fn SetUsageScenario(&self, why: CREDENTIAL_PROVIDER_USAGE_SCENARIO, flags: u32) -> Result<()> {
         let signed_in = someone_is_signed_in();
+        short_log();
         log(format!("--- asked for {}, someone is signed in: {signed_in}, mode {}", why.0, mode()));
         if !(why == CPUS_UNLOCK_WORKSTATION || why == CPUS_LOGON && signed_in) || mode().is_empty() || !may_try() {
             return Err(E_NOTIMPL.into()); // Windows goes on without us
@@ -405,7 +406,7 @@ impl ICredentialProviderCredential_Impl for Card_Impl {
                     let a = c.SetStringValue(*field, PCWSTR(typed.as_ptr()));
                     log(format!("  the PIN part takes it: {:?}", a.as_ref().map_err(|e| e.code())));
                     let r = a.and_then(|_| c.GetSerialization(answer, out, text, icon));
-                    log(format!("  and answers {}, {} bytes, for {:?}", (*answer).0, (*out).cbSerialization, (*out).clsidCredentialProvider));
+                    log(format!("  and answers {}, for {:?}", (*answer).0, (*out).clsidCredentialProvider)); // its size would tell how long the PIN is
                     r
                 }
                 None => pack(&self.name, &mut typed, self.unlock).map(|(bytes, n, package)| {

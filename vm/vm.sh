@@ -23,24 +23,40 @@ gcmd() {
     --exe 'C:\Windows\System32\cmd.exe' -- /c "$1" | tr -d '\r'
 }
 put() { local u=tester; [ -n "$ADMIN" ] && u=Administrator; "$V" guestcontrol $N copyto --username $u --passwordfile "$W\\password.txt" "$1" "$2\\${1##*\\}"; }
-glog() { gcmd 'type C:\mac-signin\log.txt'; }
+O='C:\Progra~1\mac-signin'   # our folder in there. The short name needs no quotes.
+glog() { gcmd "type $O\\log.txt"; }
+# A command in the Run box, as a user would do it. "ask" is the same and says yes to Windows' question.
+runbox() { keys e0 5b 13 93 e0 db; sleep 2; typetext "$1"; sleep 1; enter; }
+# How the page behaves from now on, with a new log and nothing counted: pin, password, crash, "crash late", freeze.
+behave() { root "echo $1>$O\\mode.txt& del $O\\log.txt $O\\tries.txt $O\\sends.txt" >/dev/null; }
+# Waits for Windows' question about administrator rights. Alt+Y is yes.
+question() { for i in $(seq 20); do shot where; [ "$(python D:/codes/mac-signin/vm/where.py where | tr -d '\r')" = question ] && return 0; sleep 1; done; return 1; }
+yes_box() { question && sleep 1 && keys 38 15 95 b8; }
+# One line with administrator rights and without a question. vm/setup.cmd made that possible, only in this VM.
+root() {
+  printf '@echo off\r\n(%s) >C:\\t\\out.txt 2>&1\r\necho done >C:\\t\\done.txt\r\n' "$1" >$H/do.cmd
+  gcmd 'del C:\t\done.txt C:\t\out.txt 2>nul' >/dev/null; put "$W\\do.cmd" 'C:\t' >/dev/null
+  gcmd 'schtasks /run /tn root >nul & (for /l %i in (1,1,30) do @if not exist C:\t\done.txt ping -n 2 127.0.0.1 >nul) & type C:\t\out.txt'
+}
 state() { "$V" showvminfo $N --machinereadable | grep '^VMState=' | tr -d '\r'; }
 # Only while the VM is off: taking one of the running VM hung it.
 snap() { state | grep -q poweroff || { echo "switch the VM off first"; return 1; }; "$V" snapshot $N take "$1" 2>&1 | tail -1; }
 off() { "$V" guestcontrol $N run --username tester --passwordfile "$W\\password.txt" --timeout 30000 --exe 'C:\Windows\System32\shutdown.exe' -- /s /t 0; for i in $(seq 45); do state | grep -q poweroff && return 0; sleep 2; done; return 1; }
-# Puts a new add-on in, also while the sign-in screen still has the old one open.
-newdll() { gcmd 'del C:\mac-signin\old-*.dll 2>nul & move C:\mac-signin\mac_signin.dll C:\mac-signin\old-%random%.dll & del C:\mac-signin\tries.txt 2>nul' >/dev/null; put 'D:\codes\mac-signin\target\release\mac_signin.dll' 'C:\mac-signin' 2>&1 | grep -i error; }
+# The built package into the VM. Then `root 'C:\t\pack\signin.exe install pin'` puts it in, over an older one too.
+pack() { gcmd 'md C:\t\pack 2>nul & del /q C:\t\pack\*' >/dev/null; for f in signin.exe mac_signin.dll Inter.ttf Inter-LICENSE.txt; do put "D:\\codes\\mac-signin\\target\\pack\\$f" 'C:\t\pack' | grep -i error; done; }
 # Whether the VM is unlocked right now. No answer counts as locked.
 open() { local t; t=$(gcmd tasklist); [[ ${t,,} == *explorer.exe* && ${t,,} != *logonui.exe* ]]; }
+# Signing in takes long after a start, and a key in that time takes it back. Ends when a box or a message is there again.
+welcome() { local i; for i in $(seq 30); do open 2>/dev/null && return 0; shot where; case $(python D:/codes/mac-signin/vm/where.py where | tr -d '\r') in p*|message) return 1;; esac; sleep 2; done; return 1; }
 # Unlocks the VM with Windows' own box, wherever the sign-in screen is right now.
 unlock() {
-  local w
+  local w i
   open && return 0
   for i in 1 2 3 4 5 6; do
     shot where; w=$(python D:/codes/mac-signin/vm/where.py where | tr -d '\r')
     case $w in
-      pin) typefile pin.txt; sleep 5; open && return 0;;
-      password) keys 1d 0e 8e 9d; typefile password.txt; sleep 1; enter; sleep 5; open && return 0;;
+      pin) typefile pin.txt; sleep 5; welcome && return 0;;
+      password) keys 1d 0e 8e 9d; typefile password.txt; sleep 1; enter; sleep 5; welcome && return 0;;
       message) enter; sleep 2;;
       *) open && return 0; if [ $((i % 2)) = 1 ]; then esc; else space; fi; sleep 4;;
     esac
