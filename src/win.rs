@@ -25,6 +25,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 }
 
 pub fn create(title: PCWSTR, activate: bool) -> Result<HWND> {
+    create_on(title, activate, None)
+}
+
+/// The same for a window that lies on another one of ours. Windows keeps it in front of its owner, also when that one is
+/// clicked and comes to the front.
+pub fn create_on(title: PCWSTR, activate: bool, owner: Option<HWND>) -> Result<HWND> {
     unsafe {
         let class = w!("MacShellWindow");
         let hi = register(class, Some(proc))?;
@@ -32,7 +38,7 @@ pub fn create(title: PCWSTR, activate: bool) -> Result<HWND> {
         if !activate {
             ex |= WS_EX_NOACTIVATE;
         }
-        CreateWindowExW(ex, class, title, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi), None)
+        CreateWindowExW(ex, class, title, WS_POPUP, 0, 0, 0, 0, owner, None, Some(hi), None)
     }
 }
 

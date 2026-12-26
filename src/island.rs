@@ -291,7 +291,8 @@ fn bars(t: f32) -> [f32; 4] {
 
 impl Island {
     fn new() -> Result<Rc<Self>> {
-        let hwnd = create(w!("mac-shell island"), false)?;
+        // On the bar, or every click there would put the bar in front, and it would take the clicks meant for the pill.
+        let hwnd = create_on(w!("mac-shell island"), false, app().bar.get().map(|b| b.hwnd))?;
         let now = Instant::now();
         let o = Rc::new(Self {
             hwnd,

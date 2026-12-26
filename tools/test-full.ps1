@@ -18,6 +18,7 @@ public static class F {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int s);
   [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 }
 "@
 [void][F]::SetThreadDpiAwarenessContext([IntPtr]-4)
@@ -34,6 +35,7 @@ function Rest($ms) { $t = [Diagnostics.Stopwatch]::StartNew(); while ($t.Elapsed
 function Open($frame) { $f = New-Object Cover $frame; $f.Bounds = $screen; $f.Show(); $f.Bounds = $screen; if (-not $frame) { $f.Activate(); [void][F]::SetForegroundWindow($f.Handle) }; $f }
 $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
 $frame = $game = $null
+$was = [Windows.Forms.Cursor]::Position; [void][F]::SetCursorPos(960, 600) # a mouse left at the bottom edge would keep the dock open
 try {
     Start-Process $Exe; Rest 4000
     Check 'dock and menu bar are there' ((Dock) -and (Bar))
@@ -57,6 +59,6 @@ try {
     Check 'and comes when the mouse rests there' (Dock)
     & $Exe dock-edge 0; Rest 1800
     Check 'and goes again' (-not (Dock))
-} finally { foreach ($f in $game, $frame) { if ($f) { $f.Close() } }; & $Exe quit; Start-Sleep 2 }
+} finally { [void][F]::SetCursorPos($was.X, $was.Y); foreach ($f in $game, $frame) { if ($f) { $f.Close() } }; & $Exe quit; Start-Sleep 2 }
 Check 'no process left behind' (-not (Get-Process mac-shell -ErrorAction SilentlyContinue))
 if ($script:bad) { "$script:bad check(s) failed"; exit 1 } else { 'all checks passed' }
