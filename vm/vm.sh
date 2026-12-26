@@ -14,9 +14,11 @@ typetext() { "$V" controlvm $N keyboardputstring "$1"; }
 guest() {
   local u=tester; [ -n "$ADMIN" ] && u=Administrator
   "$V" guestcontrol $N run --username $u --passwordfile "$W\\password.txt" --timeout ${T:-60000} --wait-stdout --wait-stderr \
-    --exe 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -- powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$1" | tr -d '\r'
+    --exe 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -- -NoProfile -ExecutionPolicy Bypass -Command "$1" | tr -d '\r'
 }
 put() { local u=tester; [ -n "$ADMIN" ] && u=Administrator; "$V" guestcontrol $N copyto --username $u --passwordfile "$W\\password.txt" --target-directory "$2" "$1"; }
 glog() { guest 'Get-Content C:\mac-signin\log.txt'; }
 state() { "$V" showvminfo $N --machinereadable | grep '^VMState=' | tr -d '\r'; }
-snap() { "$V" snapshot $N take "$1" --live 2>&1 | tail -1; }
+# Only while the VM is off: taking one of the running VM hung it.
+snap() { state | grep -q poweroff || { echo "switch the VM off first"; return 1; }; "$V" snapshot $N take "$1" 2>&1 | tail -1; }
+off() { "$V" guestcontrol $N run --username tester --passwordfile "$W\\password.txt" --timeout 30000 --exe 'C:\Windows\System32\shutdown.exe' -- /s /t 0; for i in $(seq 45); do state | grep -q poweroff && return 0; sleep 2; done; return 1; }
