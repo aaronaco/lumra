@@ -173,11 +173,34 @@ pub fn windows() -> Vec<HWND> {
 }
 
 pub fn activate(h: HWND) {
+    // The settings window and its short-lived helpers have no dock, and no shared state yet.
+    if crate::app::ready() && crate::app::app().genie.get().is_some_and(|g| g.come(h)) {
+        return;
+    }
+    activate_now(h)
+}
+
+/// The same without the way out of the dock, for Alt+Tab.
+pub fn activate_now(h: HWND) {
     unsafe {
         if IsIconic(h).as_bool() {
             let _ = ShowWindowAsync(h, SW_RESTORE);
         }
         let _ = SetForegroundWindow(h);
+    }
+}
+
+pub fn minimise(h: HWND) {
+    if crate::settings::is(h) {
+        let _ = unsafe { PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0)) };
+    } else {
+        minimise_now(h)
+    }
+}
+
+pub fn minimise_now(h: HWND) {
+    if !crate::app::app().genie.get().is_some_and(|g| g.send(h)) {
+        let _ = unsafe { ShowWindowAsync(h, SW_MINIMIZE) };
     }
 }
 

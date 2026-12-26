@@ -414,7 +414,7 @@ fn logo_items() -> Vec<Item> {
 fn app_items(name: &str) -> Vec<Item> {
     let h = app().active.get();
     vec![
-        Item::new(&format!("Hide {name}"), move || unsafe { let _ = ShowWindowAsync(h, SW_MINIMIZE); }),
+        Item::new(&format!("Hide {name}"), move || apps::minimise(h)),
         Item::new("Hide Others", move || {
             let mine = app().entry(h).map(|e| e.id);
             for o in apps::windows() {
@@ -444,7 +444,7 @@ fn window_items() -> Vec<Item> {
     let h = app().active.get();
     let half = move |left: Option<bool>| move || tile(h, left);
     vec![
-        Item::new("Minimize", move || unsafe { let _ = ShowWindowAsync(h, SW_MINIMIZE); }),
+        Item::new("Minimize", move || apps::minimise(h)),
         Item::new("Zoom", move || unsafe { let _ = ShowWindowAsync(h, if IsZoomed(h).as_bool() { SW_RESTORE } else { SW_MAXIMIZE }); }),
         Item::line(),
         Item::new("Fill", half(None)),

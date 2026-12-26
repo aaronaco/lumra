@@ -13,6 +13,7 @@ mod dock;
 mod edge;
 mod find;
 mod full;
+mod genie;
 mod gfx;
 mod glass;
 mod icons;
@@ -349,6 +350,9 @@ impl win::Win for Main {
                 24 => if let Some(i) = a.island.get() {
                     if l.0 > 0 { i.start(l.0 as u32) } else { i.cancel() }
                 },
+                26 => apps::activate(HWND(l.0 as *mut _)), // from the settings window and tests, like a click on its icon
+                27 => apps::minimise_now(HWND(l.0 as *mut _)), // from the settings window
+                25 => { let _ = std::fs::write(cfg::dir().join("genie.txt"), a.genie.get().map_or(String::new(), |g| g.describe())); }
                 15 => { let _ = bar::ask(l.0 == 0); }
                 16 => { let _ = std::fs::write(cfg::dir().join("ask.txt"), a.ask.get().map_or("open=false\n".into(), |q| q.describe())); }
                 8 => if let Some(s) = a.search.get() { let _ = std::fs::write(cfg::dir().join("search.txt"), s.describe()); },
@@ -358,6 +362,7 @@ impl win::Win for Main {
                 // Windows asks where a window shrinks to, or comes from: its icon in the dock.
                 let (Some(d), p) = (a.dock.get(), l.0 as *mut MinRect) else { return None };
                 let Some(r) = (!p.is_null()).then(|| d.place_of(unsafe { (*p).window })).flatten() else { return None };
+                let r = a.genie.get().map_or(r, |g| g.asked(unsafe { (*p).window }, r));
                 unsafe { (*p).place = [r.left, r.top, r.right, r.bottom].map(|v| v.clamp(-32000, 32000) as i16) };
             }
             _ if m == self.hook => {
@@ -424,6 +429,7 @@ fn run() -> Result<i32> {
             center: Default::default(),
             ask: Default::default(),
             island: Default::default(),
+            genie: Default::default(),
         });
         a.gfx.use_font(&a.cfg().s("look.font", "Inter"));
         let _ = a.menu.set(menu::Menu::new(&a.compose)?);
@@ -433,6 +439,7 @@ fn run() -> Result<i32> {
         }
         if a.cfg().b("dock.enabled", true) {
             let _ = a.dock.set(dock::Dock::new(&a.compose)?);
+            let _ = a.genie.set(genie::Genie::new()?);
         }
         if a.cfg().b("search.enabled", true) {
             let _ = a.search.set(search::Search::new(&a.compose)?);
@@ -526,6 +533,8 @@ fn main() -> Result<()> {
                 "search-list" => 8,
                 "restart" => 9,
                 "switch-list" => 17,
+                "genie-list" => 25,
+                "window" => 26,
                 "switch-break" => 18,
                 "dock-at" => 10,
                 "dock-edge" => 11,

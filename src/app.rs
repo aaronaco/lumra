@@ -7,6 +7,7 @@ use crate::{
     cfg::Cfg,
     control::Control,
     dock::Dock,
+    genie::Genie,
     gfx::*,
     glass::{Compose, Glass},
     island::Island,
@@ -47,6 +48,7 @@ pub struct App {
     pub center: OnceCell<Rc<Center>>,   // the same
     pub ask: OnceCell<Rc<Ask>>,         // the same
     pub island: OnceCell<Rc<Island>>,
+    pub genie: OnceCell<Rc<Genie>>,
 }
 
 static APP: AtomicPtr<App> = AtomicPtr::new(std::ptr::null_mut());
@@ -110,6 +112,9 @@ impl App {
     pub fn note_active(&self, h: HWND) {
         if apps::is_app_window(h) {
             self.active.set(h);
+            if let Some(g) = self.genie.get() {
+                g.seen(h);
+            }
             crate::switcher::used(h);
         }
     }

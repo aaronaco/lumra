@@ -51,6 +51,18 @@ pub fn create_app(title: PCWSTR, owner: HWND, x: i32, y: i32) -> Result<HWND> {
     }
 }
 
+/// A window without a picture of its own, for things that Windows draws in it. The mouse goes through it.
+pub fn create_bare(title: PCWSTR) -> Result<HWND> {
+    unsafe {
+        let class = w!("MacShellWindow");
+        let hi = register(class, Some(proc))?;
+        let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        let h = CreateWindowExW(ex, class, title, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi), None)?;
+        SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA)?;
+        Ok(h)
+    }
+}
+
 /// Brings these windows to the front, the first one on top. The others go in right below it, never above it for a moment:
 /// Windows can keep what it blurred then, so the glass would show a blurred copy of the text or icons that belong on it.
 pub fn stack(all: &[HWND]) {

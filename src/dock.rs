@@ -402,7 +402,11 @@ impl Dock {
     /// glass until the glass changes its place among the windows. Here it goes below the edge and back up.
     pub fn raise(&self) {
         if self.visible.get() {
-            stack(&[self.hwnd, self.glass.hwnd, self.edge.hwnd]);
+            // A window on its way into an icon goes in front of the glass and behind the icon.
+            match app().genie.get().and_then(|g| g.layers()) {
+                Some([a, b]) => stack(&[self.hwnd, a, b, self.glass.hwnd, self.edge.hwnd]),
+                None => stack(&[self.hwnd, self.glass.hwnd, self.edge.hwnd]),
+            }
         }
     }
 
@@ -412,6 +416,11 @@ impl Dock {
             self.linger.set(true);
             unsafe { SetTimer(Some(self.hwnd), LINGER, 350, None) };
         }
+    }
+
+    /// Something is still on its way to an icon, so a dock that hides has to wait.
+    pub fn wait(&self) {
+        self.stay();
     }
 
     /// The mouse rests at the bottom edge of the screen, or left it.
@@ -978,13 +987,16 @@ impl Dock {
             Some(t) => (t.entry.id.clone(), t.wins.clone()),
             None => return,
         };
+        if let ([w], Some(g)) = (&wins[..], app().genie.get()) {
+            if g.turn(*w) {
+                return; // it was still on its way
+            }
+        }
         let front = app().active.get();
         match wins.iter().position(|w| *w == front) {
             _ if id == APPS => crate::show_apps(),
             _ if id == BIN => apps::open("shell:RecycleBinFolder"),
-            Some(_) if wins.len() == 1 => unsafe {
-                let _ = ShowWindowAsync(front, if IsIconic(front).as_bool() { SW_RESTORE } else { SW_MINIMIZE });
-            },
+            Some(_) if wins.len() == 1 => if unsafe { IsIconic(front) }.as_bool() { apps::activate(front) } else { apps::minimise(front) },
             Some(_) => apps::activate(wins[wins.len() - 1]), // go through the app's windows one by one
             None if !wins.is_empty() => apps::activate(wins[0]),
             None => {

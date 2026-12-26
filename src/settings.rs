@@ -115,6 +115,7 @@ static PAGES: [Page; 7] = [
                 row("dock.gap", "Space below", slide(0.0, 40.0, 1.0, 6.0, ("None", "Large"), plain)),
             ],
             &[
+                row("dock.minimize", "Minimize windows using", Pick("genie", &[("genie", "Genie Effect"), ("scale", "Scale Effect")])),
                 row("dock.autohide", "Automatically hide and show the Dock", Switch(false)),
                 Row { key: "dock.autohide_delay", label: "Wait before showing", note: "", kind: slide(0.0, 1000.0, 50.0, 100.0, ("At once", "1 second"), wait), needs: "dock.autohide" },
             ],
@@ -314,8 +315,23 @@ pub fn open(page: usize) {
 fn already(page: usize) -> bool {
     let Ok(h) = (unsafe { FindWindowW(w!("MacShellWindow"), TITLE) }) else { return false };
     let _ = unsafe { PostMessageW(Some(h), crate::COMMAND, WPARAM(1), LPARAM(page as isize)) };
-    apps::activate(h);
+    if !hand(26, h) {
+        apps::activate(h);
+    }
     true
+}
+
+/// Lets the desktop bring this window to the front (26) or minimise it (27), because the dock and its animation are there.
+fn hand(what: usize, h: HWND) -> bool {
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        FindWindowW(w!("MacShellWindow"), crate::MAIN).is_ok_and(|m| PostMessageW(Some(m), crate::COMMAND, WPARAM(what), LPARAM(h.0 as isize)).is_ok())
+    }
+}
+
+/// Is this our settings window? It wants to be asked before it is minimised.
+pub fn is(h: HWND) -> bool {
+    unsafe { FindWindowW(w!("MacShellWindow"), TITLE) }.is_ok_and(|s| s == h)
 }
 
 /// Closes the window, when the desktop is quit.
@@ -379,9 +395,19 @@ struct Settings {
     focus: Cell<Option<Zone>>,
     tried: Cell<Option<(usize, f32)>>, // a slider that is being moved: its row and value
     active: Cell<bool>,
+    solid: Cell<bool>, // the list is drawn without glass, on its way into the dock and back
 }
 
 impl Settings {
+    /// The glass is a window of its own and stays behind, so the picture for the animation has a solid list.
+    fn minimise(&self) {
+        self.solid.set(true);
+        let _ = self.render();
+        if !hand(27, self.hwnd) {
+            let _ = unsafe { ShowWindow(self.hwnd, SW_MINIMIZE) };
+        }
+    }
+
     fn zones(&self) -> Vec<(Zone, D2D_RECT_F)> {
         let c = app().cfg();
         let mut v = vec![(Zone::Close, rect(13.0, 13.0, 31.0, 31.0)), (Zone::Mini, rect(33.0, 13.0, 51.0, 31.0))];
@@ -462,9 +488,7 @@ impl Settings {
     fn run(self: &Rc<Self>, z: Zone) {
         match z {
             Zone::Close => unsafe { PostQuitMessage(0) },
-            Zone::Mini => unsafe {
-                let _ = ShowWindow(self.hwnd, SW_MINIMIZE);
-            },
+            Zone::Mini => self.minimise(),
             Zone::Page(i) => self.turn(i),
             Zone::File => apps::run("notepad.exe", &format!("\"{}\"", cfg::file().display())),
             Zone::Look(i) => self.save("look.theme", LOOKS[i].0),
@@ -557,12 +581,12 @@ impl Settings {
             let font = |n: f32, w: i32| a.gfx.font_cut(n * s, w);
             let (name, small) = (font(13.0, 400)?, font(11.0, 400)?);
             // the page is solid, the list at the side is glass
-            let all = rect(0.0, 0.0, W, H);
+            let (all, thick) = (rect(0.0, 0.0, W, H), if self.solid.get() { 1.0 } else { 0.45 });
             rt.PushAxisAlignedClip(&big(rect(SIDE, 0.0, W, H)), D2D1_ANTIALIAS_MODE_ALIASED);
             rt.FillRoundedRectangle(&round(all, CORNER), &brush(rt, if light { rgba(0.975, 0.975, 0.985, 1.0) } else { rgba(0.118, 0.118, 0.128, 1.0) })?);
             rt.PopAxisAlignedClip();
             rt.PushAxisAlignedClip(&big(rect(0.0, 0.0, SIDE, H)), D2D1_ANTIALIAS_MODE_ALIASED);
-            rt.FillRoundedRectangle(&round(all, CORNER), &brush(rt, if light { rgba(0.93, 0.93, 0.95, 0.45) } else { rgba(0.16, 0.16, 0.18, 0.45) })?);
+            rt.FillRoundedRectangle(&round(all, CORNER), &brush(rt, if light { rgba(0.93, 0.93, 0.95, thick) } else { rgba(0.16, 0.16, 0.18, thick) })?);
             rt.PopAxisAlignedClip();
             rt.FillRectangle(&big(rect(SIDE - 0.4, 0.0, SIDE + 0.4, H)), &line);
             panel_edge(rt, W * s, H * s, CORNER * s, light)?;
@@ -779,9 +803,11 @@ impl Win for Shell {
                     }
                     return None;
                 }
+                WM_SYSCOMMAND if w.0 as u32 & 0xfff0 == SC_MINIMIZE => me.minimise(),
                 WM_SIZE => {
                     me.glass.show(w.0 as u32 != SIZE_MINIMIZED);
                     if w.0 as u32 != SIZE_MINIMIZED {
+                        me.solid.set(false);
                         let _ = me.render();
                     }
                     return None;
@@ -890,6 +916,7 @@ pub fn run(page: usize) -> Result<()> {
             focus: Default::default(),
             tried: Default::default(),
             active: Cell::new(true),
+            solid: Default::default(),
             mouse: Cell::new(-1),
         });
         me.show()?;
@@ -932,6 +959,7 @@ fn app_install(gfx: Gfx, compose: Compose, scale: f32, sw: i32, sh: i32, main: H
         center: Default::default(),
         ask: Default::default(),
         island: Default::default(),
+        genie: Default::default(),
     })
 }
 

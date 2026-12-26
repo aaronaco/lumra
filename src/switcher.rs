@@ -708,14 +708,14 @@ impl Switcher {
 
 /// Windows lets only the program with the last input choose the front window. Our hook sees keys but does not count as
 /// having got them, so an empty mouse input of our own comes first. PowerToys does the same to switch from its hook.
-fn nudge() {
+pub fn nudge() {
     unsafe { SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32) };
 }
 
 fn bring(h: HWND) {
     nudge();
     unsafe {
-        apps::activate(h);
+        apps::activate_now(h);
         let p = GetLastActivePopup(h); // an open question of that program, which blocks its window
         if p != h && IsWindowVisible(p).as_bool() && IsWindowEnabled(p).as_bool() {
             let _ = SetForegroundWindow(p);
