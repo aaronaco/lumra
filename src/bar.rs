@@ -19,7 +19,7 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::{Direct2D::*, Dwm::*, Gdi::*},
-        System::{Power::SetSuspendState, Shutdown::LockWorkStation},
+        System::Power::SetSuspendState,
         UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
     core::*,
@@ -190,7 +190,7 @@ impl Bar {
                 let l = x - tw - 42.0 * s;
                 hot(Zone::Battery, l, x);
                 text(rt, &plain, &pct, rect(l + 8.0 * s, 0.0, x, h), &ink, Align::Left);
-                draw_battery(rt, l + 8.0 * s + tw, h / 2.0, s, bat, &ink, &faint, self.white.get())?;
+                draw_battery(&a.gfx, rt, l + 8.0 * s + tw, h / 2.0, s, bat, &ink, &faint, self.white.get())?;
                 zones.push((l, x, Zone::Battery));
                 x = l;
             }
@@ -291,7 +291,7 @@ fn close_all() {
     }
 }
 
-fn draw_battery(rt: &ID2D1RenderTarget, x: f32, cy: f32, s: f32, b: sys::Battery, ink: &ID2D1SolidColorBrush, faint: &ID2D1SolidColorBrush, white: bool) -> Result<()> {
+pub fn draw_battery(g: &Gfx, rt: &ID2D1RenderTarget, x: f32, cy: f32, s: f32, b: sys::Battery, ink: &ID2D1SolidColorBrush, faint: &ID2D1SolidColorBrush, white: bool) -> Result<()> {
     let (w, h) = (22.0 * s, 11.5 * s);
     let body = |i: f32, right: f32| D2D1_ROUNDED_RECT { rect: rect(x + i, cy - h / 2.0 + i, right - i, cy + h / 2.0 - i), radiusX: 3.6 * s - i, radiusY: 3.6 * s - i };
     unsafe {
@@ -305,7 +305,7 @@ fn draw_battery(rt: &ID2D1RenderTarget, x: f32, cy: f32, s: f32, b: sys::Battery
         );
         if b.plugged {
             let v = if white { 0.0 } else { 1.0 };
-            let f = app().gfx.icon_font(10.0 * s)?;
+            let f = g.icon_font(10.0 * s)?;
             text(rt, &f, "\u{E945}", rect(x, cy - h, x + w, cy + h), &brush(rt, rgba(v, v, v, 0.85))?, Align::Center);
         }
     }
@@ -388,7 +388,7 @@ fn logo_items() -> Vec<Item> {
         // The Windows taskbar still holds the tray icons of other programs.
         Item::new(if taskbar::is_hidden_by_us() { "Show Windows Taskbar" } else { "Hide Windows Taskbar" }, taskbar::toggle),
         Item::line(),
-        Item::new("Lock Screen", || unsafe { let _ = LockWorkStation(); }),
+        Item::new("Lock Screen", crate::lock::lock),
         Item::new("Sleep", || unsafe { let _ = SetSuspendState(false, false, false); }),
         Item::new("Restart...", || { let _ = ask(true); }),
         Item::new("Shut Down...", || { let _ = ask(false); }),

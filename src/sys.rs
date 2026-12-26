@@ -175,15 +175,16 @@ pub fn toggle_mute() {
     }
 }
 
+/// The time now, in the way Windows writes a format, for example "h:mm tt".
+pub fn time(format: &str) -> String {
+    let mut b = [0u16; 80];
+    let n = unsafe { GetTimeFormatEx(PCWSTR::null(), TIME_FORMAT_FLAGS(0), None, PCWSTR(wide(format).as_ptr()), Some(&mut b)) };
+    String::from_utf16_lossy(&b[..(n.max(1) - 1) as usize])
+}
+
 pub fn clock(date: &str, time: &str) -> String {
-    let (mut d, mut t) = ([0u16; 80], [0u16; 80]);
-    let (dn, tn) = unsafe {
-        (
-            GetDateFormatEx(PCWSTR::null(), ENUM_DATE_FORMATS_FLAGS(0), None, PCWSTR(wide(date).as_ptr()), Some(&mut d), PCWSTR::null()),
-            GetTimeFormatEx(PCWSTR::null(), TIME_FORMAT_FLAGS(0), None, PCWSTR(wide(time).as_ptr()), Some(&mut t)),
-        )
-    };
-    let s = |b: &[u16], n: i32| String::from_utf16_lossy(&b[..(n.max(1) - 1) as usize]);
-    format!("{}  {}", s(&d, dn), s(&t, tn)).trim().to_string()
+    let mut d = [0u16; 80];
+    let n = unsafe { GetDateFormatEx(PCWSTR::null(), ENUM_DATE_FORMATS_FLAGS(0), None, PCWSTR(wide(date).as_ptr()), Some(&mut d), PCWSTR::null()) };
+    format!("{}  {}", String::from_utf16_lossy(&d[..(n.max(1) - 1) as usize]), self::time(time)).trim().to_string()
 }
 

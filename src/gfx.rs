@@ -231,6 +231,10 @@ impl Sprite {
     pub fn height(&self) -> f32 {
         (self.h - 2) as f32
     }
+    /// How much each pixel is covered, with the clear border.
+    pub fn cover(&self) -> (i32, i32, Vec<u8>) {
+        (self.w as i32, self.h as i32, self.px.iter().map(|p| (p >> 24) as u8).collect())
+    }
 }
 
 impl Gfx {
@@ -279,6 +283,16 @@ unsafe fn over(out: *mut u32, src: __m128i) {
 impl Canvas<'_> {
     pub fn clear(&self) {
         unsafe { std::ptr::write_bytes(self.bits, 0, (self.w * self.h) as usize) }
+    }
+
+    /// Copies rows of `w` finished pixels to a place that lies inside.
+    pub fn paste(&self, px: &[u32], w: i32, x: i32, y: i32) {
+        for (row, line) in px.chunks_exact(w as usize).enumerate() {
+            let y = y + row as i32;
+            if x >= 0 && x + w <= self.w && y >= 0 && y < self.h {
+                unsafe { std::ptr::copy_nonoverlapping(line.as_ptr(), self.bits.add((y * self.w + x) as usize), w as usize) }
+            }
+        }
     }
 
     /// Replaces a rectangle of whole pixels.

@@ -16,6 +16,7 @@ mod full;
 mod gfx;
 mod glass;
 mod icons;
+mod curtain;
 mod lock;
 mod menu;
 mod notes;
@@ -73,8 +74,12 @@ pub fn show_apps() {
 fn bind_hotkeys(main: HWND) {
     let c = app().cfg();
     let mut note = String::new();
-    for (n, key, normal) in [(1, "search.hotkey", "alt+space"), (2, "search.apps_hotkey", "alt+a")] {
+    let find = c.b("search.enabled", true);
+    for (n, key, normal, on) in [(1, "search.hotkey", "alt+space", find), (2, "search.apps_hotkey", "alt+a", find), (3, "lock.hotkey", "ctrl+alt+q", true)] {
         let want = c.s(key, normal);
+        if !on || want.trim().is_empty() {
+            continue;
+        }
         let ok = unsafe {
             let _ = UnregisterHotKey(Some(main), n);
             search::hotkey(&want).is_some_and(|(m, k)| RegisterHotKey(Some(main), n, m, k).is_ok())
@@ -239,6 +244,7 @@ impl win::Win for Main {
                 }
             }
             WM_HOTKEY if w.0 == 2 => show_apps(),
+            WM_HOTKEY if w.0 == 3 => lock::lock(),
             WM_HOTKEY => toggle_search(),
             switcher::KEY => switcher::key(w, l),
             WM_POWERBROADCAST => {
@@ -275,6 +281,7 @@ impl win::Win for Main {
                 7 => show_apps(),
                 17 => { let _ = std::fs::write(cfg::dir().join("switch.txt"), switcher::describe()); }
                 18 => switcher::lose(),
+                19 => if l.0 == 0 { lock::lock() } else { lock::try_out() },
                 9 => restart(),
                 10 => if let Some(d) = a.dock.get() { if l.0 >= 0 { d.scripted(l.0 as f32) } else { d.left_alone() } },
                 11 => if let Some(d) = a.dock.get() { d.edge(l.0 != 0) },
@@ -367,14 +374,15 @@ fn run() -> Result<i32> {
         }
         if a.cfg().b("search.enabled", true) {
             let _ = a.search.set(search::Search::new(&a.compose)?);
-            bind_hotkeys(main);
         }
+        bind_hotkeys(main);
         a.look.set((a.light(), sys::transparency()));
         relayout();
         let _ = std::fs::write(cfg::dir().join("started.txt"), "The time of this file is when the desktop was last ready, for tools/startup.ps1.\n");
         switcher::apply();
         let _ = RegisterShellHookWindow(main);
         load_catalog(main);
+        lock::tidy();
         lock::follow();
         SetTimer(Some(main), TICK, 2000, None);
         let mut msg = MSG::default();
@@ -435,6 +443,7 @@ fn main() -> Result<()> {
         match args.first().map(|a| a.as_str()) {
             Some("lock-picture") => return lock::set(), // the same, see lock.rs
             Some("lock-restore") => return lock::restore(),
+            Some("/s" | "/S") => return curtain::run(), // Windows starts a screen saver like this
             _ => {}
         }
         if let Some(c) = args.first() {
@@ -457,13 +466,14 @@ fn main() -> Result<()> {
                 "dock-hiding" => 12,
                 "control" => 13,
                 "control-list" => 14,
+                "lock" | "lock-try" => 19,
                 "ask" => 15, // before a restart, or with 1 before shutting down
                 "ask-list" => 16,
                 "notifications" => 20,
                 "notifications-list" => 21,
                 _ => return Ok(()),
             };
-            let arg = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(0isize);
+            let arg = args.get(1).and_then(|a| a.parse().ok()).unwrap_or((c == "lock-try") as isize);
             let Ok(h) = FindWindowW(w!("MacShellWindow"), MAIN) else { return Ok(()) };
             return PostMessageW(Some(h), COMMAND, WPARAM(n), LPARAM(arg));
         }
