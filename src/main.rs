@@ -16,6 +16,7 @@ mod full;
 mod gfx;
 mod glass;
 mod icons;
+mod lock;
 mod menu;
 mod notes;
 mod pace;
@@ -252,6 +253,9 @@ impl win::Win for Main {
                 if let Some(b) = a.bar.get() {
                     b.pick_ink();
                 }
+                if m == WM_SETTINGCHANGE && w.0 == SPI_SETDESKWALLPAPER.0 as usize {
+                    lock::follow();
+                }
                 unsafe { SetTimer(Some(h), SETTLE, 300, None) };
             }
             COMMAND => match w.0 {
@@ -371,6 +375,7 @@ fn run() -> Result<i32> {
         switcher::apply();
         let _ = RegisterShellHookWindow(main);
         load_catalog(main);
+        lock::follow();
         SetTimer(Some(main), TICK, 2000, None);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -426,6 +431,11 @@ fn main() -> Result<()> {
         if args.first().is_some_and(|a| a == "icons") {
             icons::serve(); // started by the running copy, see icons.rs
             return Ok(());
+        }
+        match args.first().map(|a| a.as_str()) {
+            Some("lock-picture") => return lock::set(), // the same, see lock.rs
+            Some("lock-restore") => return lock::restore(),
+            _ => {}
         }
         if let Some(c) = args.first() {
             // Talk to the copy that is already running.

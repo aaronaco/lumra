@@ -14,7 +14,7 @@ cargo build --release
 .\uninstall.ps1      # puts everything back the way it was
 ```
 
-`install.ps1` starts mac-shell with Windows, adds it to the Start menu, sets the wallpaper (`-KeepWallpaper` skips that), turns off Windows' suggestions, ads and silent app installs (`-KeepSuggestions` skips that) and stops Windows from holding back the programs that start with it (`-KeepDelay` skips that). It saves the old values first in `before.json`.
+`install.ps1` starts mac-shell with Windows, adds it to the Start menu, sets the wallpaper (`-KeepWallpaper` skips that), turns off Windows' suggestions, ads and silent app installs (`-KeepSuggestions` skips that), stops Windows from holding back the programs that start with it (`-KeepDelay` skips that) and takes widgets and tips off the lock screen (`-KeepLockScreen` skips that). It saves the old values first in `before.json`.
 
 ## Make it yours
 
@@ -32,6 +32,7 @@ Open `%USERPROFILE%\.config\mac-shell\config.toml`, or choose **Customize This D
 | `dock.autohide`, `dock.autohide_delay` | slide away when not used, and how long the mouse rests at the bottom edge to bring it back |
 | `dock.icon_plates`, `dock.hide_windows_taskbar` | behaviour |
 | `switcher.enabled` | `false` gives Windows' own Alt+Tab back |
+| `lock.wallpaper` | the lock screen shows the wallpaper and follows when it changes, `false` leaves the lock screen alone |
 | `search.hotkey`, `search.apps_hotkey`, `search.files`, `search.web` | shortcuts and what is searched |
 
 Dock icons are listed in `pins.txt` in the same folder, one per line, in order. Drag the icons to change the order, or right-click one to keep or remove it.
@@ -81,7 +82,7 @@ If mac-shell crashes, a tiny guard process brings the Windows taskbar back and s
 
 ## Tests
 
-`cargo test` runs the unit tests. The scripts in `tools` test the running program: `test-taskbar`, `test-mouse`, `test-search`, `test-daily`, `test-full` (screen recording and full-screen apps), `test-center` (Notification Center, with made-up notifications), `test-drag` (moving dock icons) and `test-hide` (for both, `-Mouse` also uses the real mouse). `test-switch` presses the real Alt+Tab on small windows of its own, so leave the keyboard alone for 20 seconds. `test-control` switches everything in Control Center and puts it back (run it in a normal terminal). Real clicks only happen while one of mac-shell's own windows is under the pointer (`guard.ps1`). `test-ask` answers the question before a restart or shutdown, and the PC never really restarts: a copy with its own settings folder (`MAC_SHELL_CONFIG`) only writes down what it would have done. `startup.ps1` shows how long after signing in mac-shell was ready. `test-smooth` measures how evenly the dock follows the mouse, and `test-memory` what stays in memory after using the app grid. `test-start-menu.ps1` checks the Start menu entry (run it in a normal terminal), `test-install.ps1` checks that uninstalling restores every setting, and `measure.ps1` measures memory and CPU. Quit mac-shell before running them.
+`cargo test` runs the unit tests. The scripts in `tools` test the running program: `test-taskbar`, `test-mouse`, `test-search`, `test-daily`, `test-full` (screen recording and full-screen apps), `test-center` (Notification Center, with made-up notifications), `test-drag` (moving dock icons) and `test-hide` (for both, `-Mouse` also uses the real mouse). `test-switch` presses the real Alt+Tab on small windows of its own, so leave the keyboard alone for 20 seconds. `test-control` switches everything in Control Center and puts it back (run it in a normal terminal). Real clicks only happen while one of mac-shell's own windows is under the pointer (`guard.ps1`). `test-ask` answers the question before a restart or shutdown, and the PC never really restarts: a copy with its own settings folder (`MAC_SHELL_CONFIG`) only writes down what it would have done. `test-lock` checks that the lock screen follows the wallpaper, without changing either of them. `lock-screen.ps1` turns the widgets and tips on the lock screen off or back on (`-Undo`), and as an administrator also the blur behind the password box (`-ClearSignIn`). `startup.ps1` shows how long after signing in mac-shell was ready. `test-smooth` measures how evenly the dock follows the mouse, and `test-memory` what stays in memory after using the app grid. `test-start-menu.ps1` checks the Start menu entry (run it in a normal terminal), `test-install.ps1` checks that uninstalling restores every setting, and `measure.ps1` measures memory and CPU. Quit mac-shell before running them.
 
 ## Credits
 

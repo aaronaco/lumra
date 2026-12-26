@@ -1,7 +1,7 @@
 # Installs mac-shell for this user: copies it, starts it with Windows, adds it to the Start menu, sets the wallpaper,
 # quiets Windows' ads and stops Windows from holding back the programs that start with it.
 # Everything it changes is written to before.json first. uninstall.ps1 puts it all back.
-param([switch]$KeepWallpaper, [switch]$KeepSuggestions, [switch]$KeepDelay)
+param([switch]$KeepWallpaper, [switch]$KeepSuggestions, [switch]$KeepDelay, [switch]$KeepLockScreen)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\tools\common.ps1"
 $new = "$PSScriptRoot\target\release\mac-shell.exe"
@@ -21,6 +21,7 @@ Set-ItemProperty $RunKey 'mac-shell' "`"$Exe`""
 [void](& "$PSScriptRoot\tools\start-menu.ps1")
 if (-not $KeepSuggestions) { Set-Off $Quiet }
 if (-not $KeepDelay) { Set-Off $Early }
+if (-not $KeepLockScreen) { Set-Off $Lock }
 if (-not $KeepWallpaper) {
     $light = (Read-Value 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' 'AppsUseLightTheme') -eq 1
     Set-Wallpaper (Join-Path $Home2 $(if ($light) { 'dunes-light.png' } else { 'dunes-dark.png' }))
