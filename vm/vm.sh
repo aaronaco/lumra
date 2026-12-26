@@ -16,8 +16,14 @@ guest() {
   "$V" guestcontrol $N run --username $u --passwordfile "$W\\password.txt" --timeout ${T:-60000} --wait-stdout --wait-stderr \
     --exe 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -- -NoProfile -ExecutionPolicy Bypass -Command "$1" | tr -d '\r'
 }
-put() { local u=tester; [ -n "$ADMIN" ] && u=Administrator; "$V" guestcontrol $N copyto --username $u --passwordfile "$W\\password.txt" --target-directory "$2" "$1"; }
-glog() { guest 'Get-Content C:\mac-signin\log.txt'; }
+# The same with cmd, which starts much faster in there.
+gcmd() {
+  local u=tester; [ -n "$ADMIN" ] && u=Administrator
+  "$V" guestcontrol $N run --username $u --passwordfile "$W\\password.txt" --timeout ${T:-60000} --wait-stdout --wait-stderr \
+    --exe 'C:\Windows\System32\cmd.exe' -- /c "$1" | tr -d '\r'
+}
+put() { local u=tester; [ -n "$ADMIN" ] && u=Administrator; "$V" guestcontrol $N copyto --username $u --passwordfile "$W\\password.txt" "$1" "$2\\${1##*\\}"; }
+glog() { gcmd 'type C:\mac-signin\log.txt'; }
 state() { "$V" showvminfo $N --machinereadable | grep '^VMState=' | tr -d '\r'; }
 # Only while the VM is off: taking one of the running VM hung it.
 snap() { state | grep -q poweroff || { echo "switch the VM off first"; return 1; }; "$V" snapshot $N take "$1" 2>&1 | tail -1; }
