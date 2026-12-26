@@ -35,6 +35,7 @@ pub struct App {
     pub catalog: RefCell<Rc<Catalog>>,
     pub cpu: sys::Cpu,
     pub sliding: Cell<Option<f32>>, // the Glass slider while it moves
+    pub trying: Cell<bool>, // a slider in the settings window is moving, so nothing slow now
     pub look: Cell<(bool, bool)>, // light mode and transparency effects, to notice changes
     pub power_drops: Cell<u32>, // times the charger cut out since start
     pub menu: OnceCell<Rc<Menu>>,

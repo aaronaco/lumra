@@ -327,7 +327,7 @@ impl Control {
                 match p {
                     WifiMore => apps::open("ms-availablenetworks:"),
                     BluetoothMore => apps::open("ms-settings:bluetooth"),
-                    Settings => crate::bar::customize(),
+                    Settings => crate::settings::open(0),
                     _ => drop(crate::bar::win_combo(b'A')), // Windows' own panel
                 }
                 return;

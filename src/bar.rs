@@ -75,8 +75,9 @@ impl Bar {
     pub fn layout(&self) -> Result<()> {
         let a = app();
         let h = (a.cfg().n("bar.height", 28.0, 20.0, 60.0) * a.scale).round() as i32;
-        let rc = appbar::reserve(self.hwnd, true, h, a.sw, a.sh);
-        self.y.set(rc.top);
+        if !a.trying.get() {
+            self.y.set(appbar::reserve(self.hwnd, true, h, a.sw, a.sh).top); // moves every full window, so only once
+        }
         *self.surf.borrow_mut() = Some(Surface::new(&a.gfx, self.hwnd, a.sw, h)?);
         self.pick_ink();
         self.drawn.borrow_mut().clear();
@@ -372,11 +373,6 @@ pub fn ask(restart: bool) -> Result<()> {
     })
 }
 
-/// Opens the settings.
-pub fn customize() {
-    apps::run("notepad.exe", &format!("\"{}\"", crate::cfg::file().display()));
-}
-
 fn shutdown(args: &str) {
     // A copy with its own settings folder is a test: it only writes down what it would have done.
     if std::env::var_os("MAC_SHELL_CONFIG").is_some() {
@@ -395,7 +391,7 @@ fn logo_items() -> Vec<Item> {
         Item::new("System Settings...", || apps::open("ms-settings:")),
         Item::new("App Store...", || apps::open("ms-windows-store:")),
         Item::new(crate::dock::hiding_label(), crate::dock::toggle_hiding),
-        Item::new("Customize This Desktop...", customize),
+        Item::new("Desktop Settings...", || crate::settings::open(0)),
         Item::line(),
         Item::new("Task Manager", || apps::run("taskmgr.exe", "")),
         // The Windows taskbar still holds the tray icons of other programs.

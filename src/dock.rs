@@ -336,17 +336,22 @@ impl Dock {
     pub fn layout(&self) -> Result<()> {
         let (a, z) = (app(), Size::of(0));
         self.stop();
-        if a.cfg().b("dock.hide_windows_taskbar", true) {
+        if a.trying.get() {
+            // The rest waits until the slider lets go: it moves every full window and reads all icons again.
+        } else if a.cfg().b("dock.hide_windows_taskbar", true) {
             taskbar::hide();
         } else {
             taskbar::restore();
         }
-        if self.autohide() {
+        if a.trying.get() {
+        } else if self.autohide() {
             appbar::release(self.hwnd);
         } else {
             appbar::reserve(self.hwnd, false, (z.plate() + z.gap).round() as i32, a.sw, a.sh);
         }
-        self.icons.renew();
+        if !a.trying.get() {
+            self.icons.renew();
+        }
         *self.art.borrow_mut() = None;
         *self.surf.borrow_mut() = None; // made again by reload, in the right size
         self.glass.place(0, a.sh - z.height() as i32, a.sw, z.height().ceil() as i32, a.corner())?;
@@ -1044,7 +1049,7 @@ pub fn toggle_hiding() {
 }
 
 fn edit_settings() {
-    apps::run("notepad.exe", &format!("\"{}\"", cfg::file().display()));
+    crate::settings::open(crate::settings::DOCK);
 }
 
 fn file_name(p: &str) -> String {

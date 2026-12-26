@@ -1,5 +1,5 @@
 //! Installed apps, open windows and icons, all read through documented Windows calls.
-use crate::win::wide;
+use crate::{settings, win::wide};
 use std::{collections::HashMap, ffi::c_void};
 use windows::{
     Win32::{
@@ -63,6 +63,8 @@ impl Catalog {
                 c.add(Entry { name, id, target });
             }
         }
+        let me = own().unwrap_or_default();
+        c.add(Entry { name: settings::NAME.into(), id: settings::ID.into(), target: me });
         c.list.sort_by_key(|e| e.name.to_lowercase());
         c.index();
         Ok(c)
@@ -75,7 +77,7 @@ impl Catalog {
     fn index(&mut self) {
         for (i, e) in self.list.iter().enumerate() {
             self.by_id.entry(e.id.to_lowercase()).or_insert(i);
-            if e.target.ends_with(".exe") {
+            if e.target.ends_with(".exe") && e.id != settings::ID {
                 self.by_exe.entry(e.target.clone()).or_insert(i);
             }
         }
@@ -92,12 +94,20 @@ impl Catalog {
             return Some(e.clone());
         }
         let exe = exe?;
+        if own().is_some_and(|o| o == exe.to_lowercase()) {
+            return self.by_id(settings::ID).cloned(); // the only window of ours that counts as an app
+        }
         if let Some(&i) = self.by_exe.get(&exe.to_lowercase()) {
             return Some(self.list[i].clone());
         }
         let stem = std::path::Path::new(&exe).file_stem()?.to_string_lossy().to_string();
         Some(Entry { name: stem, id: exe.clone(), target: exe.to_lowercase() })
     }
+}
+
+/// The path of this program, in lower case.
+fn own() -> Option<String> {
+    std::env::current_exe().ok().map(|p| p.to_string_lossy().to_lowercase())
 }
 
 fn identity(h: HWND) -> (Option<String>, Option<String>) {
@@ -173,6 +183,9 @@ pub fn activate(h: HWND) {
 
 /// Opens an app by its id, or a file, folder, settings page or web address.
 pub fn open(what: &str) {
+    if what == settings::ID {
+        return settings::open(0);
+    }
     let path = if what.contains('!') || (!what.contains(':') && !what.contains('\\')) || what.starts_with('{') {
         format!("shell:AppsFolder\\{what}")
     } else {

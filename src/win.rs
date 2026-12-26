@@ -36,6 +36,15 @@ pub fn create(title: PCWSTR, activate: bool) -> Result<HWND> {
     }
 }
 
+/// A window like any other app's: Alt+Tab and the dock show it, and it can lie behind others. `owner` stays right below it.
+pub fn create_app(title: PCWSTR, owner: HWND, x: i32, y: i32) -> Result<HWND> {
+    unsafe {
+        let class = w!("MacShellWindow");
+        let hi = register(class, Some(proc))?;
+        CreateWindowExW(WS_EX_LAYERED | WS_EX_APPWINDOW, class, title, WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX, x, y, 0, 0, Some(owner), None, Some(hi), None)
+    }
+}
+
 /// Brings these windows to the front, the first one on top. The others go in right below it, never above it for a moment:
 /// Windows can keep what it blurred then, so the glass would show a blurred copy of the text or icons that belong on it.
 pub fn stack(all: &[HWND]) {

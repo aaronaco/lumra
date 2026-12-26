@@ -3,7 +3,9 @@ use crate::{
     app::app,
     apps::{self, Pixels},
     gfx::*,
-    signs, sys,
+    settings,
+    signs::{self, Sign, sign},
+    sys,
 };
 use std::{
     cell::RefCell,
@@ -168,7 +170,7 @@ impl Icons {
         }
         let t = tiles.entry(id.into()).or_default();
         t.size = px;
-        if id.is_empty() || id == APPS || id == BIN && app().cfg().b("dock.icon_plates", true) {
+        if id.is_empty() || id == APPS || id == settings::ID || id == BIN && app().cfg().b("dock.icon_plates", true) {
             t.pic = self.draw(px, id, None).ok();
         } else {
             let _ = loader().send((self.owner.0 as isize, id.into(), px));
@@ -225,6 +227,13 @@ impl Icons {
                     rt.FillRoundedRectangle(&dot(s * 0.012), &brush(rt, rgba(0.0, 0.0, 0.0, 0.16))?);
                     rt.FillRoundedRectangle(&dot(0.0), &brush(rt, rgba(c.0, c.1, c.2, 1.0))?);
                 }
+                return edge(rt, s, light);
+            }
+            if id == settings::ID {
+                rt.FillGeometry(&shape, &vertical(rt, s, [0.72, 0.73, 0.76], [0.45, 0.46, 0.50])?, None);
+                let all = |d: f32| rect(0.0, d, s, s + d);
+                sign(rt, Sign::Gear, all(s * 0.02), s * 0.66, &brush(rt, rgba(0.0, 0.0, 0.0, 0.22))?)?;
+                sign(rt, Sign::Gear, all(0.0), s * 0.66, &brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?)?;
                 return edge(rt, s, light);
             }
             let Some(p) = art else {

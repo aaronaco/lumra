@@ -23,6 +23,7 @@ mod notes;
 mod pace;
 mod radio;
 mod search;
+mod settings;
 mod signs;
 mod switcher;
 mod sys;
@@ -48,8 +49,8 @@ const CATALOG: u32 = WM_APP + 1;
 pub const REFRESH: u32 = WM_APP + 3;
 pub const RADIOS: u32 = WM_APP + 4;
 pub const NOTES: u32 = WM_APP + 5;
-const COMMAND: u32 = WM_APP + 2; // sent by "mac-shell <command>"
-const MAIN: PCWSTR = w!("mac-shell main");
+pub const COMMAND: u32 = WM_APP + 2; // sent by "mac-shell <command>"
+pub const MAIN: PCWSTR = w!("mac-shell main");
 
 /// Exit code that asks the guard for a fresh start.
 const AGAIN: i32 = 3;
@@ -250,6 +251,7 @@ impl win::Win for Main {
                     c.notes(*v);
                 }
             }
+            WM_COPYDATA => settings::heard(l),
             WM_HOTKEY if w.0 == 2 => show_apps(),
             WM_HOTKEY if w.0 == 3 => lock::lock(),
             WM_HOTKEY => toggle_search(),
@@ -361,6 +363,7 @@ fn run() -> Result<i32> {
             catalog: Default::default(),
             cpu: Default::default(),
             sliding: Default::default(),
+            trying: Default::default(),
             look: Default::default(),
             power_drops: Cell::new(0),
             menu: Default::default(),
@@ -406,6 +409,9 @@ fn run() -> Result<i32> {
             appbar::release(d.hwnd);
         }
         taskbar::restore();
+        if msg.wParam.0 == 0 {
+            settings::close(); // it only makes sense with the desktop
+        }
         trace::save();
         Ok(msg.wParam.0 as i32)
     }
@@ -451,6 +457,7 @@ fn main() -> Result<()> {
         match args.first().map(|a| a.as_str()) {
             Some("lock-picture") => return lock::set(), // the same, see lock.rs
             Some("lock-restore") => return lock::restore(),
+            Some("settings") => return settings::run(args.get(1).and_then(|p| p.parse().ok()).unwrap_or(0)),
             Some("/s" | "/S") => return curtain::run(), // Windows starts a screen saver like this
             _ => {}
         }
@@ -479,8 +486,13 @@ fn main() -> Result<()> {
                 "ask-list" => 16,
                 "notifications" => 20,
                 "notifications-list" => 21,
+                "settings-list" => 0, // goes to the settings window, see below
                 _ => return Ok(()),
             };
+            if c == "settings-list" {
+                let Ok(h) = FindWindowW(w!("MacShellWindow"), settings::TITLE) else { return Ok(()) };
+                return PostMessageW(Some(h), COMMAND, WPARAM(0), LPARAM(0));
+            }
             let arg = args.get(1).and_then(|a| a.parse().ok()).unwrap_or((c == "lock-try") as isize);
             let Ok(h) = FindWindowW(w!("MacShellWindow"), MAIN) else { return Ok(()) };
             return PostMessageW(Some(h), COMMAND, WPARAM(n), LPARAM(arg));

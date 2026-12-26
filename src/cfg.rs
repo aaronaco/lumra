@@ -82,6 +82,11 @@ impl Cfg {
         Self { map, stamp: None }
     }
 
+    /// Changes a value only here, not in the file.
+    pub fn put(&mut self, k: &str, v: &str) {
+        self.map.insert(k.into(), v.into());
+    }
+
     pub fn s(&self, k: &str, d: &str) -> String {
         self.map.get(k).cloned().unwrap_or_else(|| d.to_string())
     }

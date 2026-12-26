@@ -22,6 +22,9 @@ pub enum Sign {
     /// A small and a large sun.
     Sun(bool),
     Bolt,
+    /// Two windows, one behind the other.
+    Windows,
+    Lock,
     /// An empty and a filled drop of glass.
     Drop(bool),
 }
@@ -197,6 +200,17 @@ pub fn sign(rt: &ID2D1RenderTarget, s: Sign, r: D2D_RECT_F, size: f32, ink: &ID2
             unsafe { rt.FillRoundedRectangle(&p.pill(3.8, 9.3, 12.2, 11.8), ink) };
         }
         Sign::Bolt => p.shape((9.6, 0.8), &[To::Line(3.0, 9.0), To::Line(7.2, 9.0), To::Line(6.2, 15.2), To::Line(13.0, 6.8), To::Line(8.7, 6.8)])?,
+        Sign::Windows => unsafe {
+            let part = |l, t, r, b| D2D1_ROUNDED_RECT { radiusX: 2.6 * p.k, radiusY: 2.6 * p.k, ..p.pill(l, t, r, b) };
+            rt.DrawRoundedRectangle(&part(1.6, 1.6, 10.8, 10.8), ink, 1.4 * p.k, None);
+            rt.FillRoundedRectangle(&part(5.6, 5.6, 15.0, 15.0), ink);
+        },
+        Sign::Lock => {
+            unsafe { rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { radiusX: 2.0 * p.k, radiusY: 2.0 * p.k, ..p.pill(2.9, 7.0, 13.1, 15.0) }, ink) };
+            p.arc(8.0, 5.0, 3.2, 0.0, 180.0, 1.6)?;
+            p.line((4.8, 5.0), (4.8, 8.0), 1.6);
+            p.line((11.2, 5.0), (11.2, 8.0), 1.6);
+        }
         Sign::Drop(full) => {
             p.ring(8.0, 8.0, 6.2, 1.5);
             if full {
@@ -270,7 +284,7 @@ mod tests {
         let g = Gfx::new().unwrap();
         let all = [
             Sign::Wifi, Sign::WifiOff, Sign::Wired, Sign::Control, Sign::Search, Sign::Sound(0), Sign::Sound(1), Sign::Sound(2), Sign::Sound(3),
-            Sign::Bluetooth, Sign::Halves, Sign::Gear, Sign::Dock, Sign::Sun(false), Sign::Sun(true), Sign::Bolt, Sign::Drop(false), Sign::Drop(true),
+            Sign::Bluetooth, Sign::Halves, Sign::Gear, Sign::Dock, Sign::Sun(false), Sign::Sun(true), Sign::Bolt, Sign::Windows, Sign::Lock, Sign::Drop(false), Sign::Drop(true),
         ];
         let (w, h) = (all.len() as i32 * 80, 430);
         let s = g
