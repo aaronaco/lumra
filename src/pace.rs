@@ -13,6 +13,7 @@ use windows::Win32::{Foundation::*, Graphics::Dwm::DwmFlush, UI::WindowsAndMessa
 struct State {
     on: AtomicBool,
     queued: AtomicBool, // a tick is waiting or being handled, so never send a second one
+    end: AtomicBool,
 }
 
 pub struct Pace {
@@ -20,14 +21,22 @@ pub struct Pace {
     thread: Thread,
 }
 
+impl Drop for Pace {
+    fn drop(&mut self) {
+        self.state.end.store(true, SeqCst);
+        self.thread.unpark();
+    }
+}
+
 impl Pace {
     pub fn new(to: HWND, msg: u32) -> Self {
         let state = Arc::new(State::default());
         let (s, to) = (state.clone(), to.0 as isize);
         let run = move || {
-            loop {
-                while !s.on.load(SeqCst) {
+            while !s.end.load(SeqCst) {
+                if !s.on.load(SeqCst) {
                     thread::park();
+                    continue;
                 }
                 let t = Instant::now();
                 let ok = unsafe { DwmFlush() }.is_ok(); // returns when Windows has just shown a picture

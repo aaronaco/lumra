@@ -5,6 +5,7 @@ mod app;
 mod appbar;
 mod apps;
 mod ask;
+mod banner;
 mod bar;
 mod card;
 mod center;
@@ -18,6 +19,7 @@ mod full;
 mod genie;
 mod gfx;
 mod glass;
+mod hush;
 mod icons;
 mod island;
 mod curtain;
@@ -113,6 +115,9 @@ fn bind_hotkeys(main: HWND) {
 /// A game or video took over the whole screen, or gave it back.
 fn fullscreen(on: bool) {
     switcher::covered(on);
+    if on {
+        banner::clear();
+    }
     let z = if on { HWND_BOTTOM } else { HWND_TOPMOST };
     if let Some(b) = app().bar.get() {
         unsafe {
@@ -181,6 +186,7 @@ pub fn apply_settings() {
     app().gfx.use_font(&app().cfg().s("look.font", "Inter"));
     bind_hotkeys(app().main);
     switcher::apply();
+    banner::apply();
     relayout();
 }
 
@@ -221,6 +227,7 @@ impl win::Win for Main {
                 if let Some(c) = a.center.get() {
                     c.refresh(false);
                 }
+                banner::tick();
                 if taskbar::is_hidden_by_us() {
                     taskbar::keep_hidden();
                 }
@@ -229,7 +236,11 @@ impl win::Win for Main {
                 let _ = unsafe { KillTimer(Some(h), RESIZE) };
                 self.resized(h, true);
             }
-            WM_ENDSESSION if w.0 != 0 => taskbar::restore(), // Windows is shutting down
+            WM_ENDSESSION if w.0 != 0 => {
+                // Windows is shutting down
+                banner::stop();
+                taskbar::restore();
+            }
             WM_TIMER if w.0 == SETTLE => {
                 unsafe {
                     let _ = KillTimer(Some(h), SETTLE);
@@ -249,6 +260,7 @@ impl win::Win for Main {
                     if let Some(c) = a.center.get() {
                         c.refresh(true);
                     }
+                    banner::relook();
                 }
                 refresh();
                 if let Some(d) = a.dock.get() {
@@ -278,6 +290,8 @@ impl win::Win for Main {
                     c.radios(w.0, *r);
                 }
             }
+            NOTES if w.0 == 1 => banner::heard(*unsafe { Box::from_raw(l.0 as *mut Option<notes::News>) }),
+            NOTES if w.0 == 2 => banner::nudge(),
             NOTES => {
                 let v = unsafe { Box::from_raw(l.0 as *mut notes::Answer) };
                 if let Some(c) = a.center.get() {
@@ -366,6 +380,7 @@ impl win::Win for Main {
                 },
                 28 => overview::toggle(),
                 29 => { let _ = std::fs::write(cfg::dir().join("overview.txt"), overview::describe()); }
+                36 => { let _ = std::fs::write(cfg::dir().join("banner.txt"), banner::describe()); }
                 26 => apps::activate(HWND(l.0 as *mut _)), // from the settings window and tests, like a click on its icon
                 27 => apps::minimise_now(HWND(l.0 as *mut _)), // from the settings window
                 25 => { let _ = std::fs::write(cfg::dir().join("genie.txt"), a.genie.get().map_or(String::new(), |g| g.describe())); }
@@ -469,6 +484,8 @@ fn run() -> Result<i32> {
         load_catalog(main);
         lock::tidy();
         lock::follow();
+        hush::restore(); // in case the last copy could not
+        banner::apply();
         SetTimer(Some(main), TICK, 2000, None);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -476,6 +493,7 @@ fn run() -> Result<i32> {
             DispatchMessageW(&msg);
         }
         switcher::stop();
+        banner::stop();
         if let Some(b) = a.bar.get() {
             appbar::release(b.hwnd);
         }
@@ -491,7 +509,7 @@ fn run() -> Result<i32> {
     }
 }
 
-/// Watches the real program. After a crash it brings the Windows taskbar back, then starts it again,
+/// Watches the real program. After a crash it brings the Windows taskbar and Windows' own banners back, then starts it again,
 /// and gives up after three crashes within a minute.
 fn guard() -> Result<()> {
     let mut crashes: Vec<std::time::Instant> = vec![];
@@ -502,6 +520,7 @@ fn guard() -> Result<()> {
             return Ok(()); // started twice: leave the running one and its hidden taskbar alone
         }
         taskbar::restore();
+        hush::restore();
         match code {
             Ok(Some(0)) => return Ok(()),
             Ok(Some(AGAIN)) => continue,
@@ -522,6 +541,7 @@ fn main() -> Result<()> {
         let args: Vec<String> = std::env::args().skip(1).collect();
         if args.first().is_some_and(|a| a == "restore") {
             taskbar::restore(); // works even when nothing is running
+            hush::restore();
             return Ok(());
         }
         if args.first().is_some_and(|a| a == "icons") {
@@ -565,6 +585,7 @@ fn main() -> Result<()> {
                 "ask-list" => 16,
                 "notifications" => 20,
                 "notifications-list" => 21,
+                "banner-list" => 36,
                 "island-list" => 22,
                 "island-power" => 23,
                 "timer" => 24, // with a number of seconds, 0 stops it

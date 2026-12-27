@@ -1,7 +1,7 @@
 //! Reads Windows' list of notifications, and removes the ones the user clears. Nothing is stored or sent anywhere.
 //! Windows may take a moment to answer, so every call runs on a thread of its own and answers with a message.
-use crate::cfg;
-use std::fs;
+use crate::{cfg, hush};
+use std::{collections::HashSet, fs, path::PathBuf, time::SystemTime};
 use windows::{
     UI::Notifications::{Management::*, *},
     Win32::{
@@ -68,9 +68,18 @@ fn read(remove: &[u32]) -> Result<Vec<Note>> {
     Ok(all.into_iter().filter_map(|n| one(&n).ok()).filter(|n| !remove.contains(&n.id)).collect())
 }
 
+fn sample_file() -> PathBuf {
+    cfg::dir().join("sample-notes.txt")
+}
+
+/// The apps that made-up notifications come from, if there are any.
+pub fn sample_apps() -> Option<HashSet<String>> {
+    Some(samples(&[])?.into_iter().map(|n| n.app).collect())
+}
+
 /// Made-up notifications for tests and pictures, from a file in the settings folder. So the real ones are left alone.
 fn samples(remove: &[u32]) -> Option<Vec<Note>> {
-    let file = cfg::dir().join("sample-notes.txt");
+    let file = sample_file();
     let all = fs::read_to_string(&file).ok()?;
     let keep: Vec<&str> = all.lines().filter(|l| !remove.iter().any(|r| l.split('|').next() == Some(&r.to_string()))).collect();
     if !remove.is_empty() {
@@ -95,4 +104,89 @@ pub fn ask(main: HWND, ask: usize, remove: Vec<u32>) {
         }
         CoUninitialize();
     });
+}
+
+/// The folder with Windows' list, and when the files with it changed last. They are never opened: a new time only means that
+/// it is worth asking. Windows has an event for this, but refuses it to programs that were not installed as a package.
+pub fn place() -> PathBuf {
+    if sample_file().exists() { cfg::dir() } else { PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Microsoft\\Windows\\Notifications") }
+}
+pub fn stamp() -> [Option<SystemTime>; 3] {
+    let p = place();
+    ["wpndatabase.db", "wpndatabase.db-wal", "sample-notes.txt"].map(|f| fs::metadata(p.join(f)).and_then(|m| m.modified()).ok())
+}
+
+/// What is on the list now, and the notifications on it that get a banner of ours.
+pub struct News {
+    pub ids: HashSet<u32>,
+    pub new: Vec<Note>,
+}
+
+/// Windows is not told to keep quiet ("Do not disturb").
+fn calm() -> bool {
+    // older versions of Windows cannot tell
+    sample_file().exists() || ToastNotificationManager::GetDefault().and_then(|m| m.NotificationMode()).map_or(true, |m| m == ToastNotificationMode::Unrestricted)
+}
+
+/// Those that came since `known`, oldest first. One that is older than two minutes is no news, for example right after signing
+/// in, when Windows fills its list.
+fn fresh(all: Vec<Note>, known: &HashSet<u32>, now: i64) -> Vec<Note> {
+    let mut v: Vec<Note> = all.into_iter().filter(|n| !known.contains(&n.id) && now - n.time < 120).collect();
+    v.sort_by_key(|n| (n.time, n.id));
+    v
+}
+
+/// Removes these notifications, then sends `main` what is new. What was there before never leaves the thread. The first time,
+/// without `known`, nothing is new.
+pub fn news(main: HWND, known: Option<HashSet<u32>>, remove: Vec<u32>) {
+    let main = main.0 as isize;
+    std::thread::spawn(move || unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let news = read(&remove).ok().map(|all| {
+            hush::begin();
+            let ids = all.iter().map(|n| n.id).collect();
+            let mut new = known.map_or(vec![], |k| fresh(all, &k, now()));
+            new.retain(|n| hush::whose(&n.app) == hush::Whose::Ours);
+            if !new.is_empty() && !calm() {
+                new.clear();
+            }
+            News { ids, new }
+        });
+        if news.is_none() {
+            hush::sorry();
+        }
+        let p = Box::into_raw(Box::new(news));
+        if PostMessageW(Some(HWND(main as *mut _)), crate::NOTES, WPARAM(1), LPARAM(p as isize)).is_err() {
+            drop(Box::from_raw(p));
+        }
+        CoUninitialize();
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn only_what_just_came_is_news() {
+        let n = |id, time| Note { id, time, ..Default::default() };
+        let v = fresh(vec![n(1, 990), n(5, 1000), n(4, 999), n(3, 700), n(2, 1000)], &[1].into(), 1001);
+        assert_eq!(v.iter().map(|n| n.id).collect::<Vec<_>>(), [4, 2, 5]);
+    }
+
+    /// Windows' list is a file that stays open while it is written. The time of such a file has to be seen too.
+    #[test]
+    fn a_file_that_stays_open_shows_a_new_time() {
+        let p = std::env::temp_dir().join(format!("mac-shell-open-{}.txt", std::process::id()));
+        let time = || fs::metadata(&p).unwrap().modified().unwrap();
+        let mut f = fs::File::create(&p).unwrap();
+        f.write_all(b"1").unwrap();
+        let a = time();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        f.write_all(b"2").unwrap();
+        assert!(time() > a);
+        drop(f);
+        fs::remove_file(&p).unwrap();
+    }
 }

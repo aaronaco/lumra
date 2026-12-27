@@ -86,6 +86,12 @@ pub fn on() -> bool {
     IS.get() || owned()
 }
 
+/// Nothing should pop up now: something has the whole screen, a recording runs, somebody presents, or nobody is here.
+pub fn busy() -> bool {
+    let said = |s| matches!(s, QUNS_NOT_PRESENT | QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE);
+    SAID.get() || unsafe { SHQueryUserNotificationState() }.is_ok_and(said)
+}
+
 /// Windows says that a full-screen app came or went.
 pub fn said(on: bool) {
     SAID.set(on);

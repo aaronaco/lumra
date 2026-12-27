@@ -40,7 +40,7 @@ impl Compose {
 pub struct Glass {
     pub hwnd: HWND,
     comp: Compositor,
-    _target: DesktopWindowTarget,
+    target: DesktopWindowTarget,
     base: ContainerVisual,
     margin: f32, // room around the glass for its shadow
     tint_brush: CompositionColorBrush,
@@ -118,6 +118,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
 }
 
+impl Drop for Glass {
+    fn drop(&mut self) {
+        let _ = self.target.Close();
+        let _ = unsafe { DestroyWindow(self.hwnd) };
+    }
+}
+
 impl Glass {
     pub fn new(c: &Compose) -> Result<Self> {
         unsafe {
@@ -154,7 +161,7 @@ impl Glass {
             target.SetRoot(&base)?;
             let tint_brush = c.comp.CreateColorBrush()?;
             let margin = (36.0 * GetDpiForSystem() as f32 / 96.0).round();
-            let g = Self { hwnd, comp: c.comp.clone(), _target: target, base, margin, tint_brush, panes: Default::default(), at: Default::default() };
+            let g = Self { hwnd, comp: c.comp.clone(), target, base, margin, tint_brush, panes: Default::default(), at: Default::default() };
             g.need(1)?;
             Ok(g)
         }

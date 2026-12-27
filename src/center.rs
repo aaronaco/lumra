@@ -2,6 +2,7 @@
 use crate::{
     app::app,
     apps,
+    banner,
     card::{self, Kit, M, W, round},
     dates::{self, Month},
     gfx::*,
@@ -216,6 +217,7 @@ impl Center {
     pub fn show(&self, top: i32) -> Result<()> {
         let a = app();
         self.hide(); // in case it is still sliding away
+        banner::clear();
         self.pos.set((a.sw - (W * a.scale).ceil() as i32, top - (M * a.scale) as i32));
         self.open.set(true);
         self.fit()?;

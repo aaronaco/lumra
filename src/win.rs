@@ -66,11 +66,16 @@ pub fn create_bare(title: PCWSTR) -> Result<HWND> {
 /// Brings these windows to the front, the first one on top. The others go in right below it, never above it for a moment:
 /// Windows can keep what it blurred then, so the glass would show a blurred copy of the text or icons that belong on it.
 pub fn stack(all: &[HWND]) {
+    stack_at(HWND_TOPMOST, all)
+}
+
+/// The same, but right below another window.
+pub fn stack_at(at: HWND, all: &[HWND]) {
     let Some((top, rest)) = all.split_first() else { return };
     let put = |h: HWND, after: HWND| unsafe {
         let _ = SetWindowPos(h, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     };
-    put(*top, HWND_TOPMOST);
+    put(*top, at);
     for h in rest.iter().rev() {
         put(*h, *top);
     }
@@ -79,6 +84,17 @@ pub fn stack(all: &[HWND]) {
 pub fn attach(h: HWND, o: Rc<dyn Win>) {
     unsafe {
         SetWindowLongPtrW(h, GWLP_USERDATA, Box::into_raw(Box::new(o)) as isize);
+    }
+}
+
+/// Removes a window made with `create`, and lets go of its object.
+pub fn destroy(h: HWND) {
+    unsafe {
+        let p = SetWindowLongPtrW(h, GWLP_USERDATA, 0) as *mut Rc<dyn Win>;
+        let _ = DestroyWindow(h);
+        if !p.is_null() {
+            drop(Box::from_raw(p));
+        }
     }
 }
 

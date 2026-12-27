@@ -315,6 +315,13 @@ fn squircle(rt: &ID2D1RenderTarget, s: f32, i: f32) -> Result<ID2D1PathGeometry>
     signs::path(rt, turn(3, 0.0, 1.52866), &to, true, |x, y| Vector2 { X: x + i, Y: y + i })
 }
 
+/// A bell on a grey tile, for something without an icon of its own.
+pub fn bell(rt: &ID2D1RenderTarget, g: &Gfx, s: f32, light: bool) -> Result<()> {
+    unsafe { rt.FillGeometry(&squircle(rt, s, 0.5)?, &vertical(rt, s, [0.72, 0.73, 0.76], [0.45, 0.46, 0.50])?, None) };
+    text(rt, &g.icon_font(s * 0.5)?, "\u{EA8F}", rect(0.0, 0.0, s, s), &brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?, Align::Center);
+    edge(rt, s, light)
+}
+
 /// Light along the top and the bottom edge and a thin dark outline, so a tile reads as a piece of glass.
 fn edge(rt: &ID2D1RenderTarget, s: f32, light: bool) -> Result<()> {
     unsafe {

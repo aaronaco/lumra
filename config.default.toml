@@ -26,6 +26,9 @@ player = ""             # only listen to one program, for example "spotify"
 timers = "5 10 25"      # the quick timers after a click on the empty pill, in minutes, up to four. "" for none
 sound = true            # ring when a timer ends
 
+[notifications]
+banners = false         # true = new notifications slide in at the top right as on a Mac. Windows' own banners stay off meanwhile, and come back as they were
+
 [dock]
 enabled = true
 size = 40               # icon size

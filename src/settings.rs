@@ -151,6 +151,7 @@ static PAGES: [Page; 8] = [
                 row("bar.show_cpu", "Processor use", Switch(false)),
                 row("bar.show_ram", "Memory use", Switch(false)),
             ],
+            &[Row { key: "notifications.banners", label: "Notification banners as on a Mac", note: "Windows' own come back when this is off", kind: Switch(false), needs: "" }],
         ],
     },
     Page {
