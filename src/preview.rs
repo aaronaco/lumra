@@ -233,6 +233,7 @@ impl View {
     /// What stands below the name.
     fn about(&self) -> String {
         match &self.doc {
+            Some(_) if self.late => "Opening...".into(),
             Some(d) if d.sheets.pdf => format!("Page {} of {}", d.sheets.page() + 1, d.sheets.len()),
             Some(d) => {
                 let (w, h) = d.sheets.pose.size(d.sheets.natural(0));
@@ -444,14 +445,19 @@ fn paint(g: &Gfx, rt: &ID2D1RenderTarget, s: f32, light: bool, active: bool, sol
     Ok(())
 }
 
-/// A page before anything of it is there: white, with a soft shadow.
-fn paper(rt: &ID2D1RenderTarget, s: f32, light: bool, r: D2D_RECT_F) -> Result<()> {
+/// A page before anything of it is there: white, with a soft shadow. Nothing of it may show outside of the round corners of
+/// the window, `all`.
+fn paper(rt: &ID2D1RenderTarget, s: f32, light: bool, r: D2D_RECT_F, all: &D2D1_ROUNDED_RECT) -> Result<()> {
+    let part = |r: D2D_RECT_F, b: ID2D1SolidColorBrush| unsafe {
+        rt.PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        rt.FillRoundedRectangle(all, &b);
+        rt.PopAxisAlignedClip();
+    };
     for (o, a) in [(4.0, 0.025), (2.5, 0.04), (1.0, 0.09)] {
         let (o, a) = (o * s, if light { a } else { a * 2.5 });
-        let edge = rect(r.left - o, r.top - o + 0.8 * s, r.right + o, r.bottom + o + 0.8 * s);
-        unsafe { rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: edge, radiusX: o, radiusY: o }, &brush(rt, rgba(0.0, 0.0, 0.0, a))?) };
+        part(rect(r.left - o, r.top - o + 0.8 * s, r.right + o, r.bottom + o + 0.8 * s), brush(rt, rgba(0.0, 0.0, 0.0, a))?);
     }
-    unsafe { rt.FillRectangle(&r, &brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?) };
+    part(r, brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?);
     Ok(())
 }
 
@@ -463,7 +469,7 @@ fn sheets(rt: &ID2D1RenderTarget, s: f32, light: bool, d: &Doc, body: &D2D_RECT_
         let place = rect(from.0 + a.x as f32, from.1 + a.y as f32, from.0 + (a.x + a.w) as f32, from.1 + (a.y + a.h) as f32);
         let clip = rect(place.left.max(body.left), place.top.max(body.top), place.right.min(body.right), place.bottom.min(body.bottom));
         if d.sheets.pdf {
-            paper(rt, s, light, place)?;
+            paper(rt, s, light, place, all)?;
         }
         // first all of it, then the part that was read in more detail
         for whole in [true, false] {
@@ -508,7 +514,7 @@ fn list(g: &Gfx, rt: &ID2D1RenderTarget, s: f32, light: bool, active: bool, v: &
         }
         let a = v.thumb(d, i, &r, s);
         let place = rect(a.x as f32, a.y as f32, (a.x + a.w) as f32, (a.y + a.h) as f32);
-        paper(rt, s * 0.6, light, place)?;
+        paper(rt, s * 0.6, light, place, all)?;
         if let Some(o) = d.small.iter().find(|o| o.wish.sheet == i) {
             put(rt, o, matrix(d.sheets.pose, a, &o.wish), (0.0, 0.0), rect(place.left, place.top.max(BAR * s), place.right, place.bottom), all)?;
         }
@@ -521,6 +527,7 @@ struct Preview {
     frame: Frame,
     reader: Reader,
     view: RefCell<View>,
+    busy: Cell<bool>,           // a file is being opened, so nothing more is read for the one that is seen
     next: RefCell<Option<Doc>>, // it takes the place of the old one as soon as there is something to see
     path: RefCell<PathBuf>,
     folder: RefCell<Vec<PathBuf>>,
@@ -585,8 +592,11 @@ impl Preview {
         }
         self.still();
         self.next.take();
+        self.busy.set(true);
         self.file.set(self.reader.open(&p));
-        self.view.borrow_mut().name = name;
+        let mut v = self.view.borrow_mut();
+        (v.name, v.trouble, v.late) = (name, None, false);
+        drop(v);
         self.path.replace(p);
         self.arrows();
     }
@@ -696,6 +706,7 @@ impl Preview {
     /// There is something to see of the new file.
     fn settled(&self) {
         let _ = unsafe { KillTimer(Some(self.frame.hwnd), LATE) };
+        self.busy.set(false);
         self.view.borrow_mut().late = false;
         if self.shown.get() {
             let _ = self.render();
@@ -707,7 +718,7 @@ impl Preview {
     /// Asks for what is missing in the window now.
     fn ask(&self) {
         let _ = unsafe { KillTimer(Some(self.frame.hwnd), REST) };
-        if self.next.borrow().is_none() {
+        if !self.busy.get() {
             let w = self.view.borrow_mut().wishes(app().scale);
             self.reader.want(w);
         }
@@ -867,7 +878,7 @@ impl Preview {
     fn copy(&self) {
         const MOST: f64 = 32e6; // pixels
         let v = self.view.borrow();
-        let Some(d) = v.doc.as_ref().filter(|_| self.next.borrow().is_none()) else { return };
+        let Some(d) = v.doc.as_ref().filter(|_| !self.busy.get()) else { return };
         let i = d.sheets.page();
         let (w, h) = d.sheets.natural(i);
         let k = if d.sheets.pdf { 2.0 / app().scale as f64 } else { 1.0 };
@@ -965,7 +976,7 @@ impl Preview {
     fn describe(&self) -> String {
         let (s, p, v) = (app().scale, self.frame.corner(), self.view.borrow());
         let at = |v: f32, from: i32| from + v.round() as i32;
-        let mut t = format!("trouble={:?} active={} beside={:?} side={} tip={:?} loading={}\n", v.trouble, self.frame.active.get(), v.beside, v.listed(), v.tip, self.next.borrow().is_some());
+        let mut t = format!("trouble={:?} active={} beside={:?} side={} tip={:?} loading={}\n", v.trouble, self.frame.active.get(), v.beside, v.listed(), v.tip, self.busy.get());
         if let Some(d) = &v.doc {
             let all = d.shots.iter().chain(&d.small).filter(|o| o.px.is_some());
             let bytes: u64 = all.map(|o| o.wish.part[2] as u64 * o.wish.part[3] as u64 * 4).sum();
@@ -1083,7 +1094,11 @@ impl Win for Shell {
                     }
                     let _ = me.render();
                 }
-                WM_CAPTURECHANGED => drop(me.drag.take()),
+                WM_CAPTURECHANGED => {
+                    me.drag.take();
+                    let mut v = me.view.borrow_mut();
+                    v.pressed = v.pressed.filter(|z| *z != Zone::Scroll);
+                }
                 WM_SETCURSOR if me.drag.get().is_some() && me.view.borrow().doc.as_ref().is_some_and(|d| d.sheets.moves() != (false, false)) => {
                     SetCursor(LoadCursorW(None, IDC_SIZEALL).ok());
                 }
@@ -1130,6 +1145,7 @@ pub fn run(file: Option<&str>) -> Result<()> {
         reader: Reader::new(frame.hwnd),
         view: RefCell::new(View { size: frame.size(), ..Default::default() }),
         frame,
+        busy: Default::default(),
         next: Default::default(),
         path: Default::default(),
         folder: Default::default(),
@@ -1306,7 +1322,11 @@ mod tests {
                 d.go(0.0, 60.0);
                 v.hover = Some(Zone::Page(0));
             }),
-            view(&one, "A card.pdf", &|v| v.doc.as_mut().unwrap().sheets.turn(1)),
+            view(&one, "A card.pdf", &|v| {
+                let d = &mut v.doc.as_mut().unwrap().sheets;
+                d.turn(1);
+                d.zoom_to(3.0, 400.0, 300.0);
+            }),
             View { size, name: "Holiday.png".into(), trouble: Some(Trouble::Broken), ..Default::default() },
             View { size, name: "Letter.pdf".into(), trouble: Some(Trouble::Password), beside: (true, true), ..Default::default() },
         ];
