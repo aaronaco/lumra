@@ -76,7 +76,8 @@ try {
 
     # The menu and the shortcut. A copy with its own settings folder only writes down how it would have locked.
     $note = "$dir\locked.txt"; Start-Process $exe; [void](Until { [C.W]::FindWindow('MacShellWindow', 'mac-shell bar') -ne [IntPtr]::Zero } 5000); $main = [C.W]::FindWindow('MacShellWindow', 'mac-shell main')
-    & $exe lock; Check 'Lock Screen uses our screen' ((Until { Test-Path $note }) -and (Get-Content $note -Raw) -eq 'our own screen')
+    $page = Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{5B0E6C52-7C1D-4F0A-9A53-1F6F0F6F7A11}' # mac-signin is on
+    & $exe lock; Check "Lock Screen uses $(if ($page) { 'the sign-in page' } else { 'our screen' })" ((Until { Test-Path $note }) -and (Get-Content $note -Raw) -eq $(if ($page) { 'the sign-in page' } else { 'our own screen' }))
     Remove-Item $note; [void][C.W]::PostMessage($main, 0x312, [IntPtr]3, [IntPtr]0); Check 'so does the shortcut' ((Until { Test-Path $note }) -and "$(Get-Content "$dir\hotkey.txt")" -match 'ctrl\+alt\+q: ready')
     if ($Live) {
         & $exe lock-try; $sw = [Diagnostics.Stopwatch]::StartNew()

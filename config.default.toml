@@ -41,6 +41,9 @@ hide_windows_taskbar = true
 enabled = true          # Alt+Tab as on a Mac, one icon per app. false gives Windows' own Alt+Tab back
 fullscreen = false      # true = also in full-screen apps and games. Anti-cheat programs may not like the keyboard hook it needs
 
+[overview]
+enabled = true          # Windows+Tab shows all open windows at once, as Mission Control on a Mac. false gives Windows' own view back
+
 [lock]
 wallpaper = true        # the lock screen shows the wallpaper, as on a Mac. false leaves the lock screen alone
 mac_style = true        # Lock Screen in the menu shows a large clock and your name. false gives Windows' own lock screen
@@ -51,6 +54,7 @@ display_off = 60        # seconds until the display goes off on our lock screen,
 enabled = true
 hotkey = "alt+space"
 apps_hotkey = "alt+a"   # shows all apps
+windows_key = "apps"    # what the Windows key opens on its own: apps, search, or start (Windows' own Start menu)
 files = true            # also search files, using the index Windows already keeps
 web = true              # offer a web search as the last result
 web_address = "https://www.google.com/search?q="

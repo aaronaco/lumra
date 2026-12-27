@@ -23,6 +23,7 @@ mod lock;
 mod media;
 mod menu;
 mod notes;
+mod overview;
 mod pace;
 mod page;
 mod radio;
@@ -33,6 +34,7 @@ mod switcher;
 mod sys;
 mod taskbar;
 mod trace;
+mod walls;
 mod win;
 
 use app::{App, app};
@@ -76,6 +78,12 @@ pub fn show_apps() {
     if let Some(s) = app().search.get() {
         let _ = s.toggle(true);
     }
+}
+
+/// A Windows key was pressed on its own.
+pub fn windows_key() {
+    switcher::nudge(); // or Windows would not let us in front, because it did not give us that key
+    if app().cfg().s("search.windows_key", "apps") == "search" { toggle_search() } else { show_apps() }
 }
 
 /// Registers the shortcuts from the settings. Another program may already own one of them.
@@ -351,6 +359,8 @@ impl win::Win for Main {
                 24 => if let Some(i) = a.island.get() {
                     if l.0 > 0 { i.start(l.0 as u32) } else { i.cancel() }
                 },
+                28 => overview::toggle(),
+                29 => { let _ = std::fs::write(cfg::dir().join("overview.txt"), overview::describe()); }
                 26 => apps::activate(HWND(l.0 as *mut _)), // from the settings window and tests, like a click on its icon
                 27 => apps::minimise_now(HWND(l.0 as *mut _)), // from the settings window
                 25 => { let _ = std::fs::write(cfg::dir().join("genie.txt"), a.genie.get().map_or(String::new(), |g| g.describe())); }
@@ -535,6 +545,8 @@ fn main() -> Result<()> {
                 "restart" => 9,
                 "switch-list" => 17,
                 "genie-list" => 25,
+                "overview" => 28,
+                "overview-list" => 29,
                 "window" => 26,
                 "switch-break" => 18,
                 "dock-at" => 10,

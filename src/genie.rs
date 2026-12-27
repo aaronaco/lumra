@@ -242,7 +242,7 @@ fn small(h: HWND) -> bool {
 }
 
 /// The visible part of a window on the screen.
-fn frame(h: HWND) -> Option<RECT> {
+pub fn frame(h: HWND) -> Option<RECT> {
     let mut r = RECT::default();
     unsafe { DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as *mut _, size_of::<RECT>() as u32) }.ok()?;
     (r.right > r.left && r.bottom > r.top && !small(h)).then_some(r)

@@ -1064,7 +1064,7 @@ impl Island {
         if !v.is_empty() {
             v.push(Item::line());
         }
-        v.push(Item::new("Dynamic Island Settings...", || settings::open(3)));
+        v.push(Item::new("Dynamic Island Settings...", || settings::open(settings::ISLAND)));
         let (x, y) = ((a.sw as f32 - W * a.scale) / 2.0 + b.left, a.bar.get().map_or(0, |b| b.top()) as f32 + b.bottom + 6.0 * a.scale);
         let _ = a.menu().show(At::Below(x as i32, y as i32), v);
     }

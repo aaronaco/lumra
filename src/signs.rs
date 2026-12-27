@@ -35,6 +35,9 @@ pub enum Sign {
     /// A stopwatch.
     Timer,
     Cross,
+    Plus,
+    /// Two hills and the sun, in a frame.
+    Picture,
     /// Once more: a circle with an arrow.
     Again,
     /// An empty and a filled drop of glass.
@@ -265,6 +268,16 @@ pub fn sign(rt: &ID2D1RenderTarget, s: Sign, r: D2D_RECT_F, size: f32, ink: &ID2
         Sign::Cross => {
             p.line((3.4, 3.4), (12.6, 12.6), 2.0);
             p.line((12.6, 3.4), (3.4, 12.6), 2.0);
+        }
+        Sign::Plus => {
+            p.line((8.0, 2.4), (8.0, 13.6), 2.0);
+            p.line((2.4, 8.0), (13.6, 8.0), 2.0);
+        }
+        Sign::Picture => {
+            let (a, b) = (p.at(0.9, 2.3), p.at(15.1, 13.7));
+            unsafe { rt.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(a.X, a.Y, b.X, b.Y), radiusX: 2.8 * p.k, radiusY: 2.8 * p.k }, ink, 1.4 * p.k, None) };
+            p.dot(5.0, 5.9, 1.4);
+            p.shape((2.6, 12.0), &[To::Line(6.0, 8.2), To::Line(7.9, 10.1), To::Line(10.7, 6.6), To::Line(13.5, 10.2), To::Line(13.5, 12.0)])?;
         }
         Sign::Again => {
             p.arc(8.0, 8.4, 5.7, 20.0, -265.0, 1.7)?;

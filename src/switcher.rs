@@ -1,13 +1,17 @@
-//! Alt+Tab as on a Mac: one large icon for every open app, on a strip of glass in the middle of the screen.
+//! Alt+Tab as on a Mac: one large icon for every open app, on a strip of glass in the middle of the screen. Also the
+//! keyboard hook for it, which the Windows key (for Apps) and Windows+Tab (for overview.rs) need as well.
 //!
-//! Windows keeps Alt+Tab for itself and refuses to register it as a shortcut (RegisterHotKey fails with 1409, already
-//! registered). So a low-level keyboard hook takes the Tab key away while Alt is down. That hook does as little as possible:
-//! - It only looks at Alt and Tab, and while switching also at Shift, Escape, Left, Right, Q and H. All other keys are
-//!   passed on untouched. No key is ever stored, logged or sent anywhere, only the time of the last call is kept.
+//! Windows keeps these keys for itself and refuses to register them as shortcuts (RegisterHotKey fails with 1409, already
+//! registered). So a low-level keyboard hook takes the Tab key away while Alt or a Windows key is down. That hook does as
+//! little as possible:
+//! - It only looks at Alt, Tab and the Windows keys, and while switching also at Shift, Escape, Left, Right, Q and H. While
+//!   a Windows key is down it notes that another key came, not which one. All other keys are passed on untouched. No key is
+//!   ever stored, logged or sent anywhere, only the time of the last call is kept.
 //! - It has a thread of its own that does nothing else, so our drawing can never slow down typing.
-//! - Alt itself is always passed on, so it cannot get stuck. See `MASK` for the menu bar that would open without it.
-//! - With `enabled = false`, and in front of a full-screen app unless `fullscreen = true`, there is no hook at all and
-//!   Windows' own Alt+Tab is back.
+//! - Alt and the Windows keys are always passed on, so they cannot get stuck, and Windows+L, Windows+E and all others work
+//!   as ever. See `MASK` for the menu that would open without it.
+//! - When none of the three is wanted, and in front of a full-screen app unless `fullscreen = true`, there is no hook at
+//!   all and Windows does everything itself again.
 //!
 //! Windows does not show keys to the hook while a program that runs as administrator is in front.
 use crate::{
@@ -23,7 +27,7 @@ use std::{
     cell::{Cell, OnceCell, RefCell},
     rc::Rc,
     sync::{
-        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::Relaxed},
         mpsc::{Sender, channel},
     },
     thread::{self, JoinHandle},
@@ -51,10 +55,14 @@ const PATIENCE: u32 = 120; // a quick tap switches without showing the strip
 
 /// The program below sees Alt go down and up but never our Tab. To Windows that is a lone tap on Alt, which opens the
 /// menu bar. A key in between prevents that, and this one means nothing to anybody: Microsoft lists it as unassigned.
-/// AutoHotkey hides its shortcuts the same way.
+/// A Windows key opens the Start menu in the same way, when nothing came in between. AutoHotkey hides its shortcuts like this.
 const MASK: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
 
 static HEARD: AtomicU32 = AtomicU32::new(0); // when the hook was called last
+static WANT: AtomicU8 = AtomicU8::new(0); // which keys are ours: TAB, START and VIEW
+const TAB: u8 = 1; // Alt+Tab
+const START: u8 = 2; // a Windows key on its own
+const VIEW: u8 = 4; // Windows+Tab
 static ON: AtomicBool = AtomicBool::new(false); // switching. Set by the hook, ended early by the main thread (a mouse click)
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -67,13 +75,18 @@ enum Act {
     Cancel,
     Quit,
     Hide,
+    Start,
+    View,
 }
 
-const ACTS: [Act; 8] = [Act::Next, Act::Back, Act::Right, Act::Left, Act::Go, Act::Cancel, Act::Quit, Act::Hide];
+const ACTS: [Act; 10] = [Act::Next, Act::Back, Act::Right, Act::Left, Act::Go, Act::Cancel, Act::Quit, Act::Hide, Act::Start, Act::View];
 const OURS: [VIRTUAL_KEY; 6] = [VK_TAB, VK_ESCAPE, VK_LEFT, VK_RIGHT, VK_Q, VK_H];
 
 fn is_alt(k: VIRTUAL_KEY) -> bool {
     matches!(k, VK_MENU | VK_LMENU | VK_RMENU)
+}
+fn is_win(k: VIRTUAL_KEY) -> bool {
+    matches!(k, VK_LWIN | VK_RWIN)
 }
 
 /// Which other keys are down, besides the one being handled.
@@ -81,7 +94,8 @@ fn is_alt(k: VIRTUAL_KEY) -> bool {
 struct Mods {
     alt: bool,
     shift: bool,
-    other: bool, // Ctrl or a Windows key
+    ctrl: bool,
+    win: bool,
 }
 
 /// What to do with one key.
@@ -103,6 +117,9 @@ struct Keys {
     on: bool,  // switching: Tab was pressed and Alt is still down
     hid: bool, // a Tab was hidden from the program below since Alt went down
     held: u8,  // our keys that are down and were hidden: their release has to be hidden too
+    win: bool,    // a Windows key went down before our eyes and is still down
+    used: bool,   // another key came since, so it was not pressed on its own
+    viewed: bool, // that was our Tab, which Windows has not seen
 }
 
 impl Keys {
@@ -110,9 +127,33 @@ impl Keys {
         self.on || self.hid || self.held != 0
     }
 
-    /// `was` says that Windows already counts this key as down.
-    fn handle(&mut self, k: VIRTUAL_KEY, down: bool, was: bool, m: Mods) -> Answer {
+    /// Alt is up: nothing of it is left.
+    fn no_alt(&mut self) {
+        (self.alt, self.on, self.hid) = Default::default();
+    }
+    fn no_win(&mut self) {
+        (self.win, self.used, self.viewed) = Default::default();
+    }
+
+    /// `was` says that Windows already counts this key as down, `want` which of the shortcuts are ours.
+    fn handle(&mut self, k: VIRTUAL_KEY, down: bool, was: bool, m: Mods, want: u8) -> Answer {
         let mut r = Answer::default();
+        if is_win(k) {
+            if down && !was {
+                (self.used, self.win) = (self.win || m.win || m.alt || m.ctrl || m.shift, true);
+            } else if !down && !m.win {
+                let alone = self.win && !self.used && want & START != 0;
+                r.act = alone.then_some(Act::Start);
+                r.mask = alone || self.viewed;
+                self.no_win();
+            }
+            return r;
+        }
+        if !m.win {
+            self.no_win(); // also when its release was missed, as after Windows+L
+        } else if down && k != MASK {
+            self.used = true;
+        }
         if is_alt(k) {
             if down {
                 self.alt |= !was;
@@ -120,13 +161,13 @@ impl Keys {
                 r.mask = self.hid;
                 if !m.alt {
                     r.act = self.on.then_some(Act::Go);
-                    *self = Self { held: self.held, ..Default::default() };
+                    self.no_alt();
                 }
             }
             return r;
         }
         if !m.alt {
-            *self = Self { held: self.held, ..Default::default() }; // also when the release of Alt was missed
+            self.no_alt(); // also when the release of Alt was missed
         }
         let Some(bit) = OURS.iter().position(|o| *o == k).map(|i| 1 << i) else { return r };
         let ours = self.held & bit != 0;
@@ -140,7 +181,8 @@ impl Keys {
         }
         r.again = ours;
         r.act = match k {
-            VK_TAB if self.alt && (self.on || !m.other) => Some(if m.shift { Act::Back } else { Act::Next }),
+            VK_TAB if self.alt && want & TAB != 0 && (self.on || !m.ctrl && !m.win) => Some(if m.shift { Act::Back } else { Act::Next }),
+            VK_TAB if self.win && want & VIEW != 0 && !m.alt && !m.ctrl && !ours => Some(Act::View),
             VK_LEFT if self.on => Some(Act::Left),
             VK_RIGHT if self.on => Some(Act::Right),
             VK_ESCAPE if self.on && !ours => Some(Act::Cancel),
@@ -159,6 +201,7 @@ impl Keys {
                 r.mask = m.shift && !ours; // Alt+Shift on its own changes the keyboard language
             }
             Some(Act::Cancel) => self.on = false,
+            Some(Act::View) => self.viewed = true,
             _ => {}
         }
         r
@@ -172,7 +215,7 @@ fn down(k: VIRTUAL_KEY) -> bool {
 impl Mods {
     fn now(k: VIRTUAL_KEY) -> Self {
         let alt = if !is_alt(k) { VK_MENU } else if k == VK_RMENU { VK_LMENU } else { VK_RMENU };
-        Self { alt: down(alt), shift: down(VK_SHIFT), other: down(VK_CONTROL) || down(VK_LWIN) || down(VK_RWIN) }
+        Self { alt: down(alt), shift: down(VK_SHIFT), ctrl: down(VK_CONTROL), win: [VK_LWIN, VK_RWIN].iter().any(|w| *w != k && down(*w)) }
     }
 }
 
@@ -184,9 +227,9 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             HEARD.store(GetTickCount(), Relaxed);
             let e = &*(l.0 as *const KBDLLHOOKSTRUCT);
             let (k, mut s) = (VIRTUAL_KEY(e.vkCode as u16), KEYS.get());
-            if is_alt(k) || k == VK_TAB || (s.busy() && OURS.contains(&k)) {
+            if is_alt(k) || is_win(k) || k == VK_TAB || s.win || (s.busy() && OURS.contains(&k)) {
                 s.on &= ON.load(Relaxed);
-                let r = s.handle(k, !e.flags.contains(LLKHF_UP), down(k), Mods::now(k));
+                let r = s.handle(k, !e.flags.contains(LLKHF_UP), down(k), Mods::now(k), WANT.load(Relaxed));
                 ON.store(s.on, Relaxed);
                 KEYS.set(s); // before `mask`, which calls this hook again
                 if r.mask {
@@ -284,10 +327,15 @@ thread_local!(static DESK: Desk = Desk::default());
 pub fn apply() {
     DESK.with(|d| {
         let c = app().cfg();
-        let want = c.b("switcher.enabled", true) && (!d.covered.get() || c.b("switcher.fullscreen", false));
-        if !want {
+        let free = !d.covered.get() || c.b("switcher.fullscreen", false);
+        let bit = |on: bool, b: u8| if on && free { b } else { 0 };
+        let start = c.b("search.enabled", true) && matches!(c.s("search.windows_key", "apps").as_str(), "apps" | "search");
+        let all = bit(c.b("switcher.enabled", true), TAB) | bit(start, START) | bit(c.b("overview.enabled", true), VIEW);
+        WANT.store(all, Relaxed);
+        if all & TAB == 0 {
             end(d);
         }
+        let want = all != 0;
         if want != d.hook.borrow().is_some() {
             let new = if want { Hook::start() } else { None };
             drop(d.hook.replace(new));
@@ -349,6 +397,11 @@ pub fn used(h: HWND) {
 /// A key from the hook.
 pub fn key(w: WPARAM, l: LPARAM) {
     let Some(act) = ACTS.get(w.0) else { return };
+    match act {
+        Act::Start => return crate::windows_key(),
+        Act::View => return crate::overview::toggle(),
+        _ => {}
+    }
     let Some(s) = DESK.with(|d| {
         if d.strip.get().is_none() {
             let _ = d.strip.set(Switcher::new().ok()?);
@@ -383,6 +436,7 @@ pub fn key(w: WPARAM, l: LPARAM) {
         Act::Hide => s.each(|h| {
             let _ = unsafe { ShowWindowAsync(h, SW_MINIMIZE) };
         }),
+        Act::Start | Act::View => {}
     }
 }
 
@@ -712,7 +766,7 @@ pub fn nudge() {
     unsafe { SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32) };
 }
 
-fn bring(h: HWND) {
+pub fn bring(h: HWND) {
     nudge();
     unsafe {
         apps::activate_now(h);
@@ -724,7 +778,7 @@ fn bring(h: HWND) {
     app().note_active(h); // right away, in case the next Alt+Tab is faster than Windows' own notice
 }
 
-fn is_desktop(h: HWND) -> bool {
+pub fn is_desktop(h: HWND) -> bool {
     let mut b = [0u16; 16];
     let n = unsafe { GetClassNameW(h, &mut b) } as usize;
     matches!(String::from_utf16_lossy(&b[..n]).as_str(), "Progman" | "WorkerW")
@@ -798,19 +852,25 @@ mod tests {
     use Act::*;
 
     /// Plays Windows' part: it only counts keys as down that were not hidden from it, and keeps what the program below gets.
-    #[derive(Default)]
     struct Pc {
+        want: u8,
         keys: Keys,
         down: Vec<VIRTUAL_KEY>,
         below: Vec<(VIRTUAL_KEY, bool)>,
         acts: Vec<(Act, bool)>,
     }
 
+    impl Default for Pc {
+        fn default() -> Self {
+            Self { want: TAB | START | VIEW, keys: Default::default(), down: vec![], below: vec![], acts: vec![] }
+        }
+    }
+
     impl Pc {
         fn key(&mut self, k: VIRTUAL_KEY, press: bool) -> &mut Self {
             let is = |a: &[VIRTUAL_KEY]| self.down.iter().any(|d| *d != k && a.contains(d));
-            let m = Mods { alt: is(&[VK_LMENU, VK_RMENU]), shift: is(&[VK_LSHIFT, VK_RSHIFT]), other: is(&[VK_LCONTROL, VK_LWIN]) };
-            let r = self.keys.handle(k, press, self.down.contains(&k), m);
+            let m = Mods { alt: is(&[VK_LMENU, VK_RMENU]), shift: is(&[VK_LSHIFT, VK_RSHIFT]), ctrl: is(&[VK_LCONTROL]), win: is(&[VK_LWIN, VK_RWIN]) };
+            let r = self.keys.handle(k, press, self.down.contains(&k), m, self.want);
             if r.mask {
                 self.below.extend([(MASK, true), (MASK, false)]);
             }
@@ -932,9 +992,81 @@ mod tests {
             p.press(k).press(ALT).tap(VK_TAB).release(ALT).release(k); // Ctrl+Alt+Tab and Win+Alt+Tab stay with Windows
             assert!(p.acts().is_empty() && p.below().contains(&(VK_TAB, true)));
         }
-        p.press(VK_LWIN).tap(VK_TAB).release(VK_LWIN);
-        assert!(p.acts().is_empty() && p.below().contains(&(VK_TAB, true)));
+        p.want = TAB;
+        p.press(VK_LWIN).tap(VK_TAB).release(VK_LWIN).tap(VK_LWIN);
+        assert!(p.acts().is_empty() && p.below().contains(&(VK_TAB, true)), "not wanted, so Windows gets it");
         p.rest();
+    }
+
+    const WIN: VIRTUAL_KEY = VK_LWIN;
+    const QUIET_WIN: [(VIRTUAL_KEY, bool); 4] = [(WIN, true), (MASK, true), (MASK, false), (WIN, false)];
+
+    #[test]
+    fn the_windows_key_on_its_own() {
+        let mut p = Pc::default();
+        p.tap(WIN);
+        assert_eq!((p.acts(), p.below()), (vec![Start], QUIET_WIN.to_vec())); // something in between, so no Start menu
+        p.press(WIN).press(WIN).press(WIN).release(WIN); // held down
+        assert_eq!(p.acts(), [Start]);
+        p.below();
+        p.press(WIN).tap(VK_RWIN).release(WIN); // both of them mean nothing
+        assert!(p.acts().is_empty());
+        p.rest();
+    }
+
+    #[test]
+    fn windows_shortcuts_stay_with_windows() {
+        let mut p = Pc::default();
+        for k in [VK_L, VK_E, VK_D, VK_V, VK_LEFT, VK_ESCAPE, VK_SPACE, VK_LSHIFT, VK_LCONTROL, ALT] {
+            p.press(WIN).tap(k).release(WIN);
+            assert!(p.acts().is_empty(), "{k:?}");
+            assert_eq!(p.below(), [(WIN, true), (k, true), (k, false), (WIN, false)], "{k:?}");
+            p.press(WIN).press(k).release(WIN).release(k); // let go in the other order
+            assert!(p.acts().is_empty(), "{k:?}");
+            assert_eq!(p.below(), [(WIN, true), (k, true), (WIN, false), (k, false)], "{k:?}");
+        }
+        for k in [VK_LCONTROL, VK_LSHIFT, ALT] {
+            p.press(k).tap(WIN).release(k);
+            assert!(p.acts().is_empty(), "{k:?} was down first");
+        }
+        p.rest();
+        p.tap(WIN);
+        assert_eq!(p.acts(), [Start]);
+    }
+
+    #[test]
+    fn windows_and_tab_show_all_windows() {
+        let mut p = Pc::default();
+        p.press(WIN).press(VK_TAB).press(VK_TAB).press(VK_TAB).release(VK_TAB).release(WIN);
+        assert_eq!((p.acts(), p.below()), (vec![View], QUIET_WIN.to_vec())); // a held Tab counts once, and no Start menu
+        p.rest();
+        p.press(WIN).tap(VK_TAB).tap(VK_TAB).release(WIN); // on and off again
+        assert_eq!(p.acts(), [View, View]);
+        p.press(WIN).press(VK_TAB).release(WIN).release(VK_TAB); // let go in the other order
+        assert_eq!(p.acts(), [View]);
+        p.rest();
+        p.press(ALT).tap(VK_TAB).release(ALT).press(WIN).tap(VK_TAB).release(WIN).tap(WIN);
+        assert_eq!(p.acts(), [Next, Go, View, Start]);
+        p.below();
+        p.press(VK_LCONTROL).press(WIN).tap(VK_TAB).release(WIN).release(VK_LCONTROL);
+        assert!(p.acts().is_empty() && p.below().contains(&(VK_TAB, true)));
+    }
+
+    #[test]
+    fn locking_with_the_windows_key_leaves_nothing_behind() {
+        let mut p = Pc::default();
+        p.press(WIN).press(VK_L); // the releases go to the sign-in screen
+        p.down.clear();
+        p.below();
+        p.tap(VK_TAB).tap(VK_A);
+        assert_eq!((p.acts(), p.below().len()), (vec![], 4));
+        p.tap(WIN);
+        assert_eq!(p.acts(), [Start]);
+        p.rest();
+        // A Windows key we did not see going down belongs to Windows, with everything that follows.
+        let mut p = Pc { down: vec![WIN], ..Default::default() };
+        p.tap(VK_TAB).release(WIN);
+        assert_eq!((p.acts(), p.below().len()), (vec![], 3));
     }
 
     #[test]

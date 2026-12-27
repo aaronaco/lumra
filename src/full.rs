@@ -6,6 +6,7 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::Dwm::*,
+        System::Threading::GetCurrentProcessId,
         UI::{Shell::*, WindowsAndMessaging::*},
     },
     core::*,
@@ -22,6 +23,7 @@ struct Seen {
     fills: bool,   // covers the whole screen
     through: bool, // the mouse goes through it
     above: bool,   // always on top, like a small toolbar
+    ours: bool,    // Mission Control
 }
 
 /// Windows says there is a full-screen app. False when that is only a frame with ordinary windows behind it.
@@ -29,7 +31,7 @@ fn real(front_to_back: &[Seen]) -> bool {
     let mut frame = false;
     for w in front_to_back {
         match w {
-            Seen { through: true, fills, .. } => frame |= fills,
+            Seen { through, ours, fills, .. } if *through || *ours => frame |= fills,
             Seen { fills: true, .. } => return true,
             Seen { above: true, .. } => {}
             _ => break, // an ordinary window or the desktop
@@ -50,7 +52,9 @@ fn look(h: HWND) -> Option<Seen> {
         if !fills && GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid()) {
             return None; // a dialog or tooltip says nothing about the window it belongs to
         }
-        Some(Seen { fills, through: ex.contains(WS_EX_TRANSPARENT | WS_EX_LAYERED), above: ex.contains(WS_EX_TOPMOST) })
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        Some(Seen { fills, through: ex.contains(WS_EX_TRANSPARENT | WS_EX_LAYERED), above: ex.contains(WS_EX_TOPMOST), ours: pid == GetCurrentProcessId() })
     }
 }
 
@@ -100,9 +104,9 @@ pub fn check() {
 mod tests {
     use super::*;
 
-    const APP: Seen = Seen { fills: false, through: false, above: false };
+    const APP: Seen = Seen { fills: false, through: false, above: false, ours: false };
     const GAME: Seen = Seen { fills: true, ..APP };
-    const FRAME: Seen = Seen { fills: true, through: true, above: true };
+    const FRAME: Seen = Seen { fills: true, through: true, above: true, ours: false };
     const TOOLBAR: Seen = Seen { above: true, ..APP };
 
     #[test]
@@ -112,6 +116,13 @@ mod tests {
         assert!(!real(&[TOOLBAR, FRAME]), "nothing open at all");
         assert!(real(&[TOOLBAR, FRAME, GAME, APP]), "recording a game");
         assert!(real(&[FRAME, TOOLBAR, Seen { above: true, ..GAME }]), "recording a game that is always on top");
+    }
+
+    #[test]
+    fn mission_control_is_not_a_full_screen_app() {
+        let ours = Seen { ours: true, ..GAME };
+        assert!(!real(&[Seen { ours: true, ..TOOLBAR }, ours, ours, APP]));
+        assert!(real(&[ours, ours, GAME]), "over a game");
     }
 
     #[test]

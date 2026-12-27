@@ -4,6 +4,8 @@
 //! for the password, so mac-shell never sees that one. When our screen does not appear, or ends before Windows has locked,
 //! the PC is locked in the normal way. The settings for the screen saver only hold while it runs.
 //!
+//! With the sign-in page of mac-signin on, "Lock Screen" locks at once, and Windows shows that page.
+//!
 //! Windows' own lock screen (Win+L) shows the wallpaper. That is set by a short-lived process of its own (mac-shell
 //! lock-picture), so the parts of Windows it needs do not stay in memory. Its clock and the password box belong to Windows.
 use crate::{app::app, cfg, curtain, win::wide};
@@ -128,12 +130,19 @@ fn show_ours(main: HWND, secure: bool) -> Result<bool> {
     }
 }
 
+/// The sign-in page that looks like ours (mac-signin, a program of its own) is on. Then Windows shows that one by itself,
+/// and ours before it would only be the same screen twice.
+fn page() -> bool {
+    let key = wide("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\Credential Providers\\{5B0E6C52-7C1D-4F0A-9A53-1F6F0F6F7A11}");
+    unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, PCWSTR(key.as_ptr()), None, RRF_RT_ANY, None, None, None) }.is_ok()
+}
+
 /// Lock Screen in the menu, and the shortcut.
 pub fn lock() {
-    let ours = app().cfg().b("lock.mac_style", true);
+    let ours = app().cfg().b("lock.mac_style", true) && !page();
     // A copy with its own settings folder is a test: it never locks the PC.
     if std::env::var_os("MAC_SHELL_CONFIG").is_some() {
-        let _ = fs::write(cfg::dir().join("locked.txt"), if ours { "our own screen" } else { "Windows' lock screen" });
+        let _ = fs::write(cfg::dir().join("locked.txt"), if ours { "our own screen" } else if page() { "the sign-in page" } else { "Windows' lock screen" });
         return;
     }
     if BUSY.swap(true, Ordering::SeqCst) {

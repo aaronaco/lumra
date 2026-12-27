@@ -6,18 +6,24 @@ use crate::{
     cfg::{self, Cfg},
     gfx::*,
     glass::{Compose, Glass},
+    lock,
     menu::{At, Item, Menu},
     signs::{Sign, sign},
+    walls::{self, Shots},
     win::*,
 };
 use std::{
     cell::{Cell, RefCell},
+    path::{Path, PathBuf},
     rc::Rc,
 };
 use windows::{
     Win32::{
         Foundation::*,
-        Graphics::Direct2D::{Common::*, *},
+        Graphics::{
+            Direct2D::{Common::*, *},
+            Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+        },
         System::{DataExchange::COPYDATASTRUCT, Ole::OleInitialize},
         UI::{Controls::WM_MOUSELEAVE, HiDpi::GetDpiForSystem, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
@@ -29,7 +35,9 @@ use windows_numerics::Vector2;
 pub const ID: &str = "mac-shell:settings";
 pub const NAME: &str = "Desktop Settings";
 pub const TITLE: PCWSTR = w!("Desktop Settings");
-pub const DOCK: usize = 1;
+const WALLPAPER: usize = 1;
+pub const DOCK: usize = 2;
+pub const ISLAND: usize = 4;
 
 struct Slide {
     from: f32,
@@ -47,6 +55,10 @@ enum Kind {
     Slide(Slide),
     /// The usual value, then each value with its name.
     Pick(&'static str, &'static [(&'static str, &'static str)]),
+    /// The picture on the desktop now, and a button for another one.
+    Wall,
+    /// All pictures to choose from.
+    Grid,
 }
 use Kind::*;
 
@@ -91,7 +103,7 @@ fn wait(v: f32) -> String {
 
 const LOOKS: [(&str, &str); 3] = [("auto", "Like Windows"), ("light", "Light"), ("dark", "Dark")];
 
-static PAGES: [Page; 7] = [
+static PAGES: [Page; 8] = [
     Page {
         name: "Appearance",
         sign: Sign::Halves,
@@ -104,6 +116,7 @@ static PAGES: [Page; 7] = [
             ],
         ],
     },
+    Page { name: "Wallpaper", sign: Sign::Picture, colour: [0.20, 0.60, 0.95], groups: &[&[row("", "", Wall)], &[row("", "", Grid)]] },
     Page {
         name: "Dock",
         sign: Sign::Dock,
@@ -187,13 +200,17 @@ static PAGES: [Page; 7] = [
         ],
     },
     Page {
-        name: "Alt + Tab",
+        name: "Keyboard",
         sign: Sign::Windows,
         colour: [0.35, 0.34, 0.84],
-        groups: &[&[
-            row("switcher.enabled", "Switch apps as on a Mac", Switch(true)),
-            Row { key: "switcher.fullscreen", label: "In full-screen apps and games too", note: "Anti-cheat programs may not like the keyboard hook it needs", kind: Switch(false), needs: "switcher.enabled" },
-        ]],
+        groups: &[
+            &[
+                Row { key: "switcher.enabled", label: "Alt + Tab switches apps as on a Mac", note: "Hold Alt to see them all", kind: Switch(true), needs: "" },
+                Row { key: "overview.enabled", label: "Windows + Tab shows all windows", note: "Like Mission Control, with your desktops at the top", kind: Switch(true), needs: "" },
+                row("search.windows_key", "The Windows key opens", Pick("apps", &[("apps", "All apps"), ("search", "Search"), ("start", "Windows' Start menu")])),
+            ],
+            &[Row { key: "switcher.fullscreen", label: "In full-screen apps and games too", note: "Anti-cheat programs may not like the keyboard hook it needs", kind: Switch(false), needs: "" }],
+        ],
     },
     Page {
         name: "Lock Screen",
@@ -234,6 +251,20 @@ enum Zone {
     File,
     Look(usize),
     Row(usize),
+    Add,
+    /// A picture, counted from the first one in the list.
+    Shot(usize),
+}
+
+const COLS: usize = 4;
+const LINES: usize = 4;
+const SHOT: (f32, f32) = (99.0, 62.0); // and the space to the next one:
+const APART: (f32, f32) = (10.0, 12.0);
+
+/// The place of a picture, counted from the first one that can be seen.
+fn shot(r: &D2D_RECT_F, i: usize) -> D2D_RECT_F {
+    let (l, t) = (r.left + 14.0 + (i % COLS) as f32 * (SHOT.0 + APART.0), r.top + 14.0 + (i / COLS) as f32 * (SHOT.1 + APART.1));
+    rect(l, t, l + SHOT.0, t + SHOT.1)
 }
 
 impl Row {
@@ -241,6 +272,8 @@ impl Row {
         match self.kind {
             Looks => 106.0,
             Slide(_) => 57.0,
+            Wall => 98.0,
+            Grid => 28.0 + LINES as f32 * (SHOT.1 + APART.1) - APART.1,
             _ if self.note.is_empty() => 42.0,
             _ => 54.0,
         }
@@ -269,6 +302,7 @@ fn control(row: &Row, r: &D2D_RECT_F) -> D2D_RECT_F {
     match row.kind {
         Switch(_) => rect(r.right - 60.0, y - 17.0, r.right - 6.0, y + 17.0),
         Slide(_) => rect(r.right - 14.0 - TRACK - 6.0, r.top + 6.0, r.right - 8.0, r.top + 36.0),
+        Wall => rect(r.right - 14.0 - 108.0, r.bottom - 14.0 - 27.0, r.right - 14.0, r.bottom - 14.0),
         _ => rect(r.right - 214.0, r.top + 5.0, r.right - 6.0, r.bottom - 5.0),
     }
 }
@@ -396,6 +430,10 @@ struct Settings {
     tried: Cell<Option<(usize, f32)>>, // a slider that is being moved: its row and value
     active: Cell<bool>,
     solid: Cell<bool>, // the list is drawn without glass, on its way into the dock and back
+    shots: Shots,
+    walls: RefCell<Vec<PathBuf>>, // read when that page is first shown
+    wall: RefCell<PathBuf>,       // the one on the desktop
+    first: Cell<usize>,           // the first line of pictures that can be seen
 }
 
 impl Settings {
@@ -415,6 +453,11 @@ impl Settings {
         for (i, (row, r)) in rows(self.page.get()).0.iter().enumerate() {
             if matches!(row.kind, Looks) {
                 v.extend((0..3).map(|n| (Zone::Look(n), look(r, n))));
+            } else if matches!(row.kind, Wall) {
+                v.push((Zone::Add, control(row, r)));
+            } else if matches!(row.kind, Grid) {
+                let from = self.first.get() * COLS;
+                v.extend((from..self.walls.borrow().len().min(from + LINES * COLS)).map(|n| (Zone::Shot(n), shot(r, n - from))));
             } else if on(&c, row.needs) {
                 v.push((Zone::Row(i), control(row, r)));
             }
@@ -481,8 +524,36 @@ impl Settings {
     fn turn(&self, page: usize) {
         if page < PAGES.len() && self.page.replace(page) != page {
             self.focus.set(None);
+            self.find_walls();
             let _ = self.render();
         }
+    }
+
+    /// Looks which pictures there are, when they are about to be shown.
+    fn find_walls(&self) {
+        if self.page.get() == WALLPAPER {
+            let mut all = walls::list();
+            let now = lock::wallpaper().unwrap_or_default();
+            if now.is_file() && !all.iter().any(|p| walls::same(p, &now)) {
+                all.insert(0, now.clone());
+            }
+            (*self.walls.borrow_mut(), *self.wall.borrow_mut()) = (all, now);
+            self.scroll(0);
+        }
+    }
+
+    fn scroll(&self, by: i32) {
+        let most = self.walls.borrow().len().div_ceil(COLS).saturating_sub(LINES);
+        let to = (self.first.get() as i32 + by).clamp(0, most as i32) as usize;
+        if self.first.replace(to) != to {
+            let _ = self.render();
+        }
+    }
+
+    fn choose(&self, p: &Path) {
+        self.shots.choose(p);
+        *self.wall.borrow_mut() = p.into();
+        let _ = self.render();
     }
 
     fn run(self: &Rc<Self>, z: Zone) {
@@ -492,6 +563,20 @@ impl Settings {
             Zone::Page(i) => self.turn(i),
             Zone::File => apps::run("notepad.exe", &format!("\"{}\"", cfg::file().display())),
             Zone::Look(i) => self.save("look.theme", LOOKS[i].0),
+            Zone::Add => {
+                if let Some(p) = walls::ask(self.hwnd) {
+                    walls::remember(&p);
+                    self.find_walls();
+                    self.first.set(0);
+                    self.choose(&p);
+                }
+            }
+            Zone::Shot(i) => {
+                let p = self.walls.borrow().get(i).cloned();
+                if let Some(p) = p {
+                    self.choose(&p);
+                }
+            }
             Zone::Row(i) => {
                 let (row, r) = self.row(i);
                 match row.kind {
@@ -539,10 +624,12 @@ impl Settings {
                 }
             }
             (VK_SPACE | VK_RETURN, Some(z)) => self.run(z),
+            (VK_PRIOR, _) => self.scroll(-(LINES as i32)),
+            (VK_NEXT, _) => self.scroll(LINES as i32),
             (VK_UP, None | Some(Zone::Page(_))) => self.turn(self.page.get().wrapping_sub(1)),
             (VK_DOWN, None | Some(Zone::Page(_))) => self.turn(self.page.get() + 1),
             (VK_TAB | VK_UP | VK_DOWN, _) => {
-                let v: Vec<Zone> = self.zones().into_iter().map(|z| z.0).filter(|z| matches!(z, Zone::Row(_) | Zone::Look(_) | Zone::File)).collect();
+                let v: Vec<Zone> = self.zones().into_iter().map(|z| z.0).filter(|z| matches!(z, Zone::Row(_) | Zone::Look(_) | Zone::Add | Zone::Shot(_) | Zone::File)).collect();
                 let back = k == VK_UP || k == VK_TAB && down(VK_SHIFT);
                 let i = v.iter().position(|z| Some(*z) == self.focus.get());
                 let i = match i {
@@ -652,7 +739,57 @@ impl Settings {
                 let y = (r.top + r.bottom) / 2.0;
                 let (l, end) = (r.left + 14.0, r.right - 14.0);
                 let mut under = row.note.to_string();
+                // A picture with round corners, or an empty tile until it is there.
+                let tile = |p: &Path, t: D2D_RECT_F, radius: f32| -> Result<()> {
+                    rt.FillRoundedRectangle(&round(t, radius), &warm);
+                    let (w, h) = (((t.right - t.left) * s).round() as u32, ((t.bottom - t.top) * s).round() as u32);
+                    self.shots.with(p, w, h, |px| {
+                        let format = D2D1_BITMAP_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0 };
+                        let b = rt.CreateBitmapBrush(&rt.CreateBitmap(D2D_SIZE_U { width: w, height: h }, Some(px.as_ptr().cast()), w * 4, &format)?, None, None)?;
+                        let at = Vector2 { X: (t.left * s).round(), Y: (t.top * s).round() };
+                        b.SetTransform(&windows_numerics::Matrix3x2::translation(at.X, at.Y));
+                        rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(at.X, at.Y, at.X + w as f32, at.Y + h as f32), radiusX: radius * s, radiusY: radius * s }, &b);
+                        Ok(())
+                    })?;
+                    rt.DrawRoundedRectangle(&round(rect(t.left + 0.4, t.top + 0.4, t.right - 0.4, t.bottom - 0.4), radius - 0.4), &dark(0.18)?, 0.8 * s, None);
+                    Ok(())
+                };
                 match &row.kind {
+                    Wall => {
+                        let now = self.wall.borrow();
+                        let t = rect(l, r.top + 14.0, l + 112.0, r.top + 84.0);
+                        tile(&now, t, 9.0)?;
+                        let b = control(row, r);
+                        let room = b.right - t.right - 14.0;
+                        let name = if now.as_os_str().is_empty() { "A plain colour".into() } else { walls::name(&now) };
+                        text(rt, &font(13.0, 600)?, &name, big(rect(t.right + 14.0, r.top + 14.0, t.right + 14.0 + room, r.top + 34.0)), ink, Align::Left);
+                        let note = if c.b("lock.wallpaper", true) { "On this desktop and on the lock screen" } else { "On this desktop" };
+                        text(rt, &small, note, big(rect(t.right + 14.0, r.top + 33.0, t.right + 14.0 + room, r.top + 49.0)), soft, Align::Left);
+                        rt.FillRoundedRectangle(&round(b, 7.0), if hot(Zone::Add) { &off } else { &warm });
+                        text(rt, &font(12.0, 500)?, "Add Photo...", big(b), ink, Align::Center);
+                        continue;
+                    }
+                    Grid => {
+                        let (all, now, from) = (self.walls.borrow(), self.wall.borrow(), self.first.get() * COLS);
+                        for (n, p) in all.iter().enumerate().skip(from).take(LINES * COLS) {
+                            let t = shot(r, n - from);
+                            tile(p, t, 8.0)?;
+                            let ring = |o: f32, b: &ID2D1SolidColorBrush, w: f32| rt.DrawRoundedRectangle(&round(rect(t.left - o, t.top - o, t.right + o, t.bottom + o), 8.0 + o), b, w * s, None);
+                            if walls::same(p, &now) {
+                                ring(2.6, &accent, 2.6);
+                            } else if hot(Zone::Shot(n)) {
+                                ring(2.0, &off, 1.6);
+                            }
+                        }
+                        // How far down the list one is.
+                        let lines = all.len().div_ceil(COLS);
+                        if lines > LINES {
+                            let (top, high) = (r.top + 10.0, r.bottom - r.top - 20.0);
+                            let (a, b) = (self.first.get() as f32 / lines as f32, (self.first.get() + LINES) as f32 / lines as f32);
+                            rt.FillRoundedRectangle(&round(rect(r.right - 7.0, top + high * a, r.right - 3.5, top + high * b), 1.75), &off);
+                        }
+                        continue;
+                    }
                     Looks => {
                         let now = c.s(row.key, "auto");
                         for (n, (v, label)) in LOOKS.iter().enumerate() {
@@ -726,8 +863,12 @@ impl Settings {
                     Switch(u) => format!("{}={}", list[i].0.key, c.b(list[i].0.key, *u)),
                     Slide(q) => format!("{}={}", list[i].0.key, number(self.number(i, list[i].0, q))),
                     Pick(u, _) => format!("{}={}", list[i].0.key, c.s(list[i].0.key, u)),
-                    Looks => String::new(),
+                    _ => String::new(),
                 },
+                Zone::Shot(n) => {
+                    let p = &self.walls.borrow()[n];
+                    format!("shot={}{}", p.display(), if walls::same(p, &self.wall.borrow()) { " now" } else { "" })
+                }
                 Zone::Look(n) => format!("look={}", LOOKS[n].0),
                 Zone::Page(n) => format!("page={}", PAGES[n].name),
                 z => format!("{z:?}"),
@@ -867,6 +1008,12 @@ impl Win for Shell {
                     }
                 }
                 WM_CAPTURECHANGED => me.rest(),
+                WM_MOUSEWHEEL if me.page.get() == WALLPAPER => me.scroll(if (w.0 >> 16) as i16 > 0 { -1 } else { 1 }),
+                walls::READY => {
+                    if me.shots.ready(l) {
+                        let _ = me.render();
+                    }
+                }
                 WM_KEYDOWN => return me.key(VIRTUAL_KEY(w.0 as u16)).then_some(LRESULT(0)),
                 WM_SETTINGCHANGE | WM_THEMECHANGED => {
                     let _ = me.show(); // light or dark
@@ -918,7 +1065,12 @@ pub fn run(page: usize) -> Result<()> {
             active: Cell::new(true),
             solid: Default::default(),
             mouse: Cell::new(-1),
+            shots: Shots::new(hwnd),
+            walls: Default::default(),
+            wall: Default::default(),
+            first: Default::default(),
         });
+        me.find_walls();
         me.show()?;
         attach(hwnd, Rc::new(Shell(me.clone())));
         me.glass.show(true);
@@ -968,7 +1120,14 @@ mod tests {
     use super::*;
 
     fn all() -> impl Iterator<Item = &'static Row> {
-        PAGES.iter().flat_map(|p| p.groups).flat_map(|g| g.iter())
+        PAGES.iter().flat_map(|p| p.groups).flat_map(|g| g.iter()).filter(|r| !matches!(r.kind, Wall | Grid))
+    }
+
+    #[test]
+    fn pages_are_where_others_look_for_them() {
+        assert_eq!([PAGES[WALLPAPER].name, PAGES[DOCK].name, PAGES[ISLAND].name], ["Wallpaper", "Dock", "Dynamic Island"]);
+        let r = rect(SIDE + M, 0.0, W - M, 400.0);
+        assert!(shot(&r, COLS - 1).right <= r.right - 13.0 && shot(&r, COLS).left == r.left + 14.0);
     }
 
     #[test]
@@ -987,6 +1146,7 @@ mod tests {
                     assert!(v.iter().any(|p| p.0 == *u), "{}", r.key);
                 }
                 Looks => assert!(LOOKS.iter().any(|l| l.0 == c.s(r.key, ""))),
+                Wall | Grid => {}
             }
         }
         let mut keys: Vec<_> = all().map(|r| r.key).collect();

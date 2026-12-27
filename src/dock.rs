@@ -410,6 +410,11 @@ impl Dock {
         }
     }
 
+    /// Its windows from front to back, also while they are hidden.
+    pub fn layers(&self) -> [HWND; 3] {
+        [self.hwnd, self.glass.hwnd, self.edge.hwnd]
+    }
+
     /// Keeps the dock for a moment after the mouse left, so a slip of the hand does not hide it.
     fn stay(&self) {
         if self.autohide() {
