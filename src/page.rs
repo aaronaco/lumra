@@ -169,7 +169,26 @@ impl Page {
         self.put(&m.soft(blur.round() as i32), cx, cy, shade, |_, _, _, _| [0.0; 3]);
         self.put(m, cx, cy, part, |_, _, _, _| [255.0; 3]);
     }
+
+    /// Somebody's round picture, or the first letter of the name without one. `r` is half its size.
+    pub fn face(&mut self, g: &Gfx, me: &Me, cx: f32, cy: f32, r: f32, part: f32) -> Result<()> {
+        let disc = Mask::disc(r);
+        if let Some(px) = me.face.as_ref().and_then(|p| picture(p, disc.w as u32, disc.h as u32).ok()) {
+            self.put(&disc, cx, cy, part, |x, y, _, _| rgb(px[(y * disc.w + x) as usize]));
+            return Ok(());
+        }
+        self.put(&disc, cx, cy, part, |_, y, _, _| {
+            let k = y as f32 / disc.h as f32;
+            [150.0 - 43.0 * k, 160.0 - 37.0 * k, 178.0 - 31.0 * k]
+        });
+        let first: String = me.name.chars().next().into_iter().flat_map(char::to_uppercase).collect();
+        self.put(&Mask::text(g, &first, r, 600, 0.0)?, cx, cy, part, |_, _, _, _| [255.0; 3]);
+        Ok(())
+    }
 }
+
+/// How far the middle of your picture is above the bottom of the screen.
+pub const FACE_Y: f32 = 141.0;
 
 /// Who is signed in.
 pub struct Me {
@@ -226,19 +245,7 @@ impl View {
         let mut page = first.ok_or(E_FAIL)?;
         let light = Light::new(&page.px, page.w, page.h);
         let (cx, bottom) = (page.w as f32 / 2.0, page.h as f32);
-        let r = 25.0 * s;
-        let disc = Mask::disc(r);
-        match me.face.as_ref().and_then(|p| picture(p, disc.w as u32, disc.h as u32).ok()) {
-            Some(px) => page.put(&disc, cx, bottom - 141.0 * s, 1.0, |x, y, _, _| rgb(px[(y * disc.w + x) as usize])),
-            None => {
-                page.put(&disc, cx, bottom - 141.0 * s, 1.0, |_, y, _, _| {
-                    let k = y as f32 / disc.h as f32;
-                    [150.0 - 43.0 * k, 160.0 - 37.0 * k, 178.0 - 31.0 * k]
-                });
-                let first: String = me.name.chars().next().into_iter().flat_map(char::to_uppercase).collect();
-                page.put(&Mask::text(g, &first, 25.0 * s, 600, 0.0)?, cx, bottom - 141.0 * s, 1.0, |_, _, _, _| [255.0; 3]);
-            }
-        }
+        page.face(g, me, cx, bottom - FACE_Y * s, 25.0 * s, 1.0)?;
         page.white(&Mask::text(g, &me.name, 16.0 * s, 650, 12.0 * s)?, cx, bottom - 93.0 * s, 1.0, 5.0 * s, 0.35);
         if !hint.is_empty() {
             page.white(&Mask::text(g, hint, 12.0 * s, 500, 12.0 * s)?, cx, bottom - 64.0 * s, 0.75, 4.0 * s, 0.3);
