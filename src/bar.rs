@@ -369,6 +369,7 @@ fn logo_items() -> Vec<Item> {
         Item::new(crate::dock::hiding_label(), crate::dock::toggle_hiding),
         Item::new("Desktop Settings...", || crate::settings::open(0)),
         Item::line(),
+        Item::new("Activity Monitor...", || crate::own::ACTIVITY.open(0)),
         Item::new("Task Manager", || apps::run("taskmgr.exe", "")),
         // The Windows taskbar still holds the tray icons of other programs.
         Item::new(if taskbar::is_hidden_by_us() { "Show Windows Taskbar" } else { "Hide Windows Taskbar" }, taskbar::toggle),

@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 //! mac-shell: a light macOS-style menu bar, dock and search box for Windows 11.
+mod activity;
 mod app;
 mod appbar;
 mod apps;
@@ -25,8 +26,10 @@ mod menu;
 mod nets;
 mod notes;
 mod overview;
+mod own;
 mod pace;
 mod page;
+mod procs;
 mod radio;
 mod search;
 mod settings;
@@ -480,7 +483,7 @@ fn run() -> Result<i32> {
         }
         taskbar::restore();
         if msg.wParam.0 == 0 {
-            settings::close(); // it only makes sense with the desktop
+            own::close_all(); // they only make sense with the desktop
         }
         trace::save();
         Ok(msg.wParam.0 as i32)
@@ -527,6 +530,7 @@ fn main() -> Result<()> {
         match args.first().map(|a| a.as_str()) {
             Some("lock-picture") => return lock::set(), // the same, see lock.rs
             Some("lock-restore") => return lock::restore(),
+            Some("activity") => return activity::run(args.get(1).and_then(|p| p.parse().ok()).unwrap_or(0)),
             Some("settings") => return settings::run(args.get(1).and_then(|p| p.parse().ok()).unwrap_or(0)),
             Some("/s" | "/S") => return curtain::run(), // Windows starts a screen saver like this
             _ => {}
@@ -563,11 +567,11 @@ fn main() -> Result<()> {
                 "island-list" => 22,
                 "island-power" => 23,
                 "timer" => 24, // with a number of seconds, 0 stops it
-                "settings-list" => 0, // goes to the settings window, see below
+                "settings-list" | "activity-list" => 0, // these go to the window itself, see below
                 _ => return Ok(()),
             };
-            if c == "settings-list" {
-                let Ok(h) = FindWindowW(w!("MacShellWindow"), settings::TITLE) else { return Ok(()) };
+            if let Some(o) = own::ALL.iter().find(|o| c.strip_suffix("-list") == Some(o.word)) {
+                let Some(h) = o.find() else { return Ok(()) };
                 return PostMessageW(Some(h), COMMAND, WPARAM(0), LPARAM(0));
             }
             let arg = args.get(1).and_then(|a| a.parse().ok()).unwrap_or((c == "lock-try") as isize);

@@ -1,5 +1,5 @@
 //! Installed apps, open windows and icons, all read through documented Windows calls.
-use crate::{settings, win::wide};
+use crate::{own, win::wide};
 use std::{collections::HashMap, ffi::c_void};
 use windows::{
     Win32::{
@@ -63,8 +63,10 @@ impl Catalog {
                 c.add(Entry { name, id, target });
             }
         }
-        let me = own().unwrap_or_default();
-        c.add(Entry { name: settings::NAME.into(), id: settings::ID.into(), target: me });
+        let me = me().unwrap_or_default();
+        for o in own::ALL {
+            c.add(Entry { name: o.name.into(), id: o.id.into(), target: me.clone() });
+        }
         c.list.sort_by_key(|e| e.name.to_lowercase());
         c.index();
         Ok(c)
@@ -77,7 +79,7 @@ impl Catalog {
     fn index(&mut self) {
         for (i, e) in self.list.iter().enumerate() {
             self.by_id.entry(e.id.to_lowercase()).or_insert(i);
-            if e.target.ends_with(".exe") && e.id != settings::ID {
+            if e.target.ends_with(".exe") && own::by_id(&e.id).is_none() {
                 self.by_exe.entry(e.target.clone()).or_insert(i);
             }
         }
@@ -94,8 +96,8 @@ impl Catalog {
             return Some(e.clone());
         }
         let exe = exe?;
-        if own().is_some_and(|o| o == exe.to_lowercase()) {
-            return self.by_id(settings::ID).cloned(); // the only window of ours that counts as an app
+        if me().is_some_and(|m| m == exe.to_lowercase()) {
+            return self.by_id(own::of(h)?.id).cloned(); // only these windows of ours count as apps
         }
         if let Some(&i) = self.by_exe.get(&exe.to_lowercase()) {
             return Some(self.list[i].clone());
@@ -106,7 +108,7 @@ impl Catalog {
 }
 
 /// The path of this program, in lower case.
-fn own() -> Option<String> {
+fn me() -> Option<String> {
     std::env::current_exe().ok().map(|p| p.to_string_lossy().to_lowercase())
 }
 
@@ -191,7 +193,7 @@ pub fn activate_now(h: HWND) {
 }
 
 pub fn minimise(h: HWND) {
-    if crate::settings::is(h) {
+    if own::of(h).is_some() {
         let _ = unsafe { PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0)) };
     } else {
         minimise_now(h)
@@ -206,8 +208,8 @@ pub fn minimise_now(h: HWND) {
 
 /// Opens an app by its id, or a file, folder, settings page or web address.
 pub fn open(what: &str) {
-    if what == settings::ID {
-        return settings::open(0);
+    if let Some(o) = own::by_id(what) {
+        return o.open(0);
     }
     let path = if what.contains('!') || (!what.contains(':') && !what.contains('\\')) || what.starts_with('{') {
         format!("shell:AppsFolder\\{what}")

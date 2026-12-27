@@ -3,7 +3,7 @@ use crate::{
     app::app,
     apps::{self, Pixels},
     gfx::*,
-    settings,
+    own,
     signs::{self, Sign, sign},
     sys,
 };
@@ -170,7 +170,7 @@ impl Icons {
         }
         let t = tiles.entry(id.into()).or_default();
         t.size = px;
-        if id.is_empty() || id == APPS || id == settings::ID || id == BIN && app().cfg().b("dock.icon_plates", true) {
+        if id.is_empty() || id == APPS || own::by_id(id).is_some() || id == BIN && app().cfg().b("dock.icon_plates", true) {
             t.pic = self.draw(px, id, None).ok();
         } else {
             let _ = loader().send((self.owner.0 as isize, id.into(), px));
@@ -229,11 +229,25 @@ impl Icons {
                 }
                 return edge(rt, s, light);
             }
-            if id == settings::ID {
+            if id == own::SETTINGS.id {
                 rt.FillGeometry(&shape, &vertical(rt, s, [0.72, 0.73, 0.76], [0.45, 0.46, 0.50])?, None);
                 let all = |d: f32| rect(0.0, d, s, s + d);
                 sign(rt, Sign::Gear, all(s * 0.02), s * 0.66, &brush(rt, rgba(0.0, 0.0, 0.0, 0.22))?)?;
                 sign(rt, Sign::Gear, all(0.0), s * 0.66, &brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?)?;
+                return edge(rt, s, light);
+            }
+            if id == own::ACTIVITY.id {
+                // A dark screen with a pulse on it.
+                rt.FillGeometry(&shape, &vertical(rt, s, [0.24, 0.25, 0.28], [0.09, 0.09, 0.11])?, None);
+                let faint = brush(rt, rgba(1.0, 1.0, 1.0, 0.09))?;
+                for i in 1..5 {
+                    let y = s * 0.2 * i as f32;
+                    rt.DrawLine(Vector2 { X: s * 0.1, Y: y }, Vector2 { X: s * 0.9, Y: y }, &faint, s * 0.012, None);
+                }
+                let p = |x: f32, y: f32| signs::To::Line(x, y);
+                let pulse = signs::path(rt, (0.12, 0.54), &[p(0.30, 0.54), p(0.37, 0.43), p(0.45, 0.76), p(0.57, 0.22), p(0.66, 0.62), p(0.71, 0.54), p(0.88, 0.54)], false, |x, y| Vector2 { X: x * s, Y: y * s })?;
+                rt.DrawGeometry(&pulse, &brush(rt, rgba(0.30, 0.86, 0.40, 0.25))?, s * 0.11, None);
+                rt.DrawGeometry(&pulse, &brush(rt, rgba(0.36, 0.92, 0.46, 1.0))?, s * 0.05, None);
                 return edge(rt, s, light);
             }
             let Some(p) = art else {

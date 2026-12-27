@@ -1,13 +1,12 @@
-//! The settings window. It is a program of its own ("mac-shell settings"): closed it costs nothing, and for the dock and
-//! Alt+Tab it is an app like any other. It changes the same text file that can be edited by hand.
+//! The settings window, a program of its own (see own.rs). It changes the same text file that can be edited by hand.
 use crate::{
-    app::{App, app},
+    app::app,
     apps,
     cfg::{self, Cfg},
     gfx::*,
-    glass::{Compose, Glass},
     lock,
-    menu::{At, Item, Menu},
+    menu::{At, Item},
+    own::{self, CORNER, Frame, Inside, SETTINGS},
     signs::{Sign, sign},
     walls::{self, Shots},
     win::*,
@@ -24,17 +23,13 @@ use windows::{
             Direct2D::{Common::*, *},
             Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
         },
-        System::{DataExchange::COPYDATASTRUCT, Ole::OleInitialize},
-        UI::{Controls::WM_MOUSELEAVE, HiDpi::GetDpiForSystem, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+        System::DataExchange::COPYDATASTRUCT,
+        UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
     core::*,
 };
 use windows_numerics::Vector2;
 
-/// How the dock and the list of apps know this window.
-pub const ID: &str = "mac-shell:settings";
-pub const NAME: &str = "Desktop Settings";
-pub const TITLE: PCWSTR = w!("Desktop Settings");
 const WALLPAPER: usize = 1;
 pub const DOCK: usize = 2;
 pub const ISLAND: usize = 4;
@@ -241,7 +236,6 @@ const TOP: f32 = 52.0;
 const BETWEEN: f32 = 12.0;
 const TRACK: f32 = 224.0;
 const KNOB: f32 = 22.0;
-const CORNER: f32 = 22.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Zone {
@@ -336,45 +330,7 @@ fn written(v: &str) -> String {
 
 /// Opens the window at one of its pages, or brings it to the front.
 pub fn open(page: usize) {
-    if already(page) {
-        return;
-    }
-    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-    if let Ok(e) = std::env::current_exe() {
-        let _ = std::process::Command::new(e).args(["settings", &page.to_string()]).spawn();
-    }
-}
-
-/// Brings the window to the front if it is open.
-fn already(page: usize) -> bool {
-    let Ok(h) = (unsafe { FindWindowW(w!("MacShellWindow"), TITLE) }) else { return false };
-    let _ = unsafe { PostMessageW(Some(h), crate::COMMAND, WPARAM(1), LPARAM(page as isize)) };
-    if !hand(26, h) {
-        apps::activate(h);
-    }
-    true
-}
-
-/// Lets the desktop bring this window to the front (26) or minimise it (27), because the dock and its animation are there.
-fn hand(what: usize, h: HWND) -> bool {
-    unsafe {
-        let _ = AllowSetForegroundWindow(ASFW_ANY);
-        FindWindowW(w!("MacShellWindow"), crate::MAIN).is_ok_and(|m| PostMessageW(Some(m), crate::COMMAND, WPARAM(what), LPARAM(h.0 as isize)).is_ok())
-    }
-}
-
-/// Is this our settings window? It wants to be asked before it is minimised.
-pub fn is(h: HWND) -> bool {
-    unsafe { FindWindowW(w!("MacShellWindow"), TITLE) }.is_ok_and(|s| s == h)
-}
-
-/// Closes the window, when the desktop is quit.
-pub fn close() {
-    unsafe {
-        if let Ok(h) = FindWindowW(w!("MacShellWindow"), TITLE) {
-            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
-        }
-    }
+    SETTINGS.open(page);
 }
 
 /// Tells the desktop about a value that is being tried out ("dock.size=44"), or with "" that the file has changed.
@@ -419,17 +375,13 @@ pub fn heard(l: LPARAM) {
 }
 
 struct Settings {
-    hwnd: HWND,
-    glass: Glass,
-    surf: Surface,
+    frame: Frame,
     page: Cell<usize>,
     hover: Cell<Option<Zone>>,
     pressed: Cell<Option<Zone>>,
     mouse: Cell<isize>, // where it was last
     focus: Cell<Option<Zone>>,
     tried: Cell<Option<(usize, f32)>>, // a slider that is being moved: its row and value
-    active: Cell<bool>,
-    solid: Cell<bool>, // the list is drawn without glass, on its way into the dock and back
     shots: Shots,
     walls: RefCell<Vec<PathBuf>>, // read when that page is first shown
     wall: RefCell<PathBuf>,       // the one on the desktop
@@ -437,15 +389,6 @@ struct Settings {
 }
 
 impl Settings {
-    /// The glass is a window of its own and stays behind, so the picture for the animation has a solid list.
-    fn minimise(&self) {
-        self.solid.set(true);
-        let _ = self.render();
-        if !hand(27, self.hwnd) {
-            let _ = unsafe { ShowWindow(self.hwnd, SW_MINIMIZE) };
-        }
-    }
-
     fn zones(&self) -> Vec<(Zone, D2D_RECT_F)> {
         let c = app().cfg();
         let mut v = vec![(Zone::Close, rect(13.0, 13.0, 31.0, 31.0)), (Zone::Mini, rect(33.0, 13.0, 51.0, 31.0))];
@@ -498,7 +441,7 @@ impl Settings {
     }
 
     fn show(&self) -> Result<()> {
-        app().tint(&self.glass)?;
+        app().tint(&self.frame.glass)?;
         self.render()
     }
 
@@ -559,12 +502,12 @@ impl Settings {
     fn run(self: &Rc<Self>, z: Zone) {
         match z {
             Zone::Close => unsafe { PostQuitMessage(0) },
-            Zone::Mini => self.minimise(),
+            Zone::Mini => own::minimise(&**self),
             Zone::Page(i) => self.turn(i),
             Zone::File => apps::run("notepad.exe", &format!("\"{}\"", cfg::file().display())),
             Zone::Look(i) => self.save("look.theme", LOOKS[i].0),
             Zone::Add => {
-                if let Some(p) = walls::ask(self.hwnd) {
+                if let Some(p) = walls::ask(self.frame.hwnd) {
                     walls::remember(&p);
                     self.find_walls();
                     self.first.set(0);
@@ -596,19 +539,13 @@ impl Settings {
                         if !all.iter().any(|a| a.0 == now) {
                             list.push(Item::new(&now, || ()).check(true)); // written by hand
                         }
-                        let (s, p) = (app().scale, self.corner());
+                        let (s, p) = (app().scale, self.frame.corner());
                         let _ = app().menu().show(At::Below(p.0 + ((r.right - 196.0) * s) as i32, p.1 + ((r.bottom - 6.0) * s) as i32), list);
                     }
                     _ => {}
                 }
             }
         }
-    }
-
-    fn corner(&self) -> (i32, i32) {
-        let mut r = RECT::default();
-        let _ = unsafe { GetWindowRect(self.hwnd, &mut r) };
-        (r.left, r.top)
     }
 
     fn key(self: &Rc<Self>, k: VIRTUAL_KEY) -> bool {
@@ -650,12 +587,11 @@ impl Settings {
         let (s, light, c) = (a.scale, a.light(), a.cfg());
         let big = |r: D2D_RECT_F| rect(r.left * s, r.top * s, r.right * s, r.bottom * s);
         let round = |r: D2D_RECT_F, k: f32| D2D1_ROUNDED_RECT { rect: big(r), radiusX: k * s, radiusY: k * s };
-        let dot = |x: f32, y: f32, r: f32| D2D1_ELLIPSE { point: Vector2 { X: x * s, Y: y * s }, radiusX: r * s, radiusY: r * s };
         let page = self.page.get();
         let (list, boxes) = rows(page);
         let zones = self.zones();
         let hot = |z: Zone| self.hover.get() == Some(z) || self.pressed.get() == Some(z);
-        self.surf.draw(|rt| unsafe {
+        self.frame.surf().draw(|rt| unsafe {
             let ink = brush(rt, a.ink(1.0))?;
             let soft = brush(rt, a.ink(0.55))?;
             let faint = brush(rt, a.ink(0.045))?;
@@ -668,7 +604,7 @@ impl Settings {
             let font = |n: f32, w: i32| a.gfx.font_cut(n * s, w);
             let (name, small) = (font(13.0, 400)?, font(11.0, 400)?);
             // the page is solid, the list at the side is glass
-            let (all, thick) = (rect(0.0, 0.0, W, H), if self.solid.get() { 1.0 } else { 0.45 });
+            let (all, thick) = (rect(0.0, 0.0, W, H), if self.frame.solid.get() { 1.0 } else { 0.45 });
             rt.PushAxisAlignedClip(&big(rect(SIDE, 0.0, W, H)), D2D1_ANTIALIAS_MODE_ALIASED);
             rt.FillRoundedRectangle(&round(all, CORNER), &brush(rt, if light { rgba(0.975, 0.975, 0.985, 1.0) } else { rgba(0.118, 0.118, 0.128, 1.0) })?);
             rt.PopAxisAlignedClip();
@@ -677,35 +613,14 @@ impl Settings {
             rt.PopAxisAlignedClip();
             rt.FillRectangle(&big(rect(SIDE - 0.4, 0.0, SIDE + 0.4, H)), &line);
             panel_edge(rt, W * s, H * s, CORNER * s, light)?;
-            // the three buttons of a window, grey while another window is in front
-            let over = matches!(self.hover.get(), Some(Zone::Close | Zone::Mini));
-            for (i, col) in [[1.0, 0.37, 0.34], [1.0, 0.74, 0.18]].into_iter().enumerate() {
-                let x = 22.0 + 20.0 * i as f32;
-                if self.active.get() || over {
-                    rt.FillEllipse(&dot(x, 22.0, 6.5), &brush(rt, rgba(col[0], col[1], col[2], 1.0))?);
-                    rt.DrawEllipse(&dot(x, 22.0, 6.2), &dark(0.14)?, 0.7 * s, None);
-                } else {
-                    rt.FillEllipse(&dot(x, 22.0, 6.5), &off);
-                }
-                if over {
-                    let p = |dx: f32, dy: f32| Vector2 { X: (x + dx) * s, Y: (22.0 + dy) * s };
-                    let b = dark(0.55)?;
-                    if i == 0 {
-                        rt.DrawLine(p(-2.4, -2.4), p(2.4, 2.4), &b, 1.2 * s, None);
-                        rt.DrawLine(p(2.4, -2.4), p(-2.4, 2.4), &b, 1.2 * s, None);
-                    } else {
-                        rt.DrawLine(p(-3.2, 0.0), p(3.2, 0.0), &b, 1.3 * s, None);
-                    }
-                }
-            }
-            rt.FillEllipse(&dot(62.0, 22.0, 6.5), &off);
+            own::lights(rt, s, light, self.frame.active.get(), matches!(self.hover.get(), Some(Zone::Close | Zone::Mini)), false)?;
             // the list of pages
             for (z, r) in &zones {
                 match z {
                     Zone::Page(i) => {
                         let (p, here) = (&PAGES[*i], *i == page);
                         if here {
-                            rt.FillRoundedRectangle(&round(*r, 9.0), if self.active.get() { &accent } else { &off });
+                            rt.FillRoundedRectangle(&round(*r, 9.0), if self.frame.active.get() { &accent } else { &off });
                         } else if hot(*z) {
                             rt.FillRoundedRectangle(&round(*r, 9.0), &warm);
                         }
@@ -715,7 +630,7 @@ impl Settings {
                         rt.FillRoundedRectangle(&round(t, 5.6), &brush(rt, rgba(k[0], k[1], k[2], 1.0))?);
                         rt.DrawRoundedRectangle(&round(rect(t.left + 0.4, t.top + 0.4, t.right - 0.4, t.bottom - 0.4), 5.2), &brush(rt, rgba(1.0, 1.0, 1.0, 0.22))?, 0.8 * s, None);
                         sign(rt, p.sign, big(t), 13.0 * s, &white)?;
-                        text(rt, &name, p.name, big(rect(r.left + 37.0, r.top, r.right - 6.0, r.bottom)), if here && self.active.get() { &white } else { &ink }, Align::Left);
+                        text(rt, &name, p.name, big(rect(r.left + 37.0, r.top, r.right - 6.0, r.bottom)), if here && self.frame.active.get() { &white } else { &ink }, Align::Left);
                     }
                     Zone::File => {
                         if hot(*z) {
@@ -848,14 +763,13 @@ impl Settings {
             }
             Ok(())
         })?;
-        let (x, y) = self.corner();
-        self.surf.present(x, y, 255)
+        self.frame.present()
     }
 
     /// The page, the settings on it and where everything is on the screen, for the tests.
     fn describe(&self) -> String {
-        let (s, c, p) = (app().scale, app().cfg(), self.corner());
-        let mut t = format!("page={} active={} focus={:?}\n", PAGES[self.page.get()].name, self.active.get(), self.focus.get());
+        let (s, c, p) = (app().scale, app().cfg(), self.frame.corner());
+        let mut t = format!("page={} active={} focus={:?}\n", PAGES[self.page.get()].name, self.frame.active.get(), self.focus.get());
         let list = rows(self.page.get()).0;
         for (z, r) in self.zones() {
             let what = match z {
@@ -921,49 +835,33 @@ fn small_screen(rt: &ID2D1RenderTarget, t: &D2D_RECT_F, s: f32, which: usize) ->
 }
 
 /// Handles the messages, with a handle on the window that its menu entries can keep.
+impl Inside for Settings {
+    fn frame(&self) -> &Frame {
+        &self.frame
+    }
+    fn render(&self) -> Result<()> {
+        Settings::render(self)
+    }
+    fn grip(&self, x: f32, y: f32) -> bool {
+        self.zone_at(x, y).is_none() && (y < TOP - 6.0 || x < SIDE)
+    }
+    fn front(&self) {
+        self.read();
+    }
+}
+
 struct Shell(Rc<Settings>);
 
 impl Win for Shell {
     fn msg(&self, h: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         let me = &self.0;
+        if let Some(r) = own::msg(&**me, h, m, w, l) {
+            return r;
+        }
         let s = app().scale;
         let spot = |l: LPARAM| (lo(l) as f32 / s, hi(l) as f32 / s);
         unsafe {
             match m {
-                WM_NCHITTEST => {
-                    let p = me.corner();
-                    let (x, y) = ((lo(l) - p.0) as f32 / s, (hi(l) - p.1) as f32 / s);
-                    // Free space at the top and in the list moves the window.
-                    let grip = me.zone_at(x, y).is_none() && (y < TOP - 6.0 || x < SIDE);
-                    return Some(LRESULT(if grip { HTCAPTION } else { HTCLIENT } as isize));
-                }
-                WM_WINDOWPOSCHANGED => {
-                    let p = me.corner();
-                    if !IsIconic(h).as_bool() {
-                        let _ = me.glass.go(p.0, p.1);
-                    }
-                    return None;
-                }
-                WM_SYSCOMMAND if w.0 as u32 & 0xfff0 == SC_MINIMIZE => me.minimise(),
-                WM_SIZE => {
-                    me.glass.show(w.0 as u32 != SIZE_MINIMIZED);
-                    if w.0 as u32 != SIZE_MINIMIZED {
-                        me.solid.set(false);
-                        let _ = me.render();
-                    }
-                    return None;
-                }
-                WM_ACTIVATE => {
-                    let now = w.0 & 0xffff != 0;
-                    if now {
-                        let _ = SetWindowPos(me.glass.hwnd, Some(h), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-                    }
-                    // Our own list of choices does not count as another window.
-                    if (now || HWND(l.0 as *mut _) != app().menu().hwnd) && me.active.replace(now) != now {
-                        if now { me.read() } else { drop(me.render()) }
-                    }
-                    return None;
-                }
                 // Windows also tells about a mouse that rests, after windows around it changed. That must not end the use of the keys.
                 WM_MOUSEMOVE if w.0 & 1 == 0 && me.mouse.replace(l.0) == l.0 => {}
                 WM_MOUSEMOVE => {
@@ -1033,86 +931,29 @@ impl Win for Shell {
 
 /// The whole program behind "mac-shell settings".
 pub fn run(page: usize) -> Result<()> {
-    if already(page) {
+    if SETTINGS.already(page) {
         return Ok(());
     }
-    unsafe {
-        OleInitialize(None)?;
-        let compose = Compose::new()?;
-        let gfx = Gfx::new()?;
-        let scale = GetDpiForSystem() as f32 / 96.0;
-        let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-        let glass = Glass::new(&compose)?;
-        let _ = SetWindowPos(glass.hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        let (w, h) = ((W * scale).ceil() as i32, (H * scale).ceil() as i32);
-        let (x, y) = ((sw - w) / 2, ((sh - h) as f32 * 0.42) as i32);
-        // The glass owns the window, so the two always stay together, the window in front.
-        let hwnd = create_app(TITLE, glass.hwnd, x, y)?;
-        let a = app_install(gfx, compose, scale, sw, sh, hwnd);
-        a.gfx.use_font(&a.cfg().s("look.font", "Inter"));
-        let _ = a.menu.set(Menu::new(&a.compose)?);
-        glass.place(x, y, w, h, CORNER * scale)?;
-        let surf = Surface::new(&a.gfx, hwnd, w, h)?;
-        let me = Rc::new(Settings {
-            hwnd,
-            glass,
-            surf,
-            page: Cell::new(page.min(PAGES.len() - 1)),
-            hover: Default::default(),
-            pressed: Default::default(),
-            focus: Default::default(),
-            tried: Default::default(),
-            active: Cell::new(true),
-            solid: Default::default(),
-            mouse: Cell::new(-1),
-            shots: Shots::new(hwnd),
-            walls: Default::default(),
-            wall: Default::default(),
-            first: Default::default(),
-        });
-        me.find_walls();
-        me.show()?;
-        attach(hwnd, Rc::new(Shell(me.clone())));
-        me.glass.show(true);
-        let _ = ShowWindow(hwnd, SW_SHOW);
-        let _ = SetForegroundWindow(hwnd);
-        let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-        me.rest();
-        std::process::exit(0)
-    }
-}
-
-/// The shared state with only what this window needs.
-fn app_install(gfx: Gfx, compose: Compose, scale: f32, sw: i32, sh: i32, main: HWND) -> &'static App {
-    crate::app::install(App {
-        gfx,
-        compose,
-        cfg: RefCell::new(Rc::new(Cfg::load())),
-        scale,
-        sw,
-        sh,
-        main,
-        active: Default::default(),
-        catalog: Default::default(),
-        cpu: Default::default(),
-        sliding: Default::default(),
-        trying: Default::default(),
-        look: Default::default(),
-        power_drops: Default::default(),
-        menu: Default::default(),
-        bar: Default::default(),
-        dock: Default::default(),
-        search: Default::default(),
-        control: Default::default(),
-        center: Default::default(),
-        ask: Default::default(),
-        island: Default::default(),
-        genie: Default::default(),
-    })
+    let frame = Frame::new(&SETTINGS, W, H, None)?;
+    let me = Rc::new(Settings {
+        shots: Shots::new(frame.hwnd),
+        frame,
+        page: Cell::new(page.min(PAGES.len() - 1)),
+        hover: Default::default(),
+        pressed: Default::default(),
+        focus: Default::default(),
+        tried: Default::default(),
+        mouse: Cell::new(-1),
+        walls: Default::default(),
+        wall: Default::default(),
+        first: Default::default(),
+    });
+    me.find_walls();
+    me.show()?;
+    attach(me.frame.hwnd, Rc::new(Shell(me.clone())));
+    me.frame.run();
+    me.rest();
+    std::process::exit(0)
 }
 
 #[cfg(test)]
