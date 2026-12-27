@@ -44,6 +44,7 @@ use std::{
 use windows::{
     Win32::{
         Foundation::*,
+        Security::{Authorization::ConvertSidToStringSidW, LookupAccountNameW, PSID, SECURITY_MAX_SID_SIZE, SID_NAME_USE},
         System::{
             Com::*,
             LibraryLoader::*,
@@ -123,16 +124,41 @@ pub fn frozen() -> ! {
     std::process::abort()
 }
 
-/// Whether somebody is signed in behind this sign-in screen. Windows says "sign in" for unlocking too, so it does not tell us.
-pub fn someone_is_signed_in() -> bool {
+/// What Windows knows about the session behind this sign-in screen.
+fn session(what: WTS_INFO_CLASS) -> String {
     unsafe {
         let (mut p, mut n) = (PWSTR::null(), 0);
-        if WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSUserName, &mut p, &mut n).is_err() || p.is_null() {
-            return false;
+        if WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, what, &mut p, &mut n).is_err() || p.is_null() {
+            return String::new();
         }
-        let yes = *p.0 != 0;
+        let s = p.to_string().unwrap_or_default();
         WTSFreeMemory(p.0.cast());
-        yes
+        s
+    }
+}
+
+/// Whether somebody is signed in behind this sign-in screen. Windows says "sign in" for unlocking too, so it does not tell us.
+pub fn someone_is_signed_in() -> bool {
+    !session(WTSUserName).is_empty()
+}
+
+/// The id of who is signed in, such as S-1-5-21-... A PC can have several accounts, and only this one can unlock.
+pub fn who_is_signed_in() -> Option<String> {
+    let (name, domain) = (session(WTSUserName), session(WTSDomainName));
+    if name.is_empty() {
+        return None;
+    }
+    let full = win::wide(&if domain.is_empty() { name } else { format!("{domain}\\{name}") });
+    unsafe {
+        let (mut sid, mut n) = ([0u8; SECURITY_MAX_SID_SIZE as usize], SECURITY_MAX_SID_SIZE);
+        let (mut place, mut m, mut kind) = ([0u16; 256], 256, SID_NAME_USE::default());
+        let sid = PSID(sid.as_mut_ptr().cast());
+        LookupAccountNameW(None, PCWSTR(full.as_ptr()), Some(sid), &mut n, Some(PWSTR(place.as_mut_ptr())), &mut m, &mut kind).ok()?;
+        let mut p = PWSTR::null();
+        ConvertSidToStringSidW(sid, &mut p).ok()?;
+        let s = p.to_string().ok();
+        LocalFree(Some(HLOCAL(p.0.cast())));
+        s
     }
 }
 

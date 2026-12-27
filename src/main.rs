@@ -36,11 +36,17 @@ const DLL: &str = "mac_signin.dll";
 const EXE: &str = "signin.exe";
 /// The font may be passed on together with this.
 const LICENSE: &str = "Inter-LICENSE.txt";
-/// What the setting for Windows' clock picture was before: a number, or "none".
+/// What the setting for Windows' clock picture was before: a number, or "none". The same for the language bar.
 const BEFORE: &str = "straight.txt";
+const BAR_BEFORE: &str = "language-bar.txt";
 const PROVIDERS: &str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\Credential Providers";
 const APPS: &str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\mac-signin";
-const POLICY: (&str, &str) = ("SOFTWARE\\Policies\\Microsoft\\Windows\\Personalization", "NoLockScreen");
+const POLICY: (HKEY, &str, &str) = (HKEY_LOCAL_MACHINE, "SOFTWARE\\Policies\\Microsoft\\Windows\\Personalization", "NoLockScreen");
+/// With more than one keyboard layout and the old language bar, Windows puts that bar over the sign-in screen, "EN English"
+/// at the top. This is the setting "Hidden" from its own menu, for the account that the sign-in screen runs with. The
+/// bar of whoever signs in has a setting of its own, and that stays as it is.
+const BAR: (HKEY, &str, &str) = (HKEY_USERS, ".DEFAULT\\Software\\Microsoft\\CTF\\LangBar", "ShowStatus");
+const HIDDEN: u32 = 3;
 
 /// Also the exit code, because the part with administrator rights is a process of its own and has no window.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,7 +71,7 @@ impl Fail {
             Files => "The files could not be written. The page is off.",
             Registry => "Windows did not take the setting.",
             Absent => "The page is not installed.",
-            RealPc => "This is a real PC, and the page was only tested in a virtual machine. Add --on-this-pc if you want it anyway.",
+            RealPc => "This is a real PC, and the page was mostly tested in a virtual machine. Add --on-this-pc if you want it anyway.",
             Usage => USAGE,
         }
     }
@@ -111,7 +117,7 @@ fn link() -> std::result::Result<PathBuf, Fail> {
     Ok(known(&FOLDERID_CommonPrograms)?.join(format!("{TITLE}.lnk")))
 }
 
-// The registry, always the part for the whole PC.
+// The registry: the part for the whole PC, and one value of the sign-in screen's own part.
 
 fn there(key: &str) -> bool {
     unsafe {
@@ -123,18 +129,18 @@ fn there(key: &str) -> bool {
         yes
     }
 }
-fn set(key: &str, name: &str, kind: REG_VALUE_TYPE, data: &[u8]) -> Did {
-    unsafe { RegSetKeyValueW(HKEY_LOCAL_MACHINE, PCWSTR(wide(key).as_ptr()), PCWSTR(wide(name).as_ptr()), kind.0, Some(data.as_ptr().cast()), data.len() as u32) }.ok().map_err(|_| Registry)
+fn set(root: HKEY, key: &str, name: &str, kind: REG_VALUE_TYPE, data: &[u8]) -> Did {
+    unsafe { RegSetKeyValueW(root, PCWSTR(wide(key).as_ptr()), PCWSTR(wide(name).as_ptr()), kind.0, Some(data.as_ptr().cast()), data.len() as u32) }.ok().map_err(|_| Registry)
 }
 fn set_text(key: &str, name: &str, text: impl AsRef<OsStr>) -> Did {
-    set(key, name, REG_SZ, &wide(text).iter().flat_map(|c| c.to_le_bytes()).collect::<Vec<_>>())
+    set(HKEY_LOCAL_MACHINE, key, name, REG_SZ, &wide(text).iter().flat_map(|c| c.to_le_bytes()).collect::<Vec<_>>())
 }
 fn set_number(key: &str, name: &str, n: u32) -> Did {
-    set(key, name, REG_DWORD, &n.to_le_bytes())
+    set(HKEY_LOCAL_MACHINE, key, name, REG_DWORD, &n.to_le_bytes())
 }
-fn number(key: &str, name: &str) -> Option<u32> {
+fn number((root, key, name): (HKEY, &str, &str)) -> Option<u32> {
     let (mut v, mut n) = (0u32, 4);
-    unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, PCWSTR(wide(key).as_ptr()), PCWSTR(wide(name).as_ptr()), RRF_RT_REG_DWORD, None, Some((&raw mut v).cast()), Some(&mut n)) }.is_ok().then_some(v)
+    unsafe { RegGetValueW(root, PCWSTR(wide(key).as_ptr()), PCWSTR(wide(name).as_ptr()), RRF_RT_REG_DWORD, None, Some((&raw mut v).cast()), Some(&mut n)) }.is_ok().then_some(v)
 }
 /// Not being there is fine.
 fn gone(e: WIN32_ERROR) -> Did {
@@ -143,8 +149,8 @@ fn gone(e: WIN32_ERROR) -> Did {
 fn drop_key(key: &str) -> Did {
     gone(unsafe { RegDeleteTreeW(HKEY_LOCAL_MACHINE, PCWSTR(wide(key).as_ptr())) })
 }
-fn drop_value(key: &str, name: &str) -> Did {
-    gone(unsafe { RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, PCWSTR(wide(key).as_ptr()), PCWSTR(wide(name).as_ptr())) })
+fn drop_value((root, key, name): (HKEY, &str, &str)) -> Did {
+    gone(unsafe { RegDeleteKeyValueW(root, PCWSTR(wide(key).as_ptr()), PCWSTR(wide(name).as_ptr())) })
 }
 
 fn now() -> Now {
@@ -211,14 +217,23 @@ fn forget_crashes(home: &Path) -> Did {
     away(&home.join(SENDS))
 }
 
-/// Takes Windows' clock picture away, or gives back what was there before.
-fn straight(home: &Path, yes: bool) -> Did {
-    let Ok(before) = fs::read_to_string(home.join(BEFORE)) else { return Ok(()) };
-    match (yes, before.trim().parse()) {
-        (true, _) => set_number(POLICY.0, POLICY.1, 1),
-        (false, Ok(n)) => set_number(POLICY.0, POLICY.1, n),
-        (false, Err(_)) => drop_value(POLICY.0, POLICY.1),
+/// Writes down what a setting is now, once, so that it can be given back.
+fn note(home: &Path, file: &str, what: (HKEY, &str, &str)) -> Did {
+    let to = home.join(file);
+    if to.exists() { Ok(()) } else { put(&to, number(what).map_or("none".into(), |n| n.to_string()).as_bytes()) }
+}
+/// Gives a setting this number, or back what was there before. Nothing without a note about that.
+fn change(home: &Path, file: &str, (root, key, name): (HKEY, &str, &str), to: Option<u32>) -> Did {
+    let Ok(before) = fs::read_to_string(home.join(file)) else { return Ok(()) };
+    match to.or(before.trim().parse().ok()) {
+        Some(n) => set(root, key, name, REG_DWORD, &n.to_le_bytes()),
+        None => drop_value((root, key, name)),
     }
+}
+/// Takes Windows' clock picture and the language bar away, or gives both back.
+fn clear(home: &Path, yes: bool) -> Did {
+    change(home, BEFORE, POLICY, yes.then_some(1))?;
+    change(home, BAR_BEFORE, BAR, yes.then_some(HIDDEN))
 }
 
 fn shortcut(exe: &Path) -> Did {
@@ -246,13 +261,13 @@ fn on() -> Did {
     set_text(&c, "", TITLE)?;
     set_text(&format!("{c}\\InprocServer32"), "", home.join(DLL))?;
     set_text(&format!("{c}\\InprocServer32"), "ThreadingModel", "Apartment")?;
-    straight(&home, true)?;
+    clear(&home, true)?;
     set_text(&provider(), "", TITLE)
 }
 
 fn off() -> Did {
     drop_key(&provider())?; // first, so Windows does not ask us again whatever comes after
-    straight(&home()?, false)?;
+    clear(&home()?, false)?;
     drop_key(&class())
 }
 
@@ -271,11 +286,8 @@ fn install(args: &[String]) -> Did {
     }
     put(&home.join(EXE), &program)?;
     put(&home.join(MODE), if has("password") { b"password" } else { b"pin" })?;
-    if !has("--straight") {
-        away(&home.join(BEFORE))?;
-    } else if !home.join(BEFORE).exists() {
-        put(&home.join(BEFORE), number(POLICY.0, POLICY.1).map_or("none".into(), |n| n.to_string()).as_bytes())?;
-    }
+    note(&home, BAR_BEFORE, BAR)?;
+    if has("--straight") { note(&home, BEFORE, POLICY)? } else { away(&home.join(BEFORE))? }
     let exe = home.join(EXE);
     shortcut(&exe)?;
     set_text(APPS, "DisplayName", TITLE)?;

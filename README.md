@@ -3,8 +3,9 @@
 A page for unlocking Windows 11 that looks like the lock screen of a Mac, with the wallpaper, a glass clock, your
 picture, your name and a field for the PIN or the password.
 
-It is a Windows "credential provider", which means it runs inside Windows' own sign-in screen. So far it was only tested
-in a virtual machine, and `signin.exe install` refuses to run anywhere else without `--on-this-pc`.
+It is a Windows "credential provider", which means it runs inside Windows' own sign-in screen. It is tested in a virtual
+machine, and in use on one real PC since 26 December 2026, with a Microsoft account and a PIN kept in the PC's security
+chip. `signin.exe install` refuses to run outside of the virtual machine without `--on-this-pc`.
 
 ## Putting it in, switching it off, taking it out
 
@@ -21,9 +22,14 @@ straight to the page. After installing there is also "Mac sign-in" in the Start 
 and in Settings > Apps, which removes it.
 
 What it changes: the folder `C:\Program Files\mac-signin`, the two registry keys of a credential provider, the Start menu
-entry, the entry in Settings > Apps, and with `--straight` the policy `NoLockScreen`. `off` takes back the registry keys
-and the policy, `remove` takes back everything. A file that is in use goes to `C:\Windows\Temp` and is deleted when the
+entry, the entry in Settings > Apps, `ShowStatus` in `HKEY_USERS\.DEFAULT\Software\Microsoft\CTF\LangBar`, and with
+`--straight` the policy `NoLockScreen`. `off` takes back the registry keys, the policy and `ShowStatus`, `remove` takes
+back everything. A file that is in use goes to `C:\Windows\Temp` and is deleted when the
 PC restarts.
+
+`ShowStatus` hides Windows' old language bar ("EN English ...") on the sign-in screen. Windows shows it there when there
+is more than one keyboard layout and the old bar is chosen, whatever you have set for your own desktop. Changing the
+layout with Windows+Space still works.
 
 ## When you cannot get in
 
@@ -38,6 +44,7 @@ PC restarts.
 ## How it works
 
 - The page is only for unlocking. When nobody is signed in yet, such as after a start of the PC, it does nothing.
+- With several accounts it is for the one that is signed in. Esc leads to the others.
 - A password goes straight to Windows. A PIN goes to Windows' own PIN part, which checks it. What is typed is never
   written down, not even its length, and is wiped from memory right after.
 - Windows' own ways to sign in stay. After Esc Windows shows the one that was used last.
@@ -59,7 +66,10 @@ One part is not documented by Microsoft: the PIN part only works with a kind of 
 - `vm/more.sh`: a long wait, another screen size, signing out, a restart.
 - `vm/lockedout.sh`: the power button while the page is frozen, then off through the Start menu.
 
-Not tested: a Microsoft account, a PIN kept in the PC's security chip (TPM), another screen plugged in while locked,
+- `vm/accounts.sh`: two accounts, and the page is for the one that is signed in.
+- `vm/bar.sh`: the language bar goes and comes back. `vm/bar.ps1` makes the VM show one first.
+
+Not tested: another screen plugged in while locked,
 face or fingerprint, and an update of Windows.
 
 ## Measured on 26 December 2026

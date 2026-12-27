@@ -1,5 +1,5 @@
 //! What Windows talks to: one way to sign in for the user who is already signed in.
-use crate::{log, may_try, mode, names::{CLSID, PIN}, overlay, short_log, someone_is_signed_in, user::User};
+use crate::{log, may_try, mode, names::{CLSID, PIN}, overlay, short_log, someone_is_signed_in, user::User, who_is_signed_in};
 use std::{
     cell::RefCell,
     ffi::c_void,
@@ -159,6 +159,12 @@ impl ICredentialProvider_Impl for Provider_Impl {
                     let (mut n, mut first, mut now) = (0, 0, BOOL(0));
                     let r = i.provider.GetCredentialCount(&mut n, &mut first, &mut now);
                     self.did(&format!("  it has {n}"), r)?;
+                    // One for each account with a PIN. Without the right one there is nothing for us to do.
+                    let all: Vec<_> = (0..n).filter_map(|k| i.provider.GetCredentialAt(k).ok()).collect();
+                    let whose = |c: &ICredentialProviderCredential| c.cast::<ICredentialProviderCredential2>().and_then(|c| c.GetUserSid()).map(|p| take(p)).ok();
+                    let mine = all.iter().position(|c| whose(c).is_some_and(|w| w == sid));
+                    log(format!("  the one of this account: {mine:?}"));
+                    let theirs = all.into_iter().nth(mine.ok_or(E_UNEXPECTED)?).ok_or(E_UNEXPECTED)?;
                     for f in 0..i.provider.GetFieldDescriptorCount()? {
                         let d = i.provider.GetFieldDescriptorAt(f)?;
                         let (kind, label) = ((*d).cpft, take((*d).pszLabel));
@@ -169,7 +175,7 @@ impl ICredentialProvider_Impl for Provider_Impl {
                         }
                         CoTaskMemFree(Some(d.cast()));
                     }
-                    inner = Some((self.did("  its way to sign in", i.provider.GetCredentialAt(0))?, i.field));
+                    inner = Some((theirs, i.field));
                 }
             }
             let c: ICredentialProviderCredential2 = Card { sid, name, shown, unlock: s.unlock, inner, listener: Default::default() }.into();
@@ -188,10 +194,12 @@ impl ICredentialProviderSetUserArray_Impl for Provider_Impl {
             let _ = self.did("  its users", r);
         }
         unsafe {
-            log(format!("users: {}", users.GetCount()?));
-            if users.GetCount()? > 0 {
-                let u = users.GetAt(0)?;
-                let (sid, name) = (take(u.GetSid()?), take(u.GetStringValue(&NAME)?));
+            let mine = who_is_signed_in();
+            let at = (0..users.GetCount()?).find(|i| users.GetAt(*i).and_then(|u| u.GetSid()).map(|p| take(p)).ok() == mine && mine.is_some());
+            log(format!("accounts: {}, the one that is signed in: {at:?}", users.GetCount()?));
+            if let (Some(at), Some(sid)) = (at, mine) {
+                let u = users.GetAt(at)?;
+                let name = take(u.GetStringValue(&NAME)?);
                 let shown = u.GetStringValue(&SHOWN).map(|p| take(p)).ok().filter(|n| !n.trim().is_empty());
                 let shown = shown.unwrap_or_else(|| name.rsplit('\\').next().unwrap_or_default().into());
                 s.user = Some([sid, name, shown]);
