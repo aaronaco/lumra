@@ -250,6 +250,10 @@ impl Icons {
                 rt.DrawGeometry(&pulse, &brush(rt, rgba(0.36, 0.92, 0.46, 1.0))?, s * 0.05, None);
                 return edge(rt, s, light);
             }
+            if id == own::PREVIEW.id {
+                preview(rt, &shape, s)?;
+                return edge(rt, s, light);
+            }
             let Some(p) = art else {
                 rt.FillGeometry(&shape, &brush(rt, app().ink(0.12))?, None); // still loading
                 return Ok(());
@@ -283,6 +287,50 @@ impl Icons {
         }
         Ok(())
     }
+}
+
+/// The icon of Preview: a picture of hills, and a magnifying glass on it.
+fn preview(rt: &ID2D1RenderTarget, shape: &ID2D1PathGeometry, s: f32) -> Result<()> {
+    let at = |x: f32, y: f32| Vector2 { X: x * s, Y: y * s };
+    let solid = |c: [f32; 3], a: f32| brush(rt, rgba(c[0], c[1], c[2], a));
+    let disc = |x: f32, y: f32, r: f32| D2D1_ELLIPSE { point: at(x, y), radiusX: r * s, radiusY: r * s };
+    let stop = |p: f32, c: [f32; 3], a: f32| D2D1_GRADIENT_STOP { position: p, color: rgba(c[0], c[1], c[2], a) };
+    let over = |from: f32, to: f32, a: [f32; 3], b: [f32; 3]| gradient(rt, &[stop(0.0, a, 1.0), stop(1.0, b, 1.0)], (0.0, from * s), (0.0, to * s));
+    unsafe {
+        rt.FillGeometry(shape, &vertical(rt, s, [1.0, 1.0, 1.0], [0.88, 0.90, 0.94])?, None);
+        // the picture
+        let frame = |i: f32, d: f32| D2D1_ROUNDED_RECT { rect: rect((0.13 - i) * s, (0.17 - i + d) * s, (0.87 + i) * s, (0.75 + i + d) * s), radiusX: (0.07 + i) * s, radiusY: (0.07 + i) * s };
+        for (i, a) in [(0.022, 0.05), (0.012, 0.08), (0.004, 0.12)] {
+            rt.FillRoundedRectangle(&frame(i, 0.012), &solid([0.0; 3], a)?);
+        }
+        rt.FillRoundedRectangle(&frame(0.0, 0.0), &over(0.17, 0.75, [0.20, 0.56, 0.98], [0.72, 0.89, 1.0])?);
+        rt.FillEllipse(&disc(0.32, 0.33, 0.07), &solid([1.0, 0.86, 0.28], 1.0)?);
+        // The hills end where the picture does.
+        let clip = rt.GetFactory()?.CreateRoundedRectangleGeometry(&frame(0.0, 0.0))?;
+        let hill = |from: (f32, f32), to: [f32; 6], a: [f32; 3], b: [f32; 3]| -> Result<()> {
+            let g = signs::path(rt, (from.0, 0.80), &[signs::To::Line(from.0, from.1), signs::To::Curve(to), signs::To::Line(to[4], 0.80)], true, at)?;
+            let f = rt.GetFactory()?.CreatePathGeometry()?;
+            let k = f.Open()?;
+            g.CombineWithGeometry(&clip, D2D1_COMBINE_MODE_INTERSECT, None, 0.05, &k)?;
+            k.Close()?;
+            rt.FillGeometry(&f, &over(0.40, 0.75, a, b)?, None);
+            Ok(())
+        };
+        hill((0.30, 0.76), [0.50, 0.30, 0.66, 0.30, 0.95, 0.62], [0.24, 0.62, 0.52], [0.16, 0.50, 0.44])?;
+        hill((0.10, 0.56), [0.30, 0.44, 0.46, 0.66, 0.92, 0.72], [0.45, 0.80, 0.36], [0.26, 0.64, 0.30])?;
+        // the magnifying glass
+        let (x, y, r) = (0.60, 0.56, 0.19);
+        let ends = signs::round_ends(rt)?;
+        let grip = |d: f32, w: f32, b: &ID2D1Brush| rt.DrawLine(at(x + r * 0.78, y + r * 0.78 + d), at(0.845, 0.805 + d), b, w * s, &ends);
+        grip(0.014, 0.10, &solid([0.0; 3], 0.20)?.cast()?);
+        grip(0.0, 0.088, &over(0.66, 0.86, [0.42, 0.43, 0.47], [0.20, 0.20, 0.23])?.cast()?);
+        rt.FillEllipse(&disc(x, y, r), &solid([1.0; 3], 0.34)?);
+        rt.DrawEllipse(&disc(x, y + 0.012, r + 0.012), &solid([0.0; 3], 0.16)?, 0.05 * s, None);
+        rt.DrawEllipse(&disc(x, y, r), &over(y - r, y + r, [0.99, 0.99, 1.0], [0.72, 0.74, 0.79])?, 0.052 * s, None);
+        rt.DrawEllipse(&disc(x, y, r + 0.027), &solid([0.0; 3], 0.22)?, 0.006 * s, None);
+        rt.DrawEllipse(&disc(x, y, r - 0.027), &solid([0.0; 3], 0.20)?, 0.006 * s, None);
+    }
+    Ok(())
 }
 
 /// The outline of an icon in macOS 27: the corners take a quarter of the width and bend softly into the sides.
@@ -390,5 +438,28 @@ mod tests {
         assert_eq!((p.size, p.data.len()), (64, 64 * 64 * 4));
         assert_eq!(p.data[..4], [10, 20, 30, 40]);
         assert_eq!(shrink(p, 60).size, 64); // already small enough
+    }
+
+    /// With MAC_SHELL_ICONS set, the icon of Preview is written there as a picture (PPM), large and as in the dock.
+    #[test]
+    fn preview_has_an_icon() {
+        let g = Gfx::new().unwrap();
+        let pic = g
+            .sprite(700, 440, |rt| unsafe {
+                rt.Clear(Some(&rgba(0.30, 0.36, 0.48, 1.0)));
+                for (x, s) in [(20.0, 400.0), (440.0, 128.0), (590.0, 64.0), (660.0, 32.0)] {
+                    rt.SetTransform(&Matrix3x2::translation(x, 20.0));
+                    preview(rt, &squircle(rt, s, 0.5)?, s)?;
+                    edge(rt, s, true)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert!(pic.pixels().iter().filter(|p| **p >> 24 == 255).count() > 600 * 400);
+        if let Some(p) = std::env::var_os("MAC_SHELL_ICONS") {
+            let mut out = format!("P6 {} {} 255\n", pic.width() as i32 + 2, pic.height() as i32 + 2).into_bytes();
+            out.extend(pic.pixels().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
+            std::fs::write(p, out).unwrap();
+        }
     }
 }
