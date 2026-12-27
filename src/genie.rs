@@ -2,7 +2,12 @@
 //! Windows' compositor does the drawing: it gets one picture of the window and shows it as a stack of pieces, each bent a
 //! little more than the one above. This process only says where the pieces go, all in the same moment, and keeps the
 //! picture no longer than the way takes. It needs no graphics device.
-use crate::{app::app, pace::Pace, switcher, trace, win};
+use crate::{
+    app::app,
+    pace::Pace,
+    side::Side,
+    switcher, trace, win,
+};
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
@@ -48,6 +53,15 @@ fn soft(k: f32) -> f32 {
     k * k * (3.0 - 2.0 * k)
 }
 
+/// The same place, turned so that the dock is below. All curves are made for that.
+fn turned(a: Area, side: Side) -> Area {
+    match side {
+        Side::Bottom => a,
+        Side::Left => Area { l: a.t, t: -a.r, r: a.b, b: -a.l },
+        Side::Right => Area { l: a.t, t: a.l, r: a.b, b: a.r },
+    }
+}
+
 /// Where a line of the window is on its way: its height on the screen and its two ends. `v` is 0 for the top line and 1 for
 /// the bottom one, `p` goes from 0, at its place, to 1, in the icon. First the lower end reaches for the icon and the sides
 /// bend, then everything slides down between them.
@@ -69,6 +83,41 @@ fn fit(wide: f32, (s0, s1): (f32, f32), a: (f32, f32, f32), b: (f32, f32, f32)) 
     };
     let ((m21, m41), (m22, m42), (m24, m44)) = (along(a.1 * w0, b.1 * w1), along(a.0 * w0, b.0 * w1), along(w0, w1));
     Matrix4x4 { M11: 1.0, M21: m21, M22: m22, M24: m24, M33: 1.0, M41: m41, M42: m42, M44: m44, ..Default::default() }
+}
+
+/// Piece `i` of all: which part of the window's picture it shows and how that lies on the screen, counted from `corner`.
+/// Towards a dock at the left or right the pieces are not lines but columns, and the first is the one furthest from it.
+fn piece(side: Side, size: (f32, f32), (from, to): (Area, Area), corner: (f32, f32), p: f32, i: usize) -> (D2D_RECT_F, Matrix4x4) {
+    let upright = side.upright();
+    let (wide, high) = if upright { (size.1, size.0) } else { size };
+    let (from, to) = (turned(from, side), turned(to, side));
+    let row = |i: usize| {
+        let (y, a, b) = line(&from, &to, p, i as f32 / PIECES as f32);
+        match side {
+            Side::Bottom => (y - corner.1, a - corner.0, b - corner.0),
+            Side::Left => (-y - corner.0, a - corner.1, b - corner.1),
+            Side::Right => (y - corner.0, a - corner.1, b - corner.1),
+        }
+    };
+    let (a, b) = (row(i), row(i + 1));
+    let (s0, s1) = (high * i as f32 / PIECES as f32, high * (i + 1) as f32 / PIECES as f32);
+    let tall = if side == Side::Left { a.0 - b.0 } else { b.0 - a.0 };
+    // Each piece reaches a little under the next one, or their soft edges would let the desktop shine through.
+    let more = if tall > 0.05 { (2.0 * (s1 - s0) / tall).min(s1 - s0) } else { 0.0 };
+    let cut = match side {
+        _ if tall <= 0.05 => D2D_RECT_F::default(),
+        Side::Bottom => D2D_RECT_F { left: 0.0, top: s0, right: wide, bottom: s1 + more },
+        Side::Left => D2D_RECT_F { left: high - s1 - more, top: 0.0, right: high - s0, bottom: wide },
+        Side::Right => D2D_RECT_F { left: s0, top: 0.0, right: s1 + more, bottom: wide },
+    };
+    let at = |s: f32| if side == Side::Left { high - s } else { s };
+    let m = fit(wide, (at(s0), at(s1)), a, b);
+    (cut, if upright { swapped(&m) } else { m })
+}
+
+/// The same with x and y exchanged, in the picture and on the screen.
+fn swapped(m: &Matrix4x4) -> Matrix4x4 {
+    Matrix4x4 { M11: m.M22, M12: m.M21, M14: m.M24, M21: m.M12, M22: m.M11, M24: m.M14, M41: m.M42, M42: m.M41, ..*m }
 }
 
 /// Where a minimised window belongs, as Windows wrote it down, cut to the size of its picture: around that is an invisible
@@ -223,6 +272,7 @@ struct Run {
     size: SIZE, // of its picture
     from: RECT,
     to: RECT,
+    side: Side,         // where the dock was when it started
     corner: (i32, i32), // where our own window starts
     p: Cell<f32>,
     back: Cell<bool>, // it comes out of the dock
@@ -311,8 +361,10 @@ impl Genie {
         let live = Live(unsafe { DwmRegisterThumbnail(self.host, h)? }, self.host);
         let size = unsafe { DwmQueryThumbnailSourceSize(live.0)? };
         let from = frame(h).or_else(|| self.place(h, size)).ok_or(E_FAIL)?;
-        if size.cx < 1 || size.cy < 1 || from.top >= (to.top + to.bottom) / 2 {
-            return Err(E_FAIL.into()); // nothing to see, or it lies below its icon
+        let side = app().dock.get().map_or(Side::Bottom, |d| d.side());
+        let (f, t) = (turned(from.into(), side), turned(to.into(), side));
+        if size.cx < 1 || size.cy < 1 || f.t >= (t.t + t.b) / 2.0 {
+            return Err(E_FAIL.into()); // nothing to see, or it lies beyond its icon
         }
         hide(self.host, back);
         unsafe {
@@ -342,6 +394,7 @@ impl Genie {
             size,
             from,
             to,
+            side,
             corner,
             p: if back { 1.0 } else if now == Now::Moving { START } else { 0.0 }.into(),
             back: back.into(),
@@ -377,22 +430,12 @@ impl Genie {
 
     fn draw(&self, r: &Run) -> Result<()> {
         let stage = self.stage.get().ok_or(E_FAIL)?;
-        let (from, to, n) = (r.from.into(), r.to.into(), r.pieces.len());
-        let (wide, high) = (r.size.cx as f32, r.size.cy as f32);
-        let row = |i: usize| {
-            let (y, a, b) = line(&from, &to, r.p.get(), i as f32 / n as f32);
-            (y - r.corner.1 as f32, a - r.corner.0 as f32, b - r.corner.0 as f32)
-        };
+        let (size, corner) = ((r.size.cx as f32, r.size.cy as f32), (r.corner.0 as f32, r.corner.1 as f32));
         for (i, v) in r.pieces.iter().enumerate() {
-            let (a, b) = (row(i), row(i + 1));
-            let (s0, s1) = (high * i as f32 / n as f32, high * (i + 1) as f32 / n as f32);
-            let tall = b.0 - a.0;
-            // Each piece reaches a little under the next one, or their soft edges would let the desktop shine through.
-            let more = if tall > 0.05 { (2.0 * (s1 - s0) / tall).min(s1 - s0) } else { 0.0 };
-            let cut = if tall > 0.05 { D2D_RECT_F { left: 0.0, top: s0, right: wide, bottom: s1 + more } } else { D2D_RECT_F::default() };
+            let (cut, m) = piece(r.side, size, (r.from.into(), r.to.into()), corner, r.p.get(), i);
             unsafe {
                 v.SetClip2(&cut)?;
-                v.SetTransform2(&fit(wide, (s0, s1), a, b))?;
+                v.SetTransform2(&m)?;
             }
         }
         unsafe { stage.dev.Commit() }
@@ -596,6 +639,74 @@ mod tests {
             for (r, y) in [(rows[i], i as f32 * 62.5), (rows[i + 1], (i + 1) as f32 * 62.5)] {
                 near(at(&m, 0.0, y), (r.1, r.0));
                 near(at(&m, 700.0, y), (r.2, r.0));
+            }
+        }
+    }
+
+    /// Where a spot of the window's picture comes out.
+    fn seen(m: &Matrix4x4, (x, y): (f32, f32)) -> (f32, f32) {
+        let w = x * m.M14 + y * m.M24 + m.M44;
+        ((x * m.M11 + y * m.M21 + m.M41) / w, (x * m.M12 + y * m.M22 + m.M42) / w)
+    }
+
+    #[test]
+    fn bends_towards_every_side() {
+        let (window, size) = (Area { l: 600.0, t: 300.0, r: 1300.0, b: 800.0 }, (700.0, 500.0));
+        for (side, icon) in [
+            (Side::Bottom, Area { l: 900.0, t: 1120.0, r: 940.0, b: 1160.0 }),
+            (Side::Left, Area { l: 24.0, t: 700.0, r: 64.0, b: 740.0 }),
+            (Side::Right, Area { l: 1856.0, t: 420.0, r: 1896.0, b: 460.0 }),
+        ] {
+            // Both ends of the line where piece `i` begins, in the picture of the window. Piece 0 begins furthest from the dock.
+            let edge = |i: usize| {
+                let k = i as f32 / PIECES as f32;
+                match side {
+                    Side::Bottom => [(0.0, 500.0 * k), (700.0, 500.0 * k)],
+                    Side::Left => [(700.0 * (1.0 - k), 0.0), (700.0 * (1.0 - k), 500.0)],
+                    Side::Right => [(700.0 * k, 0.0), (700.0 * k, 500.0)],
+                }
+            };
+            // How far a spot of the screen is on its way to the dock.
+            let way = |(x, y): (f32, f32)| match side {
+                Side::Bottom => y,
+                Side::Left => -x,
+                Side::Right => x,
+            };
+            let near = |a: (f32, f32), b: (f32, f32), by: f32| assert!((a.0 - b.0).abs() < by && (a.1 - b.1).abs() < by, "{side:?}: {a:?} {b:?}");
+            for p in 0..=100 {
+                let all: Vec<_> = (0..PIECES).map(|i| piece(side, size, (window, icon), (0.0, 0.0), p as f32 / 100.0, i)).collect();
+                for (i, (cut, m)) in all.iter().enumerate() {
+                    if cut.right <= cut.left {
+                        continue; // all of it is in the icon
+                    }
+                    let [a, b, c, d] = [edge(i)[0], edge(i)[1], edge(i + 1)[0], edge(i + 1)[1]].map(|q| seen(m, q));
+                    for q in [a, b, c, d] {
+                        assert!(q.0 > window.l.min(icon.l) - 0.5 && q.0 < window.r.max(icon.r) + 0.5 && q.1 > window.t.min(icon.t) - 0.5 && q.1 < window.b.max(icon.b) + 0.5, "{side:?} {p} {i}: {q:?}");
+                    }
+                    assert!((way(a) - way(b)).abs() < 0.1 && (way(c) - way(d)).abs() < 0.1 && way(c) > way(a), "{side:?} {p} {i}: it keeps its direction");
+                    let long = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).hypot(a.1 - b.1);
+                    assert!(long(c, d) <= long(a, b) + 0.05, "{side:?} {p} {i}: it gets narrower towards the icon");
+                    if let Some((next, m)) = all.get(i + 1).filter(|n| n.0.right > n.0.left) {
+                        assert!(next.left < cut.right && next.top < cut.bottom, "the next one lies over the end of this one");
+                        near(c, seen(m, edge(i + 1)[0]), 0.1);
+                        near(d, seen(m, edge(i + 1)[1]), 0.1);
+                    }
+                    // The part that shows is the piece and a little of the next one, inside the picture.
+                    for q in edge(i).into_iter().chain(edge(i + 1)) {
+                        assert!(q.0 >= cut.left - 0.01 && q.0 <= cut.right + 0.01 && q.1 >= cut.top - 0.01 && q.1 <= cut.bottom + 0.01, "{side:?} {p} {i}");
+                    }
+                    if p == 0 {
+                        for q in edge(i).into_iter().chain(edge(i + 1)) {
+                            near(seen(m, q), (600.0 + q.0, 300.0 + q.1), 0.05);
+                        }
+                    }
+                }
+                if p == 50 {
+                    let end = all.iter().rposition(|a| a.0.right > a.0.left).unwrap();
+                    let (a, b) = (seen(&all[end].1, edge(end + 1)[0]), seen(&all[end].1, edge(end + 1)[1]));
+                    assert!([a, b].iter().all(|q| q.0 > icon.l - 1.0 && q.0 < icon.r + 1.0 && q.1 > icon.t - 1.0 && q.1 < icon.b + 1.0), "{side:?}: the end reaches the icon first: {a:?} {b:?}");
+                }
+                assert!(p < 100 || all.iter().all(|a| a.0.right <= a.0.left), "{side:?}: at the end nothing is left");
             }
         }
     }
