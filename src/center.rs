@@ -208,11 +208,11 @@ impl Center {
         Ok(m)
     }
 
-    /// Opens below the bar, at the right edge of the screen.
+    /// Opens below the bar, at the right edge of the screen or beside the dock there.
     pub fn show(&self, top: i32) -> Result<()> {
         let a = app();
         self.hide(); // in case it is still sliding away
-        self.pos.set((a.sw - (W * a.scale).ceil() as i32, top - (M * a.scale) as i32));
+        self.pos.set((a.right() - (W * a.scale).ceil() as i32, top - (M * a.scale) as i32));
         self.open.set(true);
         self.fit()?;
         self.glass.show(true);
@@ -283,7 +283,8 @@ impl Center {
     }
 
     fn x(&self) -> i32 {
-        self.pos.get().0 + ((1.0 - ease(self.slide.get())) * W * app().scale) as i32
+        let a = app();
+        self.pos.get().0 + ((1.0 - ease(self.slide.get())) * (W * a.scale + (a.sw - a.right()) as f32)) as i32
     }
 
     /// Called every two seconds, and when Windows changes its colours.

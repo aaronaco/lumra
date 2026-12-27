@@ -33,6 +33,7 @@ mod procs;
 mod radio;
 mod search;
 mod settings;
+mod side;
 mod signs;
 mod switcher;
 mod sys;

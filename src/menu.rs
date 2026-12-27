@@ -50,7 +50,23 @@ impl Item {
 #[derive(Clone, Copy)]
 pub enum At {
     Below(i32, i32),
-    Above(i32, i32), // centred on x, bottom edge at y
+    Above(i32, i32),   // centred on x, bottom edge at y
+    RightOf(i32, i32), // left edge at x, centred on y
+    LeftOf(i32, i32),  // right edge at x, centred on y
+}
+
+impl At {
+    /// The corner of a menu of this size. It stays on the screen, with `m` pixels between them, and one beside something
+    /// also below the menu bar, which ends at `bar`.
+    fn corner(self, (w, h): (i32, i32), (sw, sh): (i32, i32), m: i32, bar: i32) -> (i32, i32) {
+        let (x, y) = match self {
+            At::Below(x, y) => (x, y),
+            At::Above(x, y) => (x - w / 2, y - h),
+            At::RightOf(x, y) => (x, (y - h / 2).max(bar + m)),
+            At::LeftOf(x, y) => (x - w, (y - h / 2).max(bar + m)),
+        };
+        (x.min(sw - w - m).max(m), y.min(sh - h - m).max(0))
+    }
 }
 
 pub struct Menu {
@@ -101,11 +117,7 @@ impl Menu {
         }
         let (w, h) = (w.ceil() as i32, h.ceil() as i32);
         let m = (6.0 * s) as i32;
-        let (x, y) = match at {
-            At::Below(x, y) => (x, y),
-            At::Above(x, y) => (x - w / 2, y - h),
-        };
-        let (x, y) = (x.min(a.sw - w - m).max(m), y.min(a.sh - h - m).max(0));
+        let (x, y) = at.corner((w, h), (a.sw, a.sh), m, a.bar.get().map_or(0, |b| b.bottom()));
         *self.items.borrow_mut() = items;
         self.hover.set(None);
         self.pos.set((x, y));
@@ -243,5 +255,25 @@ impl Win for Menu {
             _ => return None,
         }
         Some(LRESULT(0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menus_grow_from_their_place_and_stay_on_the_screen() {
+        let at = |a: At, h: i32| a.corner((240, h), (1920, 1200), 7, 35);
+        assert_eq!((at(At::Below(100, 39), 300), at(At::Below(1800, 39), 300)), ((100, 39), (1673, 39)));
+        assert_eq!((at(At::Above(960, 1090), 300), at(At::Above(20, 1090), 300)), ((840, 790), (7, 790)));
+        assert_eq!((at(At::RightOf(100, 600), 300), at(At::LeftOf(1820, 600), 300)), ((100, 450), (1580, 450)));
+        for y in [40, 1195] {
+            for a in [At::RightOf(100, y), At::LeftOf(1820, y)] {
+                let (_, top) = at(a, 300);
+                assert!(top >= 42 && top + 300 <= 1193, "{y}: {top}");
+            }
+        }
+        assert_eq!(at(At::RightOf(100, 600), 1190).1, 3, "one that is too long for that ends on the screen");
     }
 }

@@ -10,6 +10,7 @@ use crate::{
     icons::{self, APPS, BIN, Icons},
     menu::{At, Item},
     pace::Pace,
+    side::{Floor, SIDES, Side, whole},
     sys, taskbar, trace,
     win::*,
 };
@@ -24,9 +25,9 @@ use std::{
 use windows::{
     Win32::{
         Foundation::*,
-        Graphics::Direct2D::*,
+        Graphics::Direct2D::{Common::D2D_RECT_F, *},
         System::SystemServices::MK_LBUTTON,
-        UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+        UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
     core::*,
 };
@@ -52,11 +53,13 @@ pub struct Dock {
     tiles: RefCell<Vec<Tile>>,
     pub icons: Icons,
     art: RefCell<Option<Art>>,
-    aim: Cell<f32>,           // where the mouse really is
+    floor: Cell<Floor>,       // the screen, seen from where the dock stands
+    room: Cell<(f32, f32)>,   // the part of that edge it can have
+    aim: Cell<f32>,           // where the mouse really is, along that edge
     mouse: Cell<Option<f32>>, // follows it smoothly, also kept while the icons shrink back
     inside: Cell<bool>,
     real: Cell<bool>,    // moved by a person, not by a test
-    waking: Cell<bool>,  // the mouse rests at the bottom edge of the screen
+    waking: Cell<bool>,  // the mouse rests at the edge of the screen
     linger: Cell<bool>,  // stays a moment after the mouse left
     held: Cell<bool>,    // its own menu is open
     grow: Cell<f32>,     // 0 = resting, 1 = fully magnified
@@ -70,19 +73,19 @@ pub struct Dock {
     covered: Cell<bool>, // a full-screen app is in front
     row: RefCell<Vec<Spot>>, // where the icons rest, then the dividers and ends, see `rest`
     drag: RefCell<Option<Drag>>,
-    high: Cell<f32>,                // where the mouse really is, from the top of the screen
+    high: Cell<f32>,                // how far up from the edge the mouse really is
     spent: Cell<bool>,              // the button is still down after a cancelled drag, so its release is no click
     ghost: HWND,                    // shows the lifted icon, because the window of the dock is not high enough
     lift: RefCell<Option<Surface>>, // its pixels, only there during a drag
 }
 
-/// An icon the mouse button went down on.
+/// An icon the mouse button went down on. All places are along the edge and up from it.
 struct Drag {
     id: String,
     phase: Phase,
-    down: (f32, f32),    // where the button went down on the screen
+    down: (f32, f32),    // where the button went down
     hold: (f32, f32),    // from the mouse to the middle of the icon
-    off: f32,            // the same from left to right, for a dock without magnification
+    off: f32,            // the same along the edge, for a dock without magnification
     at: (f32, f32, f32), // middle and size of the lifted icon
     far: bool,           // high above the dock
     to: Land,
@@ -137,30 +140,128 @@ struct Art {
     dot: Sprite,
     front: Sprite, // dot of the active app
     radius: f32,
+    scale: f32,
+    light: bool,
     labels: HashMap<String, Sprite>,
 }
 
+/// How wide the plate of a name is.
+fn label_width(g: &Gfx, name: &str, s: f32) -> Result<f32> {
+    Ok((text_width(g, &g.font(13.0 * s, 500)?, name)? + 22.0 * s).ceil())
+}
+const LABEL: f32 = 25.0; // its height
+const LONGEST: f32 = 300.0; // beside an icon, where a longer name ends in dots
+
 impl Art {
+    /// For a dock whose glass is this long now.
+    fn new(g: &Gfx, z: &Size, long: f32, upright: bool, corner: f32, scale: f32, light: bool) -> Result<Self> {
+        let radius = (z.icon * 0.225 + z.pad).max(corner).min(z.plate() / 2.0);
+        let dot = |q: f32| {
+            let n = (q * 2.0).ceil() + 2.0;
+            g.sprite(n as i32, n as i32, |rt| unsafe {
+                rt.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: n / 2.0, Y: n / 2.0 }, radiusX: q, radiusY: q }, &brush(rt, App::ink_on(light, 0.75))?);
+                Ok(())
+            })
+        };
+        let (w, h) = if upright { (z.plate(), long.ceil()) } else { (long.ceil(), z.plate()) };
+        Ok(Self { plate: g.sprite(w as i32, h as i32, |rt| panel_edge(rt, w, h, radius, light))?, dot: dot(1.9 * scale)?, front: dot(2.4 * scale)?, radius, scale, light, labels: HashMap::new() })
+    }
+
     /// A name on a small plate. Drawn when it is first needed, then kept.
-    fn label(&mut self, name: &str, light: bool) -> Result<&Sprite> {
+    fn label(&mut self, g: &Gfx, name: &str, most: f32) -> Result<&Sprite> {
         if !self.labels.contains_key(name) {
-            self.labels.insert(name.into(), Self::draw_label(name, light)?);
+            self.labels.insert(name.into(), self.draw_label(g, name, most)?);
         }
         Ok(&self.labels[name])
     }
 
-    fn draw_label(name: &str, light: bool) -> Result<Sprite> {
-        let a = app();
-        let f = a.gfx.font(13.0 * a.scale, 500)?;
-        let (w, h) = ((text_width(&a.gfx, &f, name)? + 22.0 * a.scale).ceil(), (25.0 * a.scale).round());
-        a.gfx.sprite(w as i32, h as i32, |rt| unsafe {
-            let (bg, fg) = if light { (rgba(0.96, 0.96, 0.98, 0.94), rgba(0.0, 0.0, 0.0, 0.88)) } else { (rgba(0.16, 0.16, 0.18, 0.94), rgba(1.0, 1.0, 1.0, 0.94)) };
-            let rr = D2D1_ROUNDED_RECT { rect: rect(0.5, 0.5, w - 0.5, h - 0.5), radiusX: 8.0 * a.scale, radiusY: 8.0 * a.scale };
+    fn draw_label(&self, g: &Gfx, name: &str, most: f32) -> Result<Sprite> {
+        let s = self.scale;
+        let f = g.font_cut(13.0 * s, 500)?;
+        let (w, h) = (label_width(g, name, s)?.min(most), (LABEL * s).round());
+        g.sprite(w as i32, h as i32, |rt| unsafe {
+            let (bg, fg) = if self.light { (rgba(0.96, 0.96, 0.98, 0.94), rgba(0.0, 0.0, 0.0, 0.88)) } else { (rgba(0.16, 0.16, 0.18, 0.94), rgba(1.0, 1.0, 1.0, 0.94)) };
+            let rr = D2D1_ROUNDED_RECT { rect: rect(0.5, 0.5, w - 0.5, h - 0.5), radiusX: 8.0 * s, radiusY: 8.0 * s };
             rt.FillRoundedRectangle(&rr, &brush(rt, bg)?);
-            rt.DrawRoundedRectangle(&rr, &brush(rt, App::ink_on(light, 0.18))?, 1.0, None);
-            text(rt, &f, name, rect(0.0, 0.0, w, h), &brush(rt, fg)?, Align::Center);
+            rt.DrawRoundedRectangle(&rr, &brush(rt, App::ink_on(self.light, 0.18))?, 1.0, None);
+            text(rt, &f, name, rect(8.0 * s, 0.0, w - 8.0 * s, h), &brush(rt, fg)?, Align::Center);
             Ok(())
         })
+    }
+
+    /// Puts finished pictures in their places. No shape or text is drawn here, which keeps a frame short.
+    /// `ends` are the dividers and ends of `spread`, and `icon` paints one icon with its left and top edge and its size.
+    fn draw(&self, to: &Canvas, v: &View, [first, second, l, r]: [f32; 4], all: impl Iterator<Item = Shown>, icon: impl Fn(usize, f32, f32, f32)) {
+        let (z, upright) = (v.z, v.floor.side.upright());
+        to.clear();
+        // Windows only sends the mouse to pixels that are not fully clear, so the whole area gets a hint of grey.
+        // The gap below is part of it: the very edge of the screen works too.
+        let e = whole(v.area((l, r), (-v.base, z.plate())));
+        to.set(e.left, e.top, e.right, e.bottom, pixel(rgba(0.5, 0.5, 0.5, 0.012)));
+        // The plate keeps its corners and only stretches in between.
+        let (thick, have) = if upright { (self.plate.width(), self.plate.height()) } else { (self.plate.height(), self.plate.width()) };
+        let (long, cap) = (r - l, self.radius + 2.0);
+        let along = |d: f32| if d < cap { d } else if d > long - cap { have - (long - d) } else { cap + (d - cap) * (have - 2.0 * cap) / (long - 2.0 * cap) };
+        let p = v.area((l, r), (z.plate() - thick, z.plate()));
+        if upright { to.stretch(&self.plate, p.left, p.top, thick, long, |d| d, along) } else { to.stretch(&self.plate, p.left, p.top, long, thick, along, |d| d) }
+        for s in all {
+            let q = v.icon(s.at, s.hop);
+            icon(s.i, q.left, q.top, s.at.1);
+            if let Some(front) = s.dot {
+                let d = if front { &self.front } else { &self.dot };
+                let q = v.dot(s.at, d.width());
+                to.put(d, q.left, q.top, d.width(), d.height());
+            }
+        }
+        for x in [Some(second), Some(first).filter(|x| second - x > 0.5)].into_iter().flatten() {
+            for (q, part) in v.divider(x) {
+                to.fill(q.left, q.top, q.right, q.bottom, pixel(App::ink_on(self.light, 0.22 * part)));
+            }
+        }
+    }
+}
+
+/// What there is to see of icon `i`: where it starts and how large it is, how high it hops, and its dot, which is
+/// larger for the app in front.
+struct Shown {
+    i: usize,
+    at: (f32, f32),
+    hop: f32,
+    dot: Option<bool>,
+}
+
+/// Where everything lies in one picture of the dock. The places given to it are those along the edge of the screen.
+struct View<'a> {
+    floor: Floor, // the picture, which lies at that edge
+    from: f32,    // where it begins there
+    base: f32,    // how far the glass is up from the edge. Below 0 while it slides away
+    z: &'a Size,
+}
+
+impl View<'_> {
+    /// `up` counts from the outer side of the glass.
+    fn area(&self, along: (f32, f32), up: (f32, f32)) -> D2D_RECT_F {
+        self.floor.area((along.0 - self.from, along.1 - self.from), (self.base + up.0, self.base + up.1))
+    }
+    fn icon(&self, (x, s): (f32, f32), hop: f32) -> D2D_RECT_F {
+        self.area((x, x + s), (self.z.pad + hop, self.z.pad + hop + s))
+    }
+    fn dot(&self, (x, s): (f32, f32), n: f32) -> D2D_RECT_F {
+        let (l, u) = (x + (s - n) / 2.0, self.z.pad * 0.4 - n / 2.0);
+        self.area((l, l + n), (u, u + n))
+    }
+    /// A line of one pixel, which is shared by two while it moves. Each with its part of the colour.
+    fn divider(&self, x: f32) -> [(RECT, f32); 2] {
+        let (x, up) = (x - self.from - 0.5, (self.base + self.z.pad * 1.6, self.base + self.z.plate() - self.z.pad * 1.6));
+        [(x.floor(), 1.0 - x.fract()), (x.floor() + 1.0, x.fract())].map(|(c, part)| (whole(self.floor.area((c, c + 1.0), up)), part))
+    }
+    /// The corner of a name of this size: above the middle of its icon, or beside it.
+    fn label(&self, (x, s): (f32, f32), (w, h): (f32, f32), scale: f32) -> (f32, f32) {
+        let (long, deep) = if self.floor.side.upright() { (h, w) } else { (w, h) };
+        let l = (x + s / 2.0 - self.from - long / 2.0).clamp(4.0, (self.floor.long() - long - 4.0).max(4.0));
+        let u = self.base + self.z.pad + s + 9.0 * scale;
+        let r = self.floor.area((l, l + long), (u, u + deep));
+        (r.left.round(), r.top.round())
     }
 }
 
@@ -179,23 +280,20 @@ struct Size {
 }
 
 impl Size {
-    /// Sizes for a dock with this many icons. They shrink when there are too many to fit on the screen.
-    fn of(n: usize) -> Self {
-        let (c, s) = (app().cfg(), app().scale);
-        let fits = app().sw as f32 * 0.96 / (n as f32 * 1.25 + 1.4);
-        let icon = (c.n("dock.size", 40.0, 24.0, 96.0) * s).min(fits);
-        Self {
-            icon,
-            pad: (icon * 0.31).round(),
-            space: icon * 0.25,
-            mag: c.n("dock.magnify", 1.5, 1.0, 2.2),
-            gap: c.n("dock.gap", 6.0, 0.0, 40.0) * s,
-            label: 34.0 * s,
+    /// Sizes for a dock with this many icons. They shrink when there are too many to fit into this `room`.
+    fn of(n: usize, c: &cfg::Cfg, s: f32, room: f32, upright: bool) -> Self {
+        let (icons, mag) = (n as f32 * 1.25 + 1.4, c.n("dock.magnify", 1.5, 1.0, 2.2));
+        let mut fits = room * 0.96 / icons;
+        if upright {
+            fits = fits.min((room - 1.0) / (icons + REACH * (mag - 1.0))); // it may not grow over the menu bar. `pad` may round up
         }
+        let icon = (c.n("dock.size", 40.0, 24.0, 96.0) * s).min(fits);
+        Self { icon, pad: (icon * 0.31).round(), space: icon * 0.25, mag, gap: c.n("dock.gap", 6.0, 0.0, 40.0) * s, label: 34.0 * s }
     }
     fn plate(&self) -> f32 {
         self.icon + 2.0 * self.pad
     }
+    /// How far up from the edge there can be something to see, with a name above the icons.
     fn height(&self) -> f32 {
         self.icon * self.mag + 2.0 * self.pad + self.label + self.gap
     }
@@ -203,19 +301,21 @@ impl Size {
     fn lifted(&self) -> f32 {
         self.icon * self.mag.max(1.15)
     }
-    /// The middle of an icon of this size in the dock, from the top of the screen.
+    /// The middle of an icon of this size in the dock, up from the edge.
     fn middle(&self, size: f32) -> f32 {
-        app().sh as f32 - self.gap - self.pad - size / 2.0
+        self.gap + self.pad + size / 2.0
     }
 }
 
+const REACH: f32 = 2.9; // so many icons from the mouse the magnification ends
+
 /// The dock at rest: the middle of every icon, then both dividers and both ends of the glass.
 /// The first divider comes after `p` icons, the second before the last icon. Without anything in between they are one.
-fn rest(n: usize, p: usize, z: &Size, screen: f32) -> Vec<f32> {
+fn rest(n: usize, p: usize, z: &Size, room: (f32, f32)) -> Vec<f32> {
     let (step, split) = (z.icon + z.space, z.space * 2.0); // `split` is the room for a divider
     let two = p + 1 < n;
     let total = n as f32 * step - z.space + if two { 2.0 * split } else { split };
-    let left = (screen - total) / 2.0;
+    let left = room.0 + (room.1 - room.0 - total) / 2.0;
     let mid = |i: usize| left + i as f32 * step + z.icon / 2.0 + split * ((i >= p) as i32 + (two && i + 1 == n) as i32) as f32;
     let cut = |i: usize| mid(i) - (z.icon + z.space + split) / 2.0;
     (0..n).map(mid).chain([cut(p), cut(n - 1), left - z.pad, left + total + z.pad]).collect()
@@ -228,13 +328,63 @@ fn rest(n: usize, p: usize, z: &Size, screen: f32) -> Vec<f32> {
 /// own distance to it. So nothing can jump, whatever lies in between, and the spot under the mouse stays put.
 fn spread(at: &[f32], z: &Size, mouse: Option<(f32, f32)>) -> (Vec<(f32, f32)>, [f32; 4]) {
     let (m, grow) = mouse.map_or((0.0, 0.0), |(m, g)| (m, (z.mag - 1.0) * g));
-    let reach = z.icon * 2.9;
+    let reach = z.icon * REACH;
     let near = |x: f32| ((x - m) / reach).clamp(-1.0, 1.0);
     let size = |x: f32| z.icon * (1.0 + grow * (near(x) * PI / 2.0).cos().powi(2));
     // The growth added up from the mouse to this spot (the integral of the line above).
     let moved = |x: f32| x + grow * reach * (near(x) / 2.0 + (near(x) * PI).sin() / (2.0 * PI));
     let n = at.len() - 4;
     (at[..n].iter().map(|&x| (moved(x) - size(x) / 2.0, size(x))).collect(), std::array::from_fn(|i| moved(at[n + i])))
+}
+
+/// The icon at this place along the edge. Icons share the gap between them, the space around a divider belongs to none.
+/// `p` icons come before the first divider.
+fn hit(m: f32, b: &[(f32, f32)], p: usize, space: f32) -> Option<usize> {
+    let cuts = [p, b.len().saturating_sub(1)];
+    let sp = space / 2.0;
+    (0..b.len()).find(|&i| {
+        let l = if i == 0 || cuts.contains(&i) { b[i].0 - sp } else { (b[i - 1].0 + b[i - 1].1 + b[i].0) / 2.0 };
+        let end = b[i].0 + b[i].1;
+        let r = if i + 1 == b.len() || cuts.contains(&(i + 1)) { end + sp } else { (end + b[i + 1].0) / 2.0 };
+        m >= l && m < r
+    })
+}
+
+/// How far the glass is up from the edge. A dock that is not `shown` lies beyond it, far enough to take the shadow along.
+fn base(z: &Size, shown: f32, s: f32) -> f32 {
+    z.gap - (1.0 - ease(shown)) * (z.plate() + z.gap + 48.0 * s)
+}
+
+/// How large the picture of the dock has to be when its glass is this `long` and `high` is the largest `Size::height`.
+/// Beside the icons it is as wide as the widest `name`.
+fn picture(side: Side, z: &Size, long: f32, high: f32, name: f32, room: (f32, f32), s: f32) -> (i32, i32) {
+    let (more, deep) = if side.upright() { (20.0, high + name - LABEL * s) } else { (110.0, high) };
+    let long = ((long + 2.0 * (z.icon * (z.mag - 1.0) * 2.0 + more * s)).ceil() as i32 + 1 & !1).min((room.1 - room.0) as i32);
+    let deep = deep.ceil() as i32;
+    if side.upright() { (deep, long) } else { (long, deep) }
+}
+
+/// Where a menu goes that belongs to this place along the edge, and keeps so far away from it.
+fn beside(f: Floor, along: f32, up: f32) -> At {
+    let (x, up) = (along as i32, up as i32);
+    match f.side {
+        Side::Bottom => At::Above(x, f.h as i32 - up),
+        Side::Left => At::RightOf(up, x),
+        Side::Right => At::LeftOf(f.w as i32 - up, x),
+    }
+}
+
+/// An icon whose middle is held this far up from the edge is out of the dock. It takes less to stay there.
+fn far(up: f32, was: bool, z: &Size) -> bool {
+    up - z.gap - z.plate() > z.icon * if was { 1.2 } else { 1.5 }
+}
+
+/// Where a picture of this size begins along the edge of the screen, and its corner. It is in the middle of the `room`.
+fn corner(f: Floor, room: (f32, f32), w: i32, h: i32) -> (i32, (i32, i32)) {
+    let (long, deep) = if f.side.upright() { (h, w) } else { (w, h) };
+    let l = (room.0 as i32 + room.1 as i32 - long) / 2;
+    let r = f.area((l as f32, (l + long) as f32), (0.0, deep as f32));
+    (l, (r.left as i32, r.top as i32))
 }
 
 /// Where icon `i` lands when its middle is held at `x`, for a dock at rest. `p` icons come before the first divider.
@@ -272,9 +422,9 @@ fn order(n: usize, p: usize, i: usize, to: Land, open: bool) -> (Vec<usize>, usi
 }
 
 /// The places of `rest` while icon `i` is in the air: a gap is open where it would land. A removed one stays at `now`.
-fn parted(n: usize, p: usize, i: usize, to: Land, now: f32, z: &Size, screen: f32) -> Vec<f32> {
+fn parted(n: usize, p: usize, i: usize, to: Land, now: f32, z: &Size, room: (f32, f32)) -> Vec<f32> {
     let (new, p) = order(n, p, i, to, false);
-    let r = rest(new.len(), p, z, screen);
+    let r = rest(new.len(), p, z, room);
     let mut v = vec![now; n];
     new.iter().zip(&r).for_each(|(&o, x)| v[o] = *x);
     v.extend(&r[new.len()..]);
@@ -295,6 +445,8 @@ impl Dock {
             tiles: Default::default(),
             icons: Icons::new(hwnd),
             art: Default::default(),
+            floor: Default::default(),
+            room: Default::default(),
             aim: Default::default(),
             mouse: Default::default(),
             inside: Default::default(),
@@ -323,7 +475,27 @@ impl Dock {
     }
 
     fn size(&self) -> Size {
-        Size::of(self.tiles.borrow().len())
+        self.sized(self.tiles.borrow().len())
+    }
+
+    fn sized(&self, n: usize) -> Size {
+        let (a, room) = (app(), self.room.get());
+        Size::of(n, &a.cfg(), a.scale, room.1 - room.0, self.side().upright())
+    }
+
+    pub fn side(&self) -> Side {
+        self.floor.get().side
+    }
+
+    /// How much of the right end of the screen belongs to the dock.
+    pub fn keeps_right(&self) -> i32 {
+        if self.side() == Side::Right && !self.autohide() { self.strip() } else { 0 }
+    }
+
+    /// How deep the strip is that windows leave free.
+    fn strip(&self) -> i32 {
+        let z = self.sized(0);
+        (z.plate() + z.gap).round() as i32
     }
 
     /// Shows the glass as clear as the slider says.
@@ -336,8 +508,10 @@ impl Dock {
     }
 
     pub fn layout(&self) -> Result<()> {
-        let (a, z) = (app(), Size::of(0));
+        let a = app();
         self.stop();
+        self.stand();
+        let side = self.side();
         if a.trying.get() {
             // The rest waits until the slider lets go: it moves every full window and reads all icons again.
         } else if a.cfg().b("dock.hide_windows_taskbar", true) {
@@ -349,20 +523,56 @@ impl Dock {
         } else if self.autohide() {
             appbar::release(self.hwnd);
         } else {
-            appbar::reserve(self.hwnd, false, (z.plate() + z.gap).round() as i32, a.sw, a.sh);
+            let edge = match side {
+                Side::Bottom => ABE_BOTTOM,
+                Side::Left => ABE_LEFT,
+                Side::Right => ABE_RIGHT,
+            };
+            appbar::reserve(self.hwnd, edge, self.strip(), a.sw, a.sh);
         }
         if !a.trying.get() {
             self.icons.renew();
         }
         *self.art.borrow_mut() = None;
         *self.surf.borrow_mut() = None; // made again by reload, in the right size
-        self.glass.place(0, a.sh - z.height() as i32, a.sw, z.height().ceil() as i32, a.corner())?;
+        let (high, deep) = (self.sized(0).height(), self.deep() as i32);
+        match side {
+            Side::Bottom => self.glass.place(0, a.sh - high as i32, a.sw, deep, a.corner())?,
+            Side::Left => self.glass.place(0, 0, deep, a.sh, a.corner())?,
+            Side::Right => self.glass.place(a.sw - deep, 0, deep, a.sh, a.corner())?,
+        }
+        self.glass.cut(side == Side::Left, side == Side::Right)?;
         a.tint_dock(&self.glass)?;
         self.reload()?;
         self.cover(self.covered.get());
         self.stay(); // a dock that should hide now slides away in a moment
         self.animate();
         Ok(())
+    }
+
+    /// Finds out at which edge of the screen the dock stands now, and how much of it is free.
+    fn stand(&self) {
+        let a = app();
+        let side = Side::of(&a.cfg().s("dock.side", "bottom"));
+        let floor = Floor { side, w: a.sw as f32, h: a.sh as f32 };
+        self.room.set(if side.upright() { (a.bar.get().map_or(0, |b| b.bottom()) as f32, floor.h) } else { (0.0, floor.w) });
+        let was = self.floor.replace(floor);
+        if was.w > 0.0 && was.side != side {
+            // The mouse stays where the dock was, and the dock slides in at its new place.
+            for c in [&self.inside, &self.real, &self.waking] {
+                c.set(false);
+            }
+            self.mouse.set(None);
+            self.grow.set(0.0);
+            self.shown.set(0.0);
+            self.appear();
+            self.shown.set(0.001);
+        }
+    }
+
+    /// The depth of the window that shows the glass.
+    fn deep(&self) -> f32 {
+        self.sized(0).height().ceil()
     }
 
     /// Called every two seconds: the bin may have been filled or emptied.
@@ -380,7 +590,7 @@ impl Dock {
         if on {
             self.stop();
         }
-        let _ = self.edge.show(self.autohide() && !on);
+        let _ = self.edge.show(self.autohide() && !on, whole(self.floor.get().area(self.room.get(), (0.0, 1.0))));
         self.visible.set(false);
         self.appear();
     }
@@ -428,7 +638,7 @@ impl Dock {
         self.stay();
     }
 
-    /// The mouse rests at the bottom edge of the screen, or left it.
+    /// The mouse rests at the edge of the screen, or left it.
     pub fn edge(&self, on: bool) {
         if self.waking.replace(on) != on {
             if !on {
@@ -445,7 +655,7 @@ impl Dock {
         }
     }
 
-    /// The mouse is at this screen position over the dock.
+    /// The mouse is at this place along the edge, over the dock.
     pub fn moved(&self, x: f32) {
         self.aim.set(x);
         if self.grow.get() == 0.0 {
@@ -489,8 +699,8 @@ impl Dock {
             self.stay();
             self.animate();
         }
-        let y = self.size().middle(s) - s / 2.0;
-        Some(RECT { left: x as i32, top: y as i32, right: (x + s) as i32, bottom: (y + s) as i32 })
+        let m = self.size().middle(s);
+        Some(whole(self.floor.get().area((x, x + s), (m - s / 2.0, m + s / 2.0))))
     }
 
     pub fn left_alone(&self) {
@@ -534,7 +744,7 @@ impl Dock {
         extra.sort_by_key(|t| old.iter().position(|o| *o == t.entry.id).unwrap_or(usize::MAX));
         v.extend(extra);
         v.push(Tile { entry: known(BIN, "Recycle Bin"), pinned: true, wins: vec![] });
-        let z = Size::of(v.len());
+        let z = self.sized(v.len());
         let px = (z.icon * z.mag).ceil() as i32;
         for t in &v {
             self.icons.want(&t.entry.id, px);
@@ -562,21 +772,33 @@ impl Dock {
         *self.row.borrow_mut() = goal.iter().enumerate().map(spot).collect();
     }
 
-    /// Keeps the drawing surface only as wide as the dock can get, plus room for the labels.
+    /// Keeps the drawing surface only as large as the dock can get, plus room for the names.
     fn fit(&self) -> Result<()> {
-        let (a, z) = (app(), self.size());
-        let ends = rest(self.tiles.borrow().len(), self.kept(), &z, a.sw as f32);
-        let w = ((ends[ends.len() - 1] - ends[ends.len() - 2] + 2.0 * (z.icon * (z.mag - 1.0) * 2.0 + 110.0 * a.scale)).ceil() as i32 + 1 & !1).min(a.sw);
-        let h = Size::of(0).height().ceil() as i32;
+        let (a, z, room, side) = (app(), self.size(), self.room.get(), self.side());
+        let ends = rest(self.tiles.borrow().len(), self.kept(), &z, room);
+        let mut name = 0f32;
+        for t in self.tiles.borrow().iter().filter(|_| side.upright()) {
+            name = name.max(label_width(&a.gfx, &t.entry.name, a.scale)?.min(self.longest()));
+        }
+        let (w, h) = picture(side, &z, ends[ends.len() - 1] - ends[ends.len() - 2], self.sized(0).height(), name, room, a.scale);
         if self.surf.borrow().as_ref().is_none_or(|s| s.w != w || s.h != h) {
             *self.surf.borrow_mut() = Some(Surface::new(&a.gfx, self.hwnd, w, h)?);
         }
         Ok(())
     }
 
-    /// Screen position of the left edge of the drawing surface.
-    fn left(&self) -> f32 {
-        self.surf.borrow().as_ref().map_or(0, |s| (app().sw - s.w) / 2) as f32
+    /// The widest a name may be.
+    fn longest(&self) -> f32 {
+        if self.side().upright() { LONGEST * app().scale } else { f32::INFINITY }
+    }
+
+    /// How far up the mouse is over the dock. The names beside the icons do not count, they reach far into the screen.
+    fn reach(&self) -> f32 {
+        if self.side().upright() {
+            let z = self.size();
+            return z.height() - z.label;
+        }
+        self.surf.borrow().as_ref().map_or(0, |s| s.h) as f32
     }
 
     /// How many icons come before the first divider: Apps and the pinned ones.
@@ -587,10 +809,10 @@ impl Dock {
 
     /// Where everything should rest now. A lifted icon leaves a gap where it would land.
     fn goal(&self, z: &Size) -> Vec<f32> {
-        let (n, p, sw) = (self.tiles.borrow().len(), self.kept(), app().sw as f32);
+        let (n, p, room) = (self.tiles.borrow().len(), self.kept(), self.room.get());
         let to = self.drag.borrow().as_ref().filter(|d| d.phase == Phase::Held).map(|d| d.to);
-        let (Some(i), Some(to)) = (self.held_at(), to) else { return rest(n, p, z, sw) };
-        parted(n, p, i, to, self.row.borrow().get(i).map_or(0.0, |s| s.x), z, sw)
+        let (Some(i), Some(to)) = (self.held_at(), to) else { return rest(n, p, z, room) };
+        parted(n, p, i, to, self.row.borrow().get(i).map_or(0.0, |s| s.x), z, room)
     }
 
     /// Where everything is right now, see `spread`.
@@ -607,26 +829,6 @@ impl Dock {
         r.and(self.paint_ghost())
     }
 
-    fn art(&self, z: &Size, w: f32, light: bool) -> Result<Art> {
-        let a = app();
-        let radius = (z.icon * 0.225 + z.pad).max(a.corner()).min(z.plate() / 2.0);
-        let dot = |q: f32| {
-            let n = (q * 2.0).ceil() + 2.0;
-            a.gfx.sprite(n as i32, n as i32, |rt| unsafe {
-                rt.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: n / 2.0, Y: n / 2.0 }, radiusX: q, radiusY: q }, &brush(rt, App::ink_on(light, 0.75))?);
-                Ok(())
-            })
-        };
-        let (w, h) = (w.ceil(), z.plate());
-        Ok(Art {
-            plate: a.gfx.sprite(w as i32, h as i32, |rt| panel_edge(rt, w, h, radius, light))?,
-            dot: dot(1.9 * a.scale)?,
-            front: dot(2.4 * a.scale)?,
-            radius,
-            labels: HashMap::new(),
-        })
-    }
-
     /// Draws the lifted icon in its own small window, or puts that window away.
     fn paint_ghost(&self) -> Result<()> {
         let (mut lift, mut art, drag) = (self.lift.borrow_mut(), self.art.borrow_mut(), self.drag.borrow());
@@ -637,21 +839,22 @@ impl Dock {
             return Ok(());
         };
         let (a, z) = (app(), self.size());
-        let (label, space) = (art.label("Remove", a.light())?, 9.0 * a.scale);
+        let (label, space) = (art.label(&a.gfx, "Remove", f32::INFINITY)?, 9.0 * a.scale);
         let new = lift.is_none();
         if new {
             let (w, h) = (label.width().max(z.lifted()) + 4.0, label.height() + space + z.lifted() + 4.0);
             *lift = Some(Surface::new(&a.gfx, self.ghost, w.ceil() as i32, h.ceil() as i32)?);
         }
         let surf = lift.as_ref().expect("just made");
-        let ((mut x, mut y, mut s), mut alpha) = (d.at, 1.0);
+        let ((mut x, mut up, mut s), mut alpha) = (d.at, 1.0);
         if let Phase::Back(t) = d.phase {
             let mix = |to: f32, from: f32| to + (from - to) * ease(t);
             match self.held_at().and_then(|i| self.boxes.borrow().get(i).copied()) {
-                Some(b) => (x, y, s) = (mix(b.0 + b.1 / 2.0, x), mix(z.middle(b.1), y), mix(b.1, s)),
+                Some(b) => (x, up, s) = (mix(b.0 + b.1 / 2.0, x), mix(z.middle(b.1), up), mix(b.1, s)),
                 None => alpha = t, // it has no place any more
             }
         }
+        let (x, y) = self.floor.get().xy(x, up);
         let (l, t) = ((x - surf.w as f32 / 2.0).floor(), (y + s / 2.0 + 2.0 - surf.h as f32).floor());
         let (to, top) = (surf.canvas(), y - s / 2.0 - t);
         to.clear();
@@ -670,7 +873,6 @@ impl Dock {
         Ok(())
     }
 
-    /// Puts finished pictures in their places. No shape or text is drawn here, which keeps a frame short.
     fn paint(&self) -> Result<()> {
         let t0 = Instant::now();
         let (a, z) = (app(), self.size());
@@ -680,74 +882,52 @@ impl Dock {
         if tiles.is_empty() {
             return Ok(());
         }
-        let (pos, [first, second, l, r]) = self.place(&z);
-        let shown = ease(self.shown.get());
-        if shown == 0.0 {
+        let (pos, ends) = self.place(&z);
+        let [_, _, l, r] = ends;
+        if self.shown.get() == 0.0 {
             *self.boxes.borrow_mut() = pos;
             return Ok(());
         }
-        let light = a.light();
+        let floor = self.floor.get();
         let mut art = self.art.borrow_mut();
         if art.is_none() {
-            *art = Some(self.art(&z, r - l, light)?);
+            *art = Some(Art::new(&a.gfx, &z, r - l, floor.side.upright(), a.corner(), a.scale, a.light())?);
         }
         let art = art.as_mut().expect("just made");
-        let x0 = ((a.sw - surf.w) / 2) as f32;
-        let slide = (1.0 - shown) * (z.plate() + z.gap + 48.0 * a.scale); // far enough to take the shadow along
-        let bottom = surf.h as f32 - z.gap + slide;
-        let top = bottom - z.plate();
+        let (from, (x, y)) = corner(floor, self.room.get(), surf.w, surf.h);
+        let view = View { floor: Floor { side: floor.side, w: surf.w as f32, h: surf.h as f32 }, from: from as f32, base: base(&z, self.shown.get(), a.scale), z: &z };
         let t = Instant::now();
-        self.glass.shape(l, top, r - l, z.plate(), art.radius)?;
+        // The window of the glass is as long as the edge of the screen.
+        let under = if floor.side.upright() { Floor { w: self.deep(), ..floor } } else { Floor { h: self.deep(), ..floor } };
+        let p = View { floor: under, from: 0.0, ..view }.area((l, r), (0.0, z.plate()));
+        self.glass.shape(p.left, p.top, p.right - p.left, p.bottom - p.top, art.radius)?;
         trace::note("glass", t, 0.0);
         let to = surf.canvas();
-        to.clear();
-        // Windows only sends the mouse to pixels that are not fully clear, so the whole area gets a hint of grey.
-        // The gap below is part of it: the very edge of the screen works too.
-        to.set((l - x0) as i32, top as i32, (r - x0) as i32, surf.h, pixel(rgba(0.5, 0.5, 0.5, 0.012)));
-        // The plate keeps its corners and only stretches in between.
-        let (w, pw, cap) = (r - l, art.plate.width(), art.radius + 2.0);
-        to.stretch(&art.plate, l - x0, top, w, art.plate.height(), |d| if d < cap { d } else if d > w - cap { pw - (w - d) } else { cap + (d - cap) * (pw - 2.0 * cap) / (w - 2.0 * cap) });
         let lifted = self.held_at().filter(|_| self.lifted());
-        for (i, t) in tiles.iter().enumerate().filter(|(i, _)| Some(*i) != lifted) {
-            let (x, s) = pos[i];
-            let lift = self.bounce.borrow().get(&t.entry.id).map_or(0.0, |b| b.height() * z.icon * 0.44);
-            self.icons.paint(&to, &t.entry.id, x - x0, bottom - z.pad - s - lift, s);
-            if !t.wins.is_empty() {
-                let d = if t.wins.contains(&a.active.get()) { &art.front } else { &art.dot };
-                let n = d.width();
-                to.put(d, x - x0 + (s - n) / 2.0, bottom - z.pad * 0.4 - n / 2.0, n, n);
-            }
-        }
-        for lx in [Some(second), Some(first).filter(|x| second - x > 0.5)].into_iter().flatten().map(|x| x - x0 - 0.5) {
-            for (c, part) in [(lx.floor(), 1.0 - lx.fract()), (lx.floor() + 1.0, lx.fract())] {
-                to.fill(c as i32, (top + z.pad * 1.6) as i32, c as i32 + 1, (bottom - z.pad * 1.6) as i32, pixel(App::ink_on(light, 0.22 * part)));
-            }
-        }
+        let all = tiles.iter().enumerate().filter(|(i, _)| Some(*i) != lifted).map(|(i, t)| Shown {
+            i,
+            at: pos[i],
+            hop: self.bounce.borrow().get(&t.entry.id).map_or(0.0, |b| b.height() * z.icon * 0.44),
+            dot: (!t.wins.is_empty()).then(|| t.wins.contains(&a.active.get())),
+        });
+        art.draw(&to, &view, ends, all, |i, x, y, s| self.icons.paint(&to, &tiles[i].entry.id, x, y, s));
         trace::note("last icon", t0, pos[pos.len() - 1].0);
         *self.boxes.borrow_mut() = pos;
         if let (true, Some(i)) = (self.inside.get() && !self.lifted(), self.hit()) {
-            let (s, b) = (art.label(&tiles[i].entry.name, light)?, self.boxes.borrow()[i]);
+            let s = art.label(&a.gfx, &tiles[i].entry.name, self.longest())?;
             let (w, h) = (s.width(), s.height());
-            let x = (b.0 + b.1 / 2.0 - x0 - w / 2.0).clamp(4.0, (surf.w as f32 - w - 4.0).max(4.0));
-            to.put(s, x.round(), (bottom - z.pad - b.1 - 9.0 * a.scale - h).round(), w, h);
+            let (l, t) = view.label(self.boxes.borrow()[i], (w, h), a.scale);
+            to.put(s, l, t, w, h);
         }
         let t = Instant::now();
-        let r = surf.present(x0 as i32, a.sh - surf.h, 255);
+        let r = surf.present(x, y, 255);
         trace::note("present", t, 0.0);
         r
     }
 
-    /// The icon at the mouse. Icons share the gap between them, the space around a divider belongs to none.
+    /// The icon at the mouse.
     fn hit(&self) -> Option<usize> {
-        let (m, b) = (self.aim.get(), self.boxes.borrow());
-        let cuts = [self.kept(), b.len().saturating_sub(1)];
-        let sp = self.size().space / 2.0;
-        (0..b.len()).find(|&i| {
-            let l = if i == 0 || cuts.contains(&i) { b[i].0 - sp } else { (b[i - 1].0 + b[i - 1].1 + b[i].0) / 2.0 };
-            let end = b[i].0 + b[i].1;
-            let r = if i + 1 == b.len() || cuts.contains(&(i + 1)) { end + sp } else { (end + b[i + 1].0) / 2.0 };
-            m >= l && m < r
-        })
+        hit(self.aim.get(), &self.boxes.borrow(), self.kept(), self.size().space)
     }
 
     fn animate(&self) {
@@ -763,9 +943,12 @@ impl Dock {
         let toward = |v: f32, t: f32, time: f32| if v < t { (v + ms / time).min(t) } else { (v - ms / time).max(t) };
         let held = self.drag.borrow().as_ref().is_some_and(|d| d.phase == Phase::Held);
         let mut p = POINT::default();
-        if self.real.get() && (held || self.inside.get()) && unsafe { GetCursorPos(&mut p) }.is_ok() && (held || p.y >= app().sh - self.surf.borrow().as_ref().map_or(0, |s| s.h)) {
-            self.aim.set(p.x as f32); // newer than the last mouse message
-            self.high.set(p.y as f32);
+        if self.real.get() && (held || self.inside.get()) && unsafe { GetCursorPos(&mut p) }.is_ok() {
+            let (x, up) = self.floor.get().back(p.x as f32, p.y as f32);
+            if held || up <= self.reach() {
+                self.aim.set(x); // newer than the last mouse message
+                self.high.set(up);
+            }
         }
         if held {
             self.steer();
@@ -822,24 +1005,27 @@ impl Dock {
     }
 
     /// The button went down here. That becomes a click, or a drag when the mouse moves on.
-    fn press(&self, x: f32, y: f32) {
+    fn press(&self, x: f32, up: f32) {
         self.spent.set(false);
         self.drag.replace(None); // one that is still on its way is there now
         self.aim.set(x);
-        self.high.set(y);
+        self.high.set(up);
         let (n, z) = (self.tiles.borrow().len(), self.size());
         let Some(i) = self.hit().filter(|&i| i < n && !app().menu().open.get()) else { return };
         let mut c = POINT::default();
-        let near = unsafe { GetCursorPos(&mut c) }.is_ok() && (c.x as f32 - x).hypot(c.y as f32 - y) < 24.0 * app().scale;
+        let near = unsafe { GetCursorPos(&mut c) }.is_ok() && {
+            let c = self.floor.get().back(c.x as f32, c.y as f32);
+            (c.0 - x).hypot(c.1 - up) < 24.0 * app().scale
+        };
         self.real.set(near); // a test presses without the real mouse
         unsafe { SetCapture(self.hwnd) };
         let b = self.boxes.borrow()[i];
         *self.drag.borrow_mut() = Some(Drag {
             id: self.tiles.borrow()[i].entry.id.clone(),
             phase: Phase::Down,
-            down: (x, y),
-            hold: (b.0 + b.1 / 2.0 - x, z.middle(b.1) - y),
-            off: rest(n, self.kept(), &z, app().sw as f32)[i] - x,
+            down: (x, up),
+            hold: (b.0 + b.1 / 2.0 - x, z.middle(b.1) - up),
+            off: rest(n, self.kept(), &z, self.room.get())[i] - x,
             at: Default::default(),
             far: false,
             to: Land::Home,
@@ -847,9 +1033,9 @@ impl Dock {
     }
 
     /// The mouse moved with the button down on an icon.
-    fn pull(&self, x: f32, y: f32) {
-        self.high.set(y);
-        let phase = self.drag.borrow().as_ref().map(|d| (d.phase, (x - d.down.0).hypot(y - d.down.1)));
+    fn pull(&self, x: f32, up: f32) {
+        self.high.set(up);
+        let phase = self.drag.borrow().as_ref().map(|d| (d.phase, (x - d.down.0).hypot(up - d.down.1)));
         match phase {
             Some((Phase::Down, way)) if way <= 6.0 * app().scale || !self.held_at().is_some_and(|i| self.movable(i)) => return self.moved(x),
             Some((Phase::Down, _)) => self.lift_off(),
@@ -875,11 +1061,11 @@ impl Dock {
     /// Works out where the held icon would land.
     fn steer(&self) {
         let (Some(i), n, p, z) = (self.held_at(), self.tiles.borrow().len(), self.kept(), self.size()) else { return };
-        let (x, top) = (self.aim.get(), app().sh as f32 - z.gap - z.plate());
+        let x = self.aim.get();
         let far = match self.drag.borrow_mut().as_mut().filter(|d| d.phase == Phase::Held) {
             Some(d) => {
-                d.far = top - (self.high.get() + d.hold.1) > z.icon * if d.far { 1.2 } else { 1.5 };
-                d.to = land(x + d.off, d.far, i, d.to, &rest(n, p, &z, app().sw as f32), p, &z);
+                d.far = far(self.high.get() + d.hold.1, d.far, &z);
+                d.to = land(x + d.off, d.far, i, d.to, &rest(n, p, &z, self.room.get()), p, &z);
                 d.far
             }
             None => return,
@@ -981,10 +1167,11 @@ impl Dock {
         }
     }
 
-    /// The place on the screen a mouse message is about.
-    fn on_screen(&self, l: LPARAM) -> (f32, f32) {
-        let h = self.surf.borrow().as_ref().map_or(0, |s| s.h);
-        (lo(l) as f32 + self.left(), (hi(l) + app().sh - h) as f32)
+    /// The place a mouse message is about: along the edge of the screen and up from it.
+    fn spot(&self, l: LPARAM) -> (f32, f32) {
+        let f = self.floor.get();
+        let (_, (x, y)) = self.surf.borrow().as_ref().map_or_else(Default::default, |s| corner(f, self.room.get(), s.w, s.h));
+        f.back((lo(l) + x) as f32, (hi(l) + y) as f32)
     }
 
     pub fn click(&self, i: usize) {
@@ -1014,8 +1201,10 @@ impl Dock {
     fn own_menu(&self) -> Result<()> {
         let (a, z) = (app(), self.size());
         self.held.set(true);
-        let y = a.sh - (z.gap + z.plate() + 8.0 * a.scale) as i32;
-        a.menu().show(At::Above(self.aim.get() as i32, y), vec![Item::new(hiding_label(), toggle_hiding), Item::line(), Item::new("Dock Settings...", edit_settings)])
+        let mut v = vec![Item::new(hiding_label(), toggle_hiding), Item::line(), Item::info("Position on Screen", "")];
+        v.extend(SIDES.map(|(s, name)| Item::new(name, move || move_to(s)).check(Side::of(s) == self.side())));
+        v.extend([Item::line(), Item::new("Dock Settings...", edit_settings)]);
+        a.menu().show(beside(self.floor.get(), self.aim.get(), z.gap + z.plate() + 8.0 * a.scale), v)
     }
 
     pub fn context(&self, i: usize) -> Result<()> {
@@ -1067,7 +1256,7 @@ impl Dock {
         drop(tiles);
         let (x, s) = self.boxes.borrow()[i];
         self.held.set(true);
-        a.menu().show(At::Above((x + s / 2.0) as i32, a.sh - (z.gap + z.pad + s + 10.0 * a.scale) as i32), v)
+        a.menu().show(beside(self.floor.get(), x + s / 2.0, z.gap + z.pad + s + 10.0 * a.scale), v)
     }
 
     /// Used by the tests: pretend the mouse is over icon `i`, or away when negative.
@@ -1081,11 +1270,12 @@ impl Dock {
 
     pub fn describe(&self) -> String {
         let (tiles, boxes, drag, lifted) = (self.tiles.borrow(), self.boxes.borrow(), self.drag.borrow(), self.held_at().filter(|_| self.lifted()));
+        let (floor, z) = (self.floor.get(), self.size());
         let line = |(i, t): (usize, &Tile)| {
-            let x = boxes.get(i).map_or(0.0, |b| b.0 + b.1 / 2.0);
+            let (x, y) = boxes.get(i).map_or((0.0, 0.0), |b| floor.xy(b.0 + b.1 / 2.0, z.middle(b.1)));
             let held = drag.as_ref().filter(|_| lifted == Some(i)).map_or(String::new(), |d| format!(" | lands at {:?}", d.to));
             let hop = self.bounce.borrow().get(&t.entry.id).map_or(String::new(), |b| format!(" | hops={:.2}", b.height()));
-            format!("{} | {} | pinned={} | x={x:.0}{held}{hop} | windows={}", t.entry.name, t.entry.id, t.pinned, t.wins.len())
+            format!("{} | {} | pinned={} | x={x:.0} y={y:.0}{held}{hop} | windows={}", t.entry.name, t.entry.id, t.pinned, t.wins.len())
         };
         tiles.iter().enumerate().map(line).collect::<Vec<_>>().join("\n")
     }
@@ -1135,6 +1325,13 @@ impl Launch {
 pub fn toggle_hiding() {
     let on = !app().cfg().b("dock.autohide", false);
     if cfg::set("dock", "autohide", if on { "true" } else { "false" }).is_ok() {
+        crate::apply_settings();
+    }
+}
+
+/// Lets the dock stand at another edge of the screen, by its name in the settings file.
+fn move_to(side: &str) {
+    if cfg::set("dock", "side", &format!("\"{side}\"")).is_ok() {
         crate::apply_settings();
     }
 }
@@ -1202,25 +1399,34 @@ impl Win for Dock {
     fn msg(&self, h: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         match m {
             WM_MOUSEMOVE if self.holding() => {
-                let (x, y) = self.on_screen(l);
+                let (x, up) = self.spot(l);
                 if w.0 & MK_LBUTTON.0 as usize != 0 {
-                    self.pull(x, y);
+                    self.pull(x, up);
                 } else if self.real.get() {
                     self.cancel(); // the button came up without a word
                 }
             }
             WM_MOUSEMOVE => {
+                let (x, up) = self.spot(l);
+                if up > self.reach() {
+                    if self.inside.get() {
+                        self.left_alone(); // on a name, which goes away now
+                    }
+                    return Some(LRESULT(0));
+                }
                 if !self.inside.get() {
                     self.track();
                 }
                 self.real.set(true);
-                self.moved(self.on_screen(l).0);
+                self.moved(x);
             }
             WM_MOUSELEAVE if self.holding() => {}
             WM_MOUSELEAVE => self.left_alone(),
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
-                let (x, y) = self.on_screen(l);
-                self.press(x, y);
+                let (x, up) = self.spot(l);
+                if up <= self.reach() {
+                    self.press(x, up);
+                }
             }
             WM_CAPTURECHANGED | WM_HOTKEY => {
                 if self.holding() {
@@ -1240,17 +1446,17 @@ impl Win for Dock {
                 self.animate();
             }
             WM_LBUTTONUP => {
-                let (x, y) = self.on_screen(l);
+                let (x, up) = self.spot(l);
                 self.aim.set(x);
                 let pressed = self.holding();
                 if pressed {
-                    self.pull(x, y);
+                    self.pull(x, up);
                     if self.lifted() {
                         self.put_down();
                         return Some(LRESULT(0));
                     }
                 }
-                let over = self.hit().filter(|_| hi(l) >= 0);
+                let over = self.hit().filter(|_| up <= self.reach());
                 // Apps and the bin cannot be dragged, so letting them go somewhere else does nothing.
                 let i = if pressed { self.held_at().filter(|&i| self.movable(i) || over == Some(i)) } else { over };
                 if pressed {
@@ -1266,7 +1472,7 @@ impl Win for Dock {
                 }
             }
             WM_RBUTTONUP => {
-                self.aim.set(self.on_screen(l).0);
+                self.aim.set(self.spot(l).0);
                 let _ = match self.hit() {
                     Some(i) => self.context(i),
                     None => self.own_menu(),
@@ -1288,6 +1494,7 @@ mod tests {
     use super::*;
 
     const SIZE: Size = Size { icon: 50.0, pad: 16.0, space: 12.5, mag: 1.5, gap: 7.5, label: 42.5 };
+    const SCREEN: (f32, f32) = (0.0, 1920.0);
 
     /// Moves the mouse over the whole dock in tiny steps. Every icon and both ends have to glide: never further
     /// than the mouse itself, and never back and forth, or the dock looks as if it shakes.
@@ -1297,7 +1504,7 @@ mod tests {
         let mut worst = (0.0f32, 0.0, 0);
         let mut turns = 0;
         for (n, p) in [(14, 11), (12, 11), (3, 2)] {
-            let row = rest(n, p, &z, 1920.0);
+            let row = rest(n, p, &z, SCREEN);
             let at = |m: f32| {
                 let (t, ends) = spread(&row, &z, Some((m, 1.0)));
                 t.iter().map(|t| t.0 + t.1 / 2.0).chain(ends).collect::<Vec<_>>()
@@ -1318,7 +1525,7 @@ mod tests {
             }
         }
         // At rest the icons stand in line, and a grown icon stays centred under the mouse.
-        let row = rest(14, 11, &z, 1920.0);
+        let row = rest(14, 11, &z, SCREEN);
         let (t, [_, _, l, r]) = spread(&row, &z, None);
         assert!((l + r - 1920.0).abs() < 0.01 && t.iter().all(|t| t.1 == 50.0) && (t[1].0 - t[0].0 - 62.5).abs() < 0.01 && (t[13].0 - t[12].0 - 87.5).abs() < 0.01);
         let (g, _) = spread(&row, &z, Some((t[13].0 + 25.0, 1.0)));
@@ -1327,9 +1534,290 @@ mod tests {
         assert!(worst.0 <= 0.25 && turns == 0, "for a mouse step of 0.25 pixels, icon {} jumps {:.1} pixels at x={:.0}; {turns} moves in the wrong direction", worst.2, worst.0, worst.1);
     }
 
+    const ALL: [Side; 3] = [Side::Bottom, Side::Left, Side::Right];
+
+    /// The screen of this PC with a dock at this side, and what it has of that edge: the menu bar takes 35 pixels.
+    fn stage(side: Side) -> (Floor, (f32, f32)) {
+        (Floor { side, w: 1920.0, h: 1200.0 }, if side.upright() { (35.0, 1200.0) } else { (0.0, 1920.0) })
+    }
+
+    fn sizes(size: f32, mag: f32, gap: f32) -> cfg::Cfg {
+        let mut c = cfg::Cfg::parse(cfg::DEFAULT);
+        for (key, v) in [("dock.size", size), ("dock.magnify", mag), ("dock.gap", gap)] {
+            c.put(key, &format!("{v}"));
+        }
+        c
+    }
+
+    /// These numbers and formulas are those of the dock before it could stand anywhere but at the bottom.
+    #[test]
+    fn the_bottom_is_as_it_was() {
+        let (f, room) = stage(Side::Bottom);
+        let s = 1.25;
+        for (size, mag, gap, n, p, mouse, want, left, some) in [
+            (40.0, 1.5, 6.0, 14, 9, None, (1320, 157), 300, [(0, 503.75, 50.0), (9, 1091.25, 50.0), (13, 1366.25, 50.0)]),
+            (40.0, 1.5, 6.0, 14, 9, Some(960.0), (1320, 157), 300, [(5, 779.3642, 51.967724), (7, 931.9274, 74.885574), (13, 1402.5, 50.0)]),
+            (44.0, 1.35, 9.0, 9, 6, Some(960.0), (1046, 162), 437, [(0, 602.0875, 55.0), (5, 979.297, 71.24411), (6, 1097.3483, 55.889587)]),
+            (28.0, 2.2, 0.0, 23, 15, Some(700.5), (1498, 142), 211, [(4, 556.2436, 47.47833), (6, 714.5802, 71.7931), (22, 1502.15, 35.0)]),
+            (96.0, 1.0, 40.0, 5, 3, None, (1190, 287), 365, [(0, 540.0, 120.0), (3, 1050.0, 120.0), (4, 1260.0, 120.0)]),
+            (53.0, 1.7, 3.0, 40, 26, Some(960.0), (1920, 201), 0, [(0, 13.656683, 35.85992), (20, 937.19196, 60.846973), (39, 1870.4833, 35.85992)]),
+        ] {
+            let c = sizes(size, mag, gap);
+            let of = |n| Size::of(n, &c, s, room.1 - room.0, false);
+            let (z, row) = (of(n), rest(n, p, &of(n), room));
+            let (w, h) = picture(Side::Bottom, &z, row[n + 3] - row[n + 2], of(0).height(), 0.0, room, s);
+            assert_eq!((w, h), want);
+            assert_eq!(corner(f, room, w, h), (left, (left, 1200 - h)));
+            let (boxes, _) = spread(&row, &z, mouse.map(|m| (m, 1.0)));
+            for (i, x, large) in some {
+                assert!((boxes[i].0 - x).abs() < 0.001 && (boxes[i].1 - large).abs() < 0.001, "{i}: {:?}", boxes[i]);
+            }
+            for shown in [1.0, 0.5, 0.2] {
+                let slide = (1.0 - ease(shown)) * (z.plate() + z.gap + 48.0 * s);
+                let bottom = h as f32 - z.gap + slide;
+                let v = View { floor: Floor { side: Side::Bottom, w: w as f32, h: h as f32 }, from: left as f32, base: base(&z, shown, s), z: &z };
+                let close = |a: D2D_RECT_F, b: D2D_RECT_F| assert!([a.left - b.left, a.top - b.top, a.right - b.right, a.bottom - b.bottom].iter().all(|d| d.abs() < 0.001), "{a:?} {b:?}");
+                let (x, q) = boxes[some[1].0];
+                let x = x - left as f32;
+                close(v.area((left as f32, left as f32 + 9.0), (0.0, z.plate())), rect(0.0, bottom - z.plate(), 9.0, bottom));
+                close(v.icon(boxes[some[1].0], 11.0), rect(x, bottom - z.pad - q - 11.0, x + q, bottom - z.pad - 11.0));
+                close(v.dot(boxes[some[1].0], 7.0), rect(x + (q - 7.0) / 2.0, bottom - z.pad * 0.4 - 3.5, x + (q + 7.0) / 2.0, bottom - z.pad * 0.4 + 3.5));
+                let name = ((x + q / 2.0 - 40.0).clamp(4.0, w as f32 - 84.0).round(), (bottom - z.pad - q - 9.0 * s - 31.0).round());
+                assert_eq!(v.label(boxes[some[1].0], (80.0, 31.0), s), name);
+                let cut = RECT { left: 100, top: (bottom - z.plate() + z.pad * 1.6) as i32, right: 101, bottom: (bottom - z.pad * 1.6) as i32 };
+                assert_eq!(v.divider(left as f32 + 100.75), [(cut, 0.75), (RECT { left: 101, right: 102, ..cut }, 0.25)]);
+            }
+        }
+    }
+
+    /// Every icon count and size, the mouse everywhere along the edge: all of it is on the screen, nothing covers
+    /// anything, and the icon that gets a click is the one that is drawn there.
+    #[test]
+    fn everything_has_its_place_on_every_side() {
+        let s = 1.25;
+        for (side, (f, room)) in ALL.map(|side| (side, stage(side))) {
+            for ((size, mag, gap), n) in [(40.0, 1.5, 6.0), (24.0, 2.2, 0.0), (96.0, 2.2, 40.0), (64.0, 1.0, 12.0)].into_iter().flat_map(|c| [2, 3, 9, 14, 23, 40].map(|n| (c, n))) {
+                let c = sizes(size, mag, gap);
+                let of = |n| Size::of(n, &c, s, room.1 - room.0, side.upright());
+                let (z, p) = (of(n), (n * 2 / 3).max(1));
+                let row = rest(n, p, &z, room);
+                let long = row[n + 3] - row[n + 2];
+                let name = (200.0, 31.0);
+                let (w, h) = picture(side, &z, long, of(0).height(), name.0, room, s);
+                let (from, (x0, y0)) = corner(f, room, w, h);
+                let v = View { floor: Floor { side, w: w as f32, h: h as f32 }, from: from as f32, base: base(&z, 1.0, s), z: &z };
+                let on = |r: D2D_RECT_F| rect(r.left + x0 as f32, r.top + y0 as f32, r.right + x0 as f32, r.bottom + y0 as f32);
+                let what = |i: usize, m: f32| format!("{side:?}, icon {i} of {n}, size {size}, growth {mag}, mouse {m}");
+                let within = |r: &D2D_RECT_F, o: &D2D_RECT_F| r.left >= o.left - 0.01 && r.top >= o.top - 0.01 && r.right <= o.right + 0.01 && r.bottom <= o.bottom + 0.01;
+                let screen = rect(0.0, if side.upright() { 35.0 } else { 0.0 }, 1920.0, 1200.0);
+                let paper = rect(x0 as f32, y0 as f32, (x0 + w) as f32, (y0 + h) as f32);
+                assert!(within(&paper, &screen), "{paper:?}");
+                // At the bottom a very long and very magnified dock has always grown over both ends.
+                if !side.upright() && long + z.icon * REACH * (z.mag - 1.0) > 1920.0 {
+                    continue;
+                }
+                for k in 0..=170 {
+                    let (m, grow) = (room.0 + (room.1 - room.0) * k as f32 / 170.0, [1.0, 0.4, 0.0][k % 3]);
+                    let (boxes, ends) = spread(&row, &z, Some((m, grow)));
+                    let plate = on(v.area((ends[2], ends[3]), (0.0, z.plate())));
+                    assert!(within(&plate, &paper), "{plate:?} {}", what(0, m));
+                    for i in 0..n {
+                        let r = on(v.icon(boxes[i], 0.0));
+                        assert!(within(&r, &paper) && within(&on(v.icon(boxes[i], z.icon * 0.44)), &paper), "{r:?} {}", what(i, m));
+                        // Growing icons stand on one line at the edge and reach for the middle of the screen.
+                        let outer = [1200.0 - r.bottom, r.left, 1920.0 - r.right][side as usize];
+                        assert!((outer - z.gap - z.pad).abs() < 0.01, "{}", what(i, m));
+                        // One after the other, from left to right or from top to bottom.
+                        let (start, end) = if side.upright() { (r.top, r.bottom) } else { (r.left, r.right) };
+                        assert!((start - boxes[i].0).abs() < 0.01, "{}", what(i, m));
+                        if i + 1 < n {
+                            let next = on(v.icon(boxes[i + 1], 0.0));
+                            assert!(if side.upright() { next.top } else { next.left } > end + 1.0, "{}", what(i, m));
+                        }
+                        // Its dot is between it and the edge, inside the glass.
+                        let d = on(v.dot(boxes[i], 4.75));
+                        assert!(within(&d, &plate) && match side {
+                            Side::Bottom => d.top >= r.bottom,
+                            Side::Left => d.right <= r.left,
+                            Side::Right => d.left >= r.right,
+                        }, "{}", what(i, m));
+                        for t in [0.02, 0.5, 0.98] {
+                            let (x, y) = (r.left + (r.right - r.left) * t, r.top + (r.bottom - r.top) * t);
+                            assert_eq!(hit(f.back(x, y).0, &boxes, p, z.space), Some(i), "{}", what(i, m));
+                        }
+                        // Its name is beside or above it.
+                        let (x, y) = v.label(boxes[i], name, s);
+                        let t = on(rect(x, y, x + name.0, y + name.1));
+                        assert!(within(&t, &paper) && match side {
+                            Side::Bottom => t.bottom < r.top - 8.0,
+                            Side::Left => t.left > r.right + 8.0,
+                            Side::Right => t.right < r.left - 8.0,
+                        }, "{t:?} {r:?} {}", what(i, m));
+                        if side.upright() {
+                            let end = t.top <= paper.top + 4.5 || t.bottom >= paper.bottom - 4.5; // there it stays on the screen
+                            assert!(end || ((t.top + t.bottom) - (r.top + r.bottom)).abs() < 2.1, "{t:?} {r:?} {}", what(i, m));
+                        }
+                    }
+                    // The dividers cross the glass between two icons.
+                    for (cut, i) in [(ends[0], p), (ends[1], n - 1)] {
+                        assert!(boxes[i - 1].0 + boxes[i - 1].1 < cut && cut < boxes[i].0, "{}", what(i, m));
+                        let (q, _) = v.divider(cut)[0];
+                        let (wide, high) = (q.right - q.left, q.bottom - q.top);
+                        assert!(if side.upright() { high == 1 && wide > 5 } else { wide == 1 && high > 5 }, "{wide} {high}");
+                        assert_eq!(hit(cut, &boxes, p, z.space), None, "{}", what(i, m));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn icons_shrink_when_the_edge_is_too_short() {
+        let c = sizes(40.0, 1.5, 6.0);
+        let icon = |n, side: Side| Size::of(n, &c, 1.25, if side.upright() { 1165.0 } else { 1920.0 }, side.upright()).icon;
+        for side in ALL {
+            assert!((1..60).all(|n| icon(n + 1, side) <= icon(n, side)), "{side:?}");
+            assert_eq!(icon(14, side), 50.0, "the usual number has its full size");
+        }
+        assert!(icon(25, Side::Bottom) == 50.0 && icon(25, Side::Left) < 36.0 && icon(25, Side::Left) == icon(25, Side::Right));
+    }
+
+    #[test]
+    fn it_slides_away_over_its_own_edge() {
+        let strips = ALL.map(|side| whole(stage(side).0.area(stage(side).1, (0.0, 1.0))));
+        assert_eq!(strips, [RECT { left: 0, top: 1199, right: 1920, bottom: 1200 }, RECT { left: 0, top: 35, right: 1, bottom: 1200 }, RECT { left: 1919, top: 35, right: 1920, bottom: 1200 }]);
+        for (side, (f, room)) in ALL.map(|side| (side, stage(side))) {
+            let z = Size::of(9, &sizes(40.0, 1.5, 6.0), 1.25, room.1 - room.0, side.upright());
+            let row = rest(9, 6, &z, room);
+            let at = |shown: f32| View { floor: f, from: 0.0, base: base(&z, shown, 1.25), z: &z }.area((row[11], row[12]), (0.0, z.plate()));
+            let out = |r: D2D_RECT_F| [r.top - 1200.0, -r.right, r.left - 1920.0][side as usize]; // how far it is beyond the edge
+            assert_eq!(out(at(1.0)), -(z.gap + z.plate()), "{side:?}");
+            assert!(out(at(0.0)) >= 47.0, "{side:?}: the shadow is gone too");
+            let mut last = at(1.0);
+            for k in 1..=20 {
+                let now = at(1.0 - k as f32 / 20.0);
+                assert!(out(now) > out(last), "{side:?}");
+                let still = if side.upright() { (now.top, now.bottom) == (last.top, last.bottom) } else { (now.left, now.right) == (last.left, last.right) };
+                assert!(still, "{side:?}: it only moves towards its edge");
+                last = now;
+            }
+        }
+    }
+
+    #[test]
+    fn menus_open_beside_the_icon() {
+        let at = |side| beside(stage(side).0, 600.0, 101.5);
+        assert!(matches!(at(Side::Bottom), At::Above(600, 1099)));
+        assert!(matches!(at(Side::Left), At::RightOf(101, 600)));
+        assert!(matches!(at(Side::Right), At::LeftOf(1819, 600)));
+    }
+
+    /// Holds an icon at places on the screen, as the mouse does.
+    #[test]
+    fn icons_can_be_dragged_on_every_side() {
+        for (side, (f, room)) in ALL.map(|side| (side, stage(side))) {
+            let home = rest(9, 6, &SIZE, room);
+            let drop = |(x, y): (f32, f32), i: usize, was: Land| {
+                let (along, up) = f.back(x, y);
+                land(along, far(up, was == Land::Gone, &SIZE), i, was, &home, 6, &SIZE)
+            };
+            for k in 1..6 {
+                assert_eq!(drop(f.xy(home[k], 40.0), 2, Land::Pin(1)), Land::Pin(k - 1), "{side:?}");
+                assert_eq!(drop(f.xy(home[k], 170.0), 2, Land::Pin(1)), Land::Gone, "{side:?}: dragged towards the middle of the screen");
+                assert_eq!(drop(f.xy(home[k], 155.0), 2, Land::Pin(1)), Land::Pin(k - 1), "{side:?}");
+                assert_eq!(drop(f.xy(home[k], 155.0), 2, Land::Gone), Land::Gone, "{side:?}: it takes a little more to come back");
+            }
+            assert_eq!(drop((960.0, 600.0), 3, Land::Pin(2)), Land::Gone, "{side:?}");
+            assert_eq!(drop((960.0, 600.0), 7, Land::Home), Land::Home, "{side:?}: an app that is only open goes back");
+        }
+    }
+
+    /// With MAC_SHELL_DOCK set, a picture is written there (PPM): three docks on one small screen, light and dark, above at
+    /// rest and below with the mouse on an icon, a starting app and a name.
+    #[test]
+    fn every_side_can_be_drawn() {
+        let g = Gfx::new().unwrap();
+        g.use_font("Inter");
+        let s = 1.25;
+        let (sw, sh, bar) = (1400i32, 960i32, 35.0);
+        let c = sizes(40.0, 1.5, 6.0);
+        let names = ["Apps", "Files", "Browser", "Letters", "Music", "A program with quite a long name", "Editor", "Paint", "Bin"];
+        let colours = [(0.35, 0.36, 0.40), (0.16, 0.55, 0.95), (0.95, 0.55, 0.15), (0.25, 0.72, 0.38), (0.92, 0.26, 0.38), (0.52, 0.36, 0.85), (0.10, 0.62, 0.66), (0.93, 0.76, 0.20), (0.62, 0.64, 0.68)];
+        let icons: Vec<Sprite> = colours.iter().map(|c| {
+            let paint = |rt: &ID2D1RenderTarget| unsafe {
+                rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(0.0, 0.0, 75.0, 75.0), radiusX: 17.0, radiusY: 17.0 }, &brush(rt, rgba(c.0, c.1, c.2, 1.0))?);
+                rt.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: 37.5, Y: 30.0 }, radiusX: 14.0, radiusY: 14.0 }, &brush(rt, rgba(1.0, 1.0, 1.0, 0.9))?);
+                rt.FillRectangle(&rect(18.0, 52.0, 57.0, 58.0), &brush(rt, rgba(1.0, 1.0, 1.0, 0.9))?);
+                Ok(())
+            };
+            g.sprite(75, 75, paint).unwrap()
+        }).collect();
+        let mut all = vec![0u32; (sw * 2 * sh * 2) as usize];
+        for (cell, (light, busy)) in [(true, false), (false, false), (true, true), (false, true)].into_iter().enumerate() {
+            let mut docks = vec![];
+            for side in ALL {
+                let (f, room) = (Floor { side, w: sw as f32, h: sh as f32 }, if side.upright() { (bar, sh as f32) } else { (0.0, sw as f32) });
+                let of = |n| Size::of(n, &c, s, room.1 - room.0, side.upright());
+                let (n, z) = (names.len(), of(names.len()));
+                let row = rest(n, 6, &z, room);
+                let (boxes, ends) = spread(&row, &z, busy.then_some((row[5], 1.0)));
+                let mut art = Art::new(&g, &z, row[n + 3] - row[n + 2], side.upright(), 0.0, s, light).unwrap();
+                let most = if side.upright() { LONGEST * s } else { f32::INFINITY };
+                let name = label_width(&g, names[5], s).unwrap().min(most);
+                let (w, h) = picture(side, &z, row[n + 3] - row[n + 2], of(0).height(), name, room, s);
+                let (from, at) = corner(f, room, w, h);
+                let v = View { floor: Floor { side, w: w as f32, h: h as f32 }, from: from as f32, base: base(&z, 1.0, s), z: &z };
+                let surf = Surface::new(&g, HWND::default(), w, h).unwrap();
+                let to = surf.canvas();
+                let shown = (0..n).map(|i| Shown { i, at: boxes[i], hop: if busy && i == 1 { z.icon * 0.44 } else { 0.0 }, dot: [None, Some(false), None, Some(true), None, None, Some(false), Some(false), None][i] });
+                art.draw(&to, &v, ends, shown, |i, x, y, s| to.put(&icons[i], x, y, s, s));
+                if busy {
+                    let t = art.label(&g, names[5], most).unwrap();
+                    let (x, y) = v.label(boxes[5], (t.width(), t.height()), s);
+                    to.put(t, x, y, t.width(), t.height());
+                }
+                docks.push((surf, at, View { floor: f, from: 0.0, ..v }.area((ends[2], ends[3]), (0.0, z.plate())), art.radius));
+            }
+            let back = g.sprite(sw, sh, |rt| unsafe {
+                let ink = |a: f32| if light { rgba(1.0, 1.0, 1.0, a) } else { rgba(0.0, 0.0, 0.0, a) };
+                rt.FillRectangle(&rect(0.0, 0.0, sw as f32, sh as f32), &brush(rt, if light { rgba(0.55, 0.66, 0.80, 1.0) } else { rgba(0.16, 0.20, 0.34, 1.0) })?);
+                rt.FillRectangle(&rect(0.0, 0.0, sw as f32, bar), &brush(rt, ink(0.3))?);
+                for (_, _, r, radius) in &docks {
+                    rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: *r, radiusX: *radius, radiusY: *radius }, &brush(rt, ink(0.35))?);
+                }
+                Ok(())
+            }).unwrap();
+            let (cx, cy) = (cell as i32 % 2 * sw, cell as i32 / 2 * sh);
+            for y in 0..sh {
+                for x in 0..sw {
+                    let mut p = back.pixels()[((y + 1) * (sw + 2) + x + 1) as usize];
+                    for (surf, at, ..) in &docks {
+                        let (x, y) = (x - at.0, y - at.1);
+                        if x >= 0 && y >= 0 && x < surf.w && y < surf.h {
+                            let o = surf.pixels()[(y * surf.w + x) as usize];
+                            let mix = |k: u32| ((o >> k & 255) + (p >> k & 255) * (255 - (o >> 24)) / 255).min(255) << k;
+                            p = mix(0) | mix(8) | mix(16);
+                        }
+                    }
+                    all[((cy + y) * sw * 2 + cx + x) as usize] = p;
+                }
+            }
+            // The docks at the left and right are the same picture, seen in a mirror: only the light on the icons is not.
+            let (l, r) = (&docks[1].0, &docks[2].0);
+            assert_eq!((l.w, l.h, docks[1].1.0, docks[1].1.1, docks[2].1.0), (r.w, r.h, 0, docks[2].1.1, sw - r.w));
+            let dock = |s: &Surface, x: i32, y: i32| s.pixels()[(y * s.w + x) as usize] >> 24 != 0;
+            assert!((0..l.h).all(|y| (0..20).all(|x| dock(l, x, y) == dock(r, r.w - 1 - x, y))));
+        }
+        if let Some(p) = std::env::var_os("MAC_SHELL_DOCK") {
+            let mut out = format!("P6 {} {} 255\n", sw * 2, sh * 2).into_bytes();
+            out.extend(all.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
+            fs::write(p, out).unwrap();
+        }
+    }
+
     /// A dock with Apps, five pinned icons, two open apps and the bin.
     fn nine() -> Vec<f32> {
-        rest(9, 6, &SIZE, 1920.0)
+        rest(9, 6, &SIZE, SCREEN)
     }
 
     #[test]
@@ -1365,7 +1853,7 @@ mod tests {
             assert_eq!(at(home[1], i, Land::Pin(5)), Land::Pin(0));
             assert_eq!(land(home[2], true, i, Land::Pin(1), &home, 6, &SIZE), Land::Home, "nothing to remove");
         }
-        let bare = rest(3, 1, &SIZE, 1920.0); // no pinned icons yet
+        let bare = rest(3, 1, &SIZE, SCREEN); // no pinned icons yet
         assert_eq!(land(bare[0], false, 1, Land::Home, &bare, 1, &SIZE), Land::Pin(0));
     }
 
@@ -1398,7 +1886,7 @@ mod tests {
                     assert_eq!(others(&v), others(&(0..n).collect::<Vec<_>>()), "the others keep their order");
                     // The gap is exactly where the icon lands, so nothing moves after the drop.
                     if to != Land::Gone {
-                        let (gap, done) = (parted(n, p, i, to, 0.0, &SIZE, 1920.0), rest(n, q, &SIZE, 1920.0));
+                        let (gap, done) = (parted(n, p, i, to, 0.0, &SIZE, SCREEN), rest(n, q, &SIZE, SCREEN));
                         assert!(v.iter().enumerate().all(|(j, &o)| gap[o] == done[j]) && gap[n..] == done[n..]);
                     }
                 }
@@ -1452,7 +1940,7 @@ mod tests {
     fn a_drag_never_makes_icons_jump() {
         let z = SIZE;
         for (n, p, i) in [(9, 6, 1), (9, 6, 5), (9, 6, 7), (4, 2, 2), (3, 1, 1)] {
-            let home = rest(n, p, &z, 1920.0);
+            let home = rest(n, p, &z, SCREEN);
             let mut row: Vec<Spot> = home.iter().map(|x| Spot { x: *x, v: 0.0 }).collect();
             let mut to = if i < p { Land::Pin(i - 1) } else { Land::Home };
             let (l, r) = (home[0] - 100.0, home[n - 1] + 100.0);
@@ -1462,7 +1950,7 @@ mod tests {
                 if seen.last() != Some(to) {
                     seen.push(*to);
                 }
-                let goal = parted(n, p, i, *to, row[i].x, &z, 1920.0);
+                let goal = parted(n, p, i, *to, row[i].x, &z, SCREEN);
                 let mut calm = true;
                 for (k, (s, x)) in row.iter_mut().zip(&goal).enumerate() {
                     let old = s.x;

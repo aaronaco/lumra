@@ -366,12 +366,13 @@ impl Canvas<'_> {
 
     /// Copies a picture, scaled to this size. Positions may lie between pixels, so slow movement stays smooth.
     pub fn put(&self, s: &Sprite, x: f32, y: f32, w: f32, h: f32) {
-        let k = s.width() / w;
-        self.stretch(s, x, y, w, h, |d| d * k);
+        let (k, q) = (s.width() / w, s.height() / h);
+        self.stretch(s, x, y, w, h, |d| d * k, |d| d * q);
     }
 
-    /// Like `put`, but `at` decides which column of the picture is shown at each distance from the left edge.
-    pub fn stretch(&self, s: &Sprite, x: f32, y: f32, w: f32, h: f32, at: impl Fn(f32) -> f32) {
+    /// Like `put`, but `column` decides which column of the picture is shown at each distance from the left edge, and `line`
+    /// which line at each distance from the top.
+    pub fn stretch(&self, s: &Sprite, x: f32, y: f32, w: f32, h: f32, column: impl Fn(f32) -> f32, line: impl Fn(f32) -> f32) {
         let span = |from: f32, len: f32, max: i32| ((from - 1.0).floor() as i32).clamp(0, max)..((from + len + 1.0).ceil() as i32).clamp(0, max);
         // The spot in the picture, counted with its clear border, as a whole pixel and a rest of up to 128.
         let spot = |v: f32, n: usize| {
@@ -379,11 +380,10 @@ impl Canvas<'_> {
             let i = (v as usize).min(n - 2);
             (i, ((v - i as f32) * 128.0) as i16)
         };
-        let cols: Vec<(usize, i16)> = span(x, w, self.w).map(|c| spot(at(c as f32 + 0.5 - x), s.w)).collect();
+        let cols: Vec<(usize, i16)> = span(x, w, self.w).map(|c| spot(column(c as f32 + 0.5 - x), s.w)).collect();
         let left = span(x, w, self.w).start;
-        let k = s.height() / h;
         for row in span(y, h, self.h) {
-            let (j, fy) = spot((row as f32 + 0.5 - y) * k, s.h);
+            let (j, fy) = spot(line(row as f32 + 0.5 - y), s.h);
             unsafe {
                 let zero = _mm_setzero_si128();
                 let (up, down) = (s.px.as_ptr().add(j * s.w), s.px.as_ptr().add((j + 1) * s.w));

@@ -72,6 +72,10 @@ impl App {
     pub fn menu(&self) -> &Rc<Menu> {
         self.menu.get().expect("menu is created at startup")
     }
+    /// Where panels at the right end: at the edge of the screen, or beside a dock that stands there.
+    pub fn right(&self) -> i32 {
+        self.sw - self.dock.get().map_or(0, |d| d.keeps_right())
+    }
     /// Something that belongs to the menu bar is open: a menu, Control Center or Notification Center.
     pub fn bar_busy(&self) -> bool {
         self.menu().open.get() || self.control.get().is_some_and(|c| c.open.get()) || self.center.get().is_some_and(|c| c.open.get())
