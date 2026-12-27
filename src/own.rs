@@ -28,29 +28,35 @@ pub struct Own {
     pub id: &'static str, // how the dock and the list of apps know it
     pub name: &'static str,
     pub word: &'static str, // starts it: mac-shell settings
+    pub many: bool,         // each start opens another window. For the dock they are one app all the same
 }
 
-pub const SETTINGS: Own = Own { id: "mac-shell:settings", name: "Desktop Settings", word: "settings" };
-pub const ACTIVITY: Own = Own { id: "mac-shell:activity", name: "Activity Monitor", word: "activity" };
-pub const ALL: [&Own; 2] = [&SETTINGS, &ACTIVITY];
+pub const SETTINGS: Own = Own { id: "mac-shell:settings", name: "Desktop Settings", word: "settings", many: false };
+pub const ACTIVITY: Own = Own { id: "mac-shell:activity", name: "Activity Monitor", word: "activity", many: false };
+pub const FINDER: Own = Own { id: "mac-shell:finder", name: "Finder", word: "finder", many: true };
+pub const ALL: [&Own; 3] = [&SETTINGS, &ACTIVITY, &FINDER];
+
+/// Written on each of these windows: its place in ALL, from 1. The title can be the name of a folder or file.
+const KIND: PCWSTR = w!("mac-shell own");
 
 pub fn by_id(id: &str) -> Option<&'static Own> {
     ALL.into_iter().find(|o| o.id == id)
 }
 
 impl Own {
+    /// Its window, or the one in front when there are several.
     pub fn find(&self) -> Option<HWND> {
-        unsafe { FindWindowW(w!("MacShellWindow"), PCWSTR(wide(self.name).as_ptr())) }.ok()
+        windows().find(|w| w.1.id == self.id).map(|w| w.0)
     }
 
     /// Opens the window, or brings it to the front. `what` is for the window: a page of the settings.
     pub fn open(&self, what: usize) {
-        if self.already(what) {
+        if !self.many && self.already(what) {
             return;
         }
         let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
         if let Ok(e) = std::env::current_exe() {
-            let _ = std::process::Command::new(e).args([self.word, &what.to_string()]).spawn();
+            let _ = std::process::Command::new(e).arg(self.word).args((!self.many).then(|| what.to_string())).spawn();
         }
     }
 
@@ -75,12 +81,22 @@ fn hand(what: usize, h: HWND) -> bool {
 
 /// Which of our own windows this is. They want to be asked before they are minimised.
 pub fn of(h: HWND) -> Option<&'static Own> {
-    ALL.into_iter().find(|o| o.find() == Some(h))
+    ALL.get((unsafe { GetPropW(h, KIND) }.0 as usize).wrapping_sub(1)).copied()
+}
+
+/// All of them that are open, the one in front first.
+fn windows() -> impl Iterator<Item = (HWND, &'static Own)> {
+    let mut last = None;
+    let all = std::iter::from_fn(move || {
+        last = unsafe { FindWindowExW(None, last, w!("MacShellWindow"), None) }.ok();
+        last
+    });
+    all.filter_map(|h| Some((h, of(h)?)))
 }
 
 /// Closes them, when the desktop is quit.
 pub fn close_all() {
-    for h in ALL.iter().filter_map(|o| o.find()) {
+    for h in windows().map(|w| w.0).collect::<Vec<_>>() {
         let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
     }
 }
@@ -163,6 +179,8 @@ impl Frame {
             let (x, y) = ((GetSystemMetrics(SM_CXSCREEN) - w) / 2, ((GetSystemMetrics(SM_CYSCREEN) - h) as f32 * 0.42) as i32);
             // The glass owns the window, so the two always stay together, the window in front.
             let hwnd = create_app(PCWSTR(wide(o.name).as_ptr()), glass.hwnd, x, y)?;
+            let kind = ALL.iter().position(|a| a.id == o.id).map_or(0, |i| i + 1);
+            SetPropW(hwnd, KIND, Some(HANDLE(kind as *mut _)))?;
             let a = install(gfx, compose, scale, hwnd);
             let _ = a.menu.set(Menu::new(&a.compose)?);
             glass.place(x, y, w, h, CORNER * scale)?;
@@ -197,13 +215,14 @@ impl Frame {
         if self.least.is_none() {
             return;
         }
-        let r = match self.before.take() {
-            Some(r) => r,
-            None => {
-                let mut r = RECT::default();
-                let _ = unsafe { GetWindowRect(self.hwnd, &mut r) };
-                self.before.set(Some(r));
-                self.room()
+        let (mut now, room) = (RECT::default(), self.room());
+        let _ = unsafe { GetWindowRect(self.hwnd, &mut now) };
+        // Only from there it goes back: the user may have changed the size again since.
+        let r = match self.before.get() {
+            Some(r) if now == room => r,
+            _ => {
+                self.before.set(Some(now));
+                room
             }
         };
         let _ = unsafe { SetWindowPos(self.hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE) };
@@ -304,8 +323,7 @@ pub fn msg(me: &dyn Inside, h: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<Opt
                 let p = f.corner();
                 if !IsIconic(h).as_bool() {
                     if f.least.is_some() && f.fit() {
-                        me.resized();
-                        let _ = me.render();
+                        me.resized(); // and WM_SIZE comes next, which draws it
                     } else {
                         let _ = f.glass.go(p.0, p.1);
                     }
