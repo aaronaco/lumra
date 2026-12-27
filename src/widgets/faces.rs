@@ -5,8 +5,7 @@ use super::{
 };
 use crate::{
     app::App,
-    center::{Sheet, days},
-    dates::{self, Month},
+    dates::{self, Month, Sheet},
     gfx::*,
     signs::{Sign, To, path, round_ends, sign},
     sys::{self, Battery},
@@ -233,7 +232,7 @@ impl Page<'_> {
         }
         let up = if title { 0.0 } else { 9.0 };
         let row = (SMALL - 13.0 + up * 0.2 - (top - up)) / weeks;
-        days(self.g, self.rt, self.s, self.light, d.month, Some(d.day), &Sheet { left, column, names: (28.0 - up, 42.0 - up, 9.0), top: top - up, row, font: 10.5, dot: row.min(column) / 2.0 - 0.3, others: false })
+        dates::draw(self.g, self.rt, self.s, self.light, d.month, Some(d.day), &Sheet { left, column, names: (28.0 - up, 42.0 - up, 9.0), top: top - up, row, font: 10.5, dot: row.min(column) / 2.0 - 0.3, others: false })
     }
 
     /// The day in large numbers, in the square on the left.

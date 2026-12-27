@@ -82,7 +82,7 @@ pub fn attach(h: HWND, o: Rc<dyn Win>) {
     }
 }
 
-/// Closes a window and lets go of the object that handles its messages.
+/// Removes a window made with `create`, and lets go of its object.
 pub fn destroy(h: HWND) {
     unsafe {
         let p = SetWindowLongPtrW(h, GWLP_USERDATA, 0) as *mut Rc<dyn Win>;

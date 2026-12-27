@@ -214,6 +214,7 @@ impl win::Win for Main {
                 if let Some(d) = a.dock.get() {
                     d.look_at_bin();
                 }
+                widgets::tick();
                 if let Some(c) = a.control.get() {
                     c.refresh();
                 }
@@ -223,7 +224,6 @@ impl win::Win for Main {
                 if let Some(c) = a.center.get() {
                     c.refresh(false);
                 }
-                widgets::tick();
                 if taskbar::is_hidden_by_us() {
                     taskbar::keep_hidden();
                 }
@@ -483,10 +483,10 @@ fn run() -> Result<i32> {
             DispatchMessageW(&msg);
         }
         switcher::stop();
-        widgets::close();
         if let Some(b) = a.bar.get() {
             appbar::release(b.hwnd);
         }
+        widgets::close();
         if let Some(d) = a.dock.get() {
             appbar::release(d.hwnd);
         }

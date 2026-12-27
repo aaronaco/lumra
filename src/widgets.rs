@@ -49,7 +49,7 @@ const CROSS: D2D_RECT_F = D2D_RECT_F { left: 0.0, top: 0.0, right: 21.0, bottom:
 /// One widget on the desktop.
 struct One {
     hwnd: HWND,
-    glass: Option<Glass>, // there until it is dropped
+    glass: Glass,
     card: RefCell<Card>,
     square: Cell<Option<Square>>, // where it is shown. None: there is no room for it
     at: Cell<(i32, i32)>,         // its upper left corner on the screen, also on its way
@@ -64,7 +64,7 @@ impl One {
         let text = if card.kind == Kind::Notes { note::load(&note::file(card.no)) } else { Default::default() };
         let one = Rc::new(Self {
             hwnd,
-            glass: Some(Glass::new(&app().compose)?),
+            glass: Glass::new(&app().compose)?,
             card: RefCell::new(card),
             square: Default::default(),
             at: Default::default(),
@@ -73,7 +73,7 @@ impl One {
             beats: Default::default(),
         });
         // Before they are first shown, so they never lie in front of a window. The glass goes below its picture.
-        for h in [hwnd, one.glass().hwnd] {
+        for h in [hwnd, one.glass.hwnd] {
             place(h, HWND_BOTTOM, Default::default());
             let stay = BOOL(1); // while Windows lets the user peek at the desktop
             let _ = unsafe { DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &stay as *const _ as *const _, 4) };
@@ -82,9 +82,6 @@ impl One {
         Ok(one)
     }
 
-    fn glass(&self) -> &Glass {
-        self.glass.as_ref().expect("there until it is dropped")
-    }
     fn kind(&self) -> Kind {
         self.card.borrow().kind
     }
@@ -94,12 +91,12 @@ impl One {
     fn go(&self, x: i32, y: i32) {
         if self.at.replace((x, y)) != (x, y) {
             let _ = unsafe { SetWindowPos(self.hwnd, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
-            let _ = self.glass().go(x, y);
+            let _ = self.glass.go(x, y);
         }
     }
     fn show(&self, on: bool) {
         let how = if on { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
-        for h in [self.glass().hwnd, self.hwnd] {
+        for h in [self.glass.hwnd, self.hwnd] {
             place(h, HWND::default(), how | SWP_NOZORDER);
         }
     }
@@ -107,16 +104,6 @@ impl One {
     fn seen(&self, g: &Grid) -> bool {
         let ((x, y), (w, h)) = (self.at.get(), g.pixels(self.size()));
         self.square.get().is_some() && (0..9).any(|i| unsafe { WindowFromPoint(POINT { x: x + w * (1 + i % 3 * 4) / 10, y: y + h * (1 + i / 3 * 4) / 10 }) } == self.hwnd)
-    }
-}
-
-impl Drop for One {
-    fn drop(&mut self) {
-        if let Some(g) = self.glass.take() {
-            let h = g.hwnd;
-            drop(g);
-            let _ = unsafe { DestroyWindow(h) };
-        }
     }
 }
 
@@ -294,7 +281,7 @@ pub fn cover(on: bool) {
 /// The glass got another strength, also while its slider still moves.
 pub fn tint() {
     if let Some(d) = there_is() {
-        d.cards.borrow().iter().for_each(|o| drop(app().tint(o.glass())));
+        d.cards.borrow().iter().for_each(|o| drop(app().tint(&o.glass)));
     }
 }
 
@@ -426,7 +413,7 @@ impl Desk {
             let (a, size) = (app(), o.size());
             let ((x, y), (w, h)) = (self.grid.get().corner(at, size), self.grid.get().pixels(size));
             o.at.set((x, y));
-            let _ = a.tint(o.glass()).and_then(|_| o.glass().place(x, y, w, h, self.radius() * a.scale));
+            let _ = a.tint(&o.glass).and_then(|_| o.glass.place(x, y, w, h, self.radius() * a.scale));
             self.draw(o, true);
             o.show(true);
         }
@@ -606,7 +593,7 @@ impl Desk {
         }
         let mut all: Vec<HWND> = vec![];
         let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut all as *mut _ as isize)) };
-        let mut ours: Vec<HWND> = self.cards.borrow().iter().flat_map(|o| [o.hwnd, o.glass().hwnd]).collect();
+        let mut ours: Vec<HWND> = self.cards.borrow().iter().flat_map(|o| [o.hwnd, o.glass.hwnd]).collect();
         ours.extend(self.outline.get().map(|o| o.hwnd));
         all.into_iter().filter_map(|h| Some((h, if ours.contains(&h) { unsafe { IsWindowVisible(h) }.as_bool().then_some(Is::Card)? } else { what(h)? }))).collect()
     }
@@ -627,11 +614,11 @@ impl Desk {
         };
         let cards = self.cards.borrow().clone();
         let mut list: Vec<HWND> = cards.iter().map(|o| o.hwnd).collect();
-        list.extend(cards.iter().map(|o| o.glass().hwnd));
+        list.extend(cards.iter().map(|o| o.glass.hwnd));
         list.extend(self.outline.get().map(|o| o.hwnd));
         self.sorting.set(true);
         // Without the glass for this moment: it would keep a blurred copy of a picture that comes behind it.
-        let shown: Vec<HWND> = cards.iter().filter(|o| o.square.get().is_some()).map(|o| o.glass().hwnd).collect();
+        let shown: Vec<HWND> = cards.iter().filter(|o| o.square.get().is_some()).map(|o| o.glass.hwnd).collect();
         shown.iter().for_each(|h| place(*h, HWND::default(), SWP_NOZORDER | SWP_HIDEWINDOW));
         if after == HWND_TOPMOST {
             list.iter().rev().for_each(|h| place(*h, HWND_TOPMOST, Default::default()));
@@ -656,8 +643,8 @@ impl Desk {
             let above = unsafe { GetWindow(first, GW_HWNDPREV) }.unwrap_or(HWND_TOP);
             place(o.hwnd, above, Default::default());
         }
-        place(o.glass().hwnd, o.hwnd, Default::default());
-        place(outline, o.glass().hwnd, Default::default());
+        place(o.glass.hwnd, o.hwnd, Default::default());
+        place(outline, o.glass.hwnd, Default::default());
         self.sorting.set(false);
     }
 
