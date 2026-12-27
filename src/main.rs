@@ -29,10 +29,13 @@ mod overview;
 mod own;
 mod pace;
 mod page;
+mod preview;
 mod procs;
 mod radio;
+mod reader;
 mod search;
 mod settings;
+mod sheets;
 mod signs;
 mod switcher;
 mod sys;
@@ -531,6 +534,7 @@ fn main() -> Result<()> {
             Some("lock-picture") => return lock::set(), // the same, see lock.rs
             Some("lock-restore") => return lock::restore(),
             Some("activity") => return activity::run(args.get(1).and_then(|p| p.parse().ok()).unwrap_or(0)),
+            Some("preview") => return preview::run(args.get(1).map(String::as_str)),
             Some("settings") => return settings::run(args.get(1).and_then(|p| p.parse().ok()).unwrap_or(0)),
             Some("/s" | "/S") => return curtain::run(), // Windows starts a screen saver like this
             _ => {}
@@ -567,7 +571,7 @@ fn main() -> Result<()> {
                 "island-list" => 22,
                 "island-power" => 23,
                 "timer" => 24, // with a number of seconds, 0 stops it
-                "settings-list" | "activity-list" => 0, // these go to the window itself, see below
+                "settings-list" | "activity-list" | "preview-list" => 0, // these go to the window itself, see below
                 _ => return Ok(()),
             };
             if let Some(o) = own::ALL.iter().find(|o| c.strip_suffix("-list") == Some(o.word)) {
