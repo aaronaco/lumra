@@ -63,6 +63,15 @@ pub fn create_bare(title: PCWSTR) -> Result<HWND> {
     }
 }
 
+/// A window that is never shown, of a class that other programs look for.
+pub fn create_hidden(class: PCWSTR, inside: Option<HWND>, w: i32, h: i32) -> Result<HWND> {
+    unsafe {
+        let hi = register(class, Some(proc))?;
+        let (ex, style) = if inside.is_some() { (WINDOW_EX_STYLE(0), WS_CHILD) } else { (WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WS_POPUP) };
+        CreateWindowExW(ex, class, None, style, 0, 0, w, h, inside, None, Some(hi), None)
+    }
+}
+
 /// Brings these windows to the front, the first one on top. The others go in right below it, never above it for a moment:
 /// Windows can keep what it blurred then, so the glass would show a blurred copy of the text or icons that belong on it.
 pub fn stack(all: &[HWND]) {

@@ -1,6 +1,6 @@
 //! Hides the Windows taskbar while the dock is running and always puts it back.
 //! The earlier taskbar setting is saved to a file first, so it can be restored even after a crash.
-use crate::cfg;
+use crate::{cfg, tray};
 use std::fs;
 use windows::{
     Win32::{Foundation::*, UI::{Shell::*, WindowsAndMessaging::*}},
@@ -14,8 +14,15 @@ fn note() -> std::path::PathBuf {
 fn bars() -> Vec<HWND> {
     let mut v = vec![];
     unsafe {
-        v.extend(FindWindowW(w!("Shell_TrayWnd"), None));
         let mut last = None;
+        while let Ok(h) = FindWindowExW(None, last, w!("Shell_TrayWnd"), None) {
+            if h.is_invalid() || !tray::is_ours(h) {
+                v.extend((!h.is_invalid()).then_some(h));
+                break;
+            }
+            last = Some(h);
+        }
+        last = None;
         while let Ok(h) = FindWindowExW(None, last, w!("Shell_SecondaryTrayWnd"), None) {
             if h.is_invalid() {
                 break;

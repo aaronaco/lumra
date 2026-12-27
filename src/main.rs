@@ -12,6 +12,7 @@ mod control;
 mod dates;
 mod dock;
 mod edge;
+mod extras;
 mod find;
 mod full;
 mod genie;
@@ -38,6 +39,7 @@ mod switcher;
 mod sys;
 mod taskbar;
 mod trace;
+mod tray;
 mod walls;
 mod win;
 
@@ -61,6 +63,7 @@ pub const RADIOS: u32 = WM_APP + 4;
 pub const NOTES: u32 = WM_APP + 5;
 pub const MEDIA: u32 = WM_APP + 6;
 pub const SOUND: u32 = WM_APP + 7;
+pub const TRAY: u32 = WM_APP + 40;
 pub const COMMAND: u32 = WM_APP + 2; // sent by "mac-shell <command>"
 pub const MAIN: PCWSTR = w!("mac-shell main");
 
@@ -168,6 +171,7 @@ fn relayout() {
     if let Some(b) = app().bar.get() {
         let _ = b.layout();
     }
+    extras::layout();
     island::layout();
     if let Some(d) = app().dock.get() {
         let _ = d.layout();
@@ -207,6 +211,7 @@ impl win::Win for Main {
                 if cfg::stamp() != a.cfg().stamp {
                     apply_settings();
                 }
+                tray::check();
                 refresh();
                 if let Some(d) = a.dock.get() {
                     d.look_at_bin();
@@ -255,6 +260,7 @@ impl win::Win for Main {
                     if taskbar::is_hidden_by_us() {
                         taskbar::keep_hidden();
                     }
+                    tray::check();
                 }
             }
             CATALOG => {
@@ -297,6 +303,7 @@ impl win::Win for Main {
                 }
                 refresh();
             }
+            TRAY => if let Some(b) = a.bar.get() { b.extras.changed(b) },
             WM_COPYDATA => settings::heard(l),
             WM_HOTKEY if w.0 == 2 => show_apps(),
             WM_HOTKEY if w.0 == 3 => lock::lock(),
@@ -368,6 +375,7 @@ impl win::Win for Main {
                 26 => apps::activate(HWND(l.0 as *mut _)), // from the settings window and tests, like a click on its icon
                 27 => apps::minimise_now(HWND(l.0 as *mut _)), // from the settings window
                 25 => { let _ = std::fs::write(cfg::dir().join("genie.txt"), a.genie.get().map_or(String::new(), |g| g.describe())); }
+                40 => { let _ = std::fs::write(cfg::dir().join("tray.txt"), a.bar.get().map_or(String::new(), |b| b.extras.describe(b.top(), b.bottom()))); }
                 15 => { let _ = bar::ask(l.0 == 0); }
                 16 => { let _ = std::fs::write(cfg::dir().join("ask.txt"), a.ask.get().map_or("open=false\n".into(), |q| q.describe())); }
                 8 => if let Some(s) = a.search.get() { let _ = std::fs::write(cfg::dir().join("search.txt"), s.describe()); },
@@ -475,6 +483,7 @@ fn run() -> Result<i32> {
             DispatchMessageW(&msg);
         }
         switcher::stop();
+        tray::switch(false, main, (0, 0), 0);
         if let Some(b) = a.bar.get() {
             appbar::release(b.hwnd);
         }
@@ -567,6 +576,7 @@ fn main() -> Result<()> {
                 "island-list" => 22,
                 "island-power" => 23,
                 "timer" => 24, // with a number of seconds, 0 stops it
+                "tray-list" => 40,
                 "settings-list" | "activity-list" => 0, // these go to the window itself, see below
                 _ => return Ok(()),
             };

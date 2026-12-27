@@ -4,7 +4,8 @@ use windows::Win32::{Foundation::*, UI::Shell::*};
 pub const NOTIFY: u32 = 0x8000 + 40;
 
 fn data(h: HWND) -> APPBARDATA {
-    APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: h, uCallbackMessage: NOTIFY, ..Default::default() }
+    // Windows does not look at lParam in these requests. The mark is for tray.rs, through which they may go.
+    APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: h, uCallbackMessage: NOTIFY, lParam: LPARAM(crate::tray::mark()), ..Default::default() }
 }
 
 /// Reserves `size` pixels at the top or bottom and returns the granted rectangle.
