@@ -39,7 +39,7 @@ fn font_file() -> Option<PathBuf> {
         return Some(p.clone());
     }
     if cfg!(test) {
-        return Some("assets/Inter.ttf".into());
+        return Some(std::path::Path::new(file!()).with_file_name("../assets/Inter.ttf")); // also when mac-signin tests this file
     }
     let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
     [dir.join("Inter.ttf"), dir.join("../../assets/Inter.ttf")].into_iter().find(|p| p.is_file())

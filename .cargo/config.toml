@@ -1,3 +1,7 @@
+# A fresh Windows has no Visual C++ runtime, and without this the program would not start there.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
 # Leave some cores free while building.
 [build]
 jobs = 4
