@@ -335,6 +335,7 @@ impl win::Win for Main {
                 3 => if let Some(d) = a.dock.get() { d.pretend(l.0) },
                 4 => if let Some(d) = a.dock.get() { let _ = d.context(l.0 as usize); },
                 5 => if let Some(d) = a.dock.get() { let _ = std::fs::write(cfg::dir().join("dock.txt"), d.describe()); },
+                30 => if let Some(b) = a.bar.get() { let _ = std::fs::write(cfg::dir().join("bar.txt"), b.describe()); },
                 6 => toggle_search(),
                 7 => show_apps(),
                 17 => { let _ = std::fs::write(cfg::dir().join("switch.txt"), switcher::describe()); }
@@ -549,6 +550,7 @@ fn main() -> Result<()> {
                 "search-list" => 8,
                 "restart" => 9,
                 "switch-list" => 17,
+                "bar-list" => 30,
                 "genie-list" => 25,
                 "overview" => 28,
                 "overview-list" => 29,

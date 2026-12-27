@@ -14,7 +14,9 @@ use crate::{
 };
 use std::{
     cell::{Cell, RefCell},
+    collections::VecDeque,
     rc::Rc,
+    time::{Duration, Instant},
 };
 use windows::{
     Win32::{
@@ -47,11 +49,16 @@ impl Zone {
     }
 }
 
+/// While the mouse is on its way into a list, a title that it crosses has to wait this long.
+const PATIENCE: u32 = 250;
+const WAIT: usize = 1;
+
 pub struct Bar {
     pub hwnd: HWND,
     surf: RefCell<Option<Surface>>,
     zones: RefCell<Vec<(f32, f32, Zone)>>,
     opened: Cell<Option<Zone>>, // whose menu is showing
+    way: RefCell<VecDeque<(Instant, i32, i32)>>, // of the mouse, in the last moment
     drawn: RefCell<String>,
     white: Cell<bool>,
     y: Cell<i32>,
@@ -64,6 +71,7 @@ impl Bar {
             surf: Default::default(),
             zones: Default::default(),
             opened: Cell::new(None),
+            way: Default::default(),
             drawn: Default::default(),
             white: Cell::new(true),
             y: Cell::new(0),
@@ -122,8 +130,9 @@ impl Bar {
             stats += &format!("{}RAM {}%", if stats.is_empty() { "" } else { "   " }, sys::memory().0);
         }
         let marked = self.opened.get().filter(|_| a.bar_busy());
+        let waves = vol.map(|(p, m)| if m || p == 0 { 0 } else if p < 34 { 1 } else if p < 67 { 2 } else { 3 });
         // Only redraw when something visible changed.
-        let key = format!("{name}|{clock}|{bat:?}|{net:?}|{vol:?}|{stats}|{marked:?}|{}", self.white.get());
+        let key = format!("{name}|{clock}|{bat:?}|{net:?}|{waves:?}|{stats}|{marked:?}|{}", self.white.get());
         if *self.drawn.borrow() == key {
             return Ok(());
         }
@@ -186,8 +195,7 @@ impl Bar {
                 Net::Wired => symbol(Zone::Net, Sign::Wired, &mut x, &ink)?,
                 Net::Off => symbol(Zone::Net, Sign::WifiOff, &mut x, &faint)?,
             }
-            if let Some((p, m)) = vol {
-                let waves = if m || p == 0 { 0 } else if p < 34 { 1 } else if p < 67 { 2 } else { 3 };
+            if let Some(waves) = waves {
                 symbol(Zone::Volume, Sign::Sound(waves), &mut x, &ink)?;
             }
             if bat.present {
@@ -218,11 +226,50 @@ impl Bar {
         self.zones.borrow().iter().find(|z| (x as f32) >= z.0 && (x as f32) < z.1).map(|z| z.2)
     }
 
+    /// With one menu open, moving to another title opens that one, but not when the mouse only crosses it on its way into
+    /// the open list. Those lists reach below the titles on their right.
+    fn moved(&self, x: i32, y: i32) {
+        let (m, mut way) = (app().menu(), self.way.borrow_mut());
+        let _ = unsafe { KillTimer(Some(self.hwnd), WAIT) };
+        if !m.open.get() {
+            way.clear();
+            return;
+        }
+        let y = y + self.y.get();
+        while way.len() > 1 && way[0].0.elapsed() > Duration::from_millis(120) {
+            way.pop_front();
+        }
+        let from = way.front().map(|w| (w.1, w.2));
+        way.push_back((Instant::now(), x, y));
+        drop(way);
+        let Some(z) = self.other(x) else { return };
+        if from.is_some_and(|f| m.wanted(f, (x, y))) {
+            unsafe { SetTimer(Some(self.hwnd), WAIT, PATIENCE, None) };
+        } else {
+            let _ = self.click(z);
+        }
+    }
+
+    /// The title at this place, if it has a list and another one is open.
+    fn other(&self, x: i32) -> Option<Zone> {
+        self.zone_at(x).filter(|z| app().menu().open.get() && self.opened.get() != Some(*z) && z.has_menu())
+    }
+
     /// Where the Control Center icon and the clock are, for the tests.
     pub fn icon(&self) -> String {
         let h = self.surf.borrow().as_ref().map_or(0, |s| s.h);
         let one = |z: &(f32, f32, Zone)| format!("{} {} {} {} {}\n", if z.2 == Zone::Control { "Icon" } else { "Clock" }, z.0 as i32, self.y.get(), z.1 as i32, self.y.get() + h);
         self.zones.borrow().iter().filter(|z| matches!(z.2, Zone::Control | Zone::Clock)).map(one).collect()
+    }
+
+    /// Which list is open and where everything is, for the tests.
+    pub fn describe(&self) -> String {
+        let h = self.surf.borrow().as_ref().map_or(0, |s| s.h);
+        let mut t = format!("open={:?}\n", self.opened.get().filter(|_| app().menu().open.get()));
+        for (l, r, z) in self.zones.borrow().iter() {
+            t += &format!("{z:?} {} {} {} {}\n", *l as i32, self.y.get(), *r as i32, self.y.get() + h);
+        }
+        t + &app().menu().place()
     }
 
     /// A click on a title: opens what belongs to it, or closes it when it was open.
@@ -475,12 +522,17 @@ fn volume_items() -> Vec<Item> {
 impl Win for Bar {
     fn msg(&self, _: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         match m {
-            WM_MOUSEMOVE => {
-                // With one menu open, moving to another title opens that one.
-                if let Some(z) = self.zone_at(lo(l)).filter(|z| app().menu().open.get() && self.opened.get() != Some(*z) && z.has_menu()) {
+            WM_MOUSEMOVE => self.moved(lo(l), hi(l)),
+            WM_TIMER if w.0 == WAIT => unsafe {
+                let _ = KillTimer(Some(self.hwnd), WAIT);
+                let mut p = POINT::default();
+                // It stayed on that title after all.
+                if GetCursorPos(&mut p).is_ok() && WindowFromPoint(p) == self.hwnd
+                    && let Some(z) = self.other(p.x)
+                {
                     let _ = self.click(z);
                 }
-            }
+            },
             WM_LBUTTONDOWN => {
                 let z = self.zone_at(lo(l));
                 if let Some(z) = z {

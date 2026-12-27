@@ -67,6 +67,16 @@ const ROW: f32 = 25.0;
 const LINE: f32 = 11.0;
 const PAD: f32 = 6.0;
 
+/// Is the mouse on its way into this list? `from` is where it was a moment ago.
+fn heads_for(list: RECT, from: (i32, i32), to: (i32, i32)) -> bool {
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    if dy <= 0 || to.1 >= list.top {
+        return false;
+    }
+    let x = to.0 as f32 + dx as f32 * (list.top - to.1) as f32 / dy as f32; // where it would arrive
+    x >= list.left as f32 && x < list.right as f32
+}
+
 /// Left edge of the text. Check marks need room only when there are any.
 fn indent(items: &[Item]) -> f32 {
     if items.iter().any(|i| i.on) { 25.0 } else { 16.0 }
@@ -121,6 +131,19 @@ impl Menu {
             let _ = SetForegroundWindow(self.hwnd);
         }
         Ok(())
+    }
+
+    /// Where the open list is, and which line the mouse is on, for the tests.
+    pub fn place(&self) -> String {
+        let (x, y) = self.pos.get();
+        let of = |s: &Surface| format!("List {x} {y} {} {}\nhover={:?}\n", x + s.w, y + s.h, self.hover.get());
+        self.surf.borrow().as_ref().filter(|_| self.open.get()).map_or(String::new(), of)
+    }
+
+    /// Is the mouse on its way into the open list? Then the titles that it crosses do not matter.
+    pub fn wanted(&self, from: (i32, i32), to: (i32, i32)) -> bool {
+        let (x, y) = self.pos.get();
+        self.open.get() && self.surf.borrow().as_ref().is_some_and(|s| heads_for(RECT { left: x, top: y, right: x + s.w, bottom: y + s.h }, from, to))
     }
 
     pub fn close(&self) {
@@ -243,5 +266,23 @@ impl Win for Menu {
             _ => return None,
         }
         Some(LRESULT(0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slanted_way_into_the_list_is_seen() {
+        // The list under the sound symbol, which is 40 wide and has other symbols on both sides.
+        let list = RECT { left: 1580, top: 42, right: 1792, bottom: 260 };
+        assert!(heads_for(list, (1600, 20), (1625, 30)), "to the middle of the list, across the next symbol");
+        assert!(heads_for(list, (1600, 15), (1600, 25)), "straight down");
+        assert!(!heads_for(list, (1600, 20), (1630, 21)), "along the bar to the next symbol");
+        assert!(!heads_for(list, (1600, 20), (1570, 21)));
+        assert!(!heads_for(list, (1600, 20), (1640, 20)), "exactly along the bar");
+        assert!(!heads_for(list, (1625, 30), (1640, 22)), "back up");
+        assert!(!heads_for(list, (1600, 30), (1560, 38)), "past the left side of the list");
     }
 }

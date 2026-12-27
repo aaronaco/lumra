@@ -1,6 +1,9 @@
 //! Live system facts: theme, battery, CPU, memory, network, volume and clock.
 use crate::win::wide;
-use std::cell::Cell;
+use std::{
+    cell::{Cell, RefCell},
+    sync::atomic::{AtomicU32, Ordering},
+};
 use windows::{
     Win32::{
         Foundation::*,
@@ -154,51 +157,114 @@ pub fn net() -> Net {
     }
 }
 
-/// The loudspeaker in use: its name for Windows, and its volume.
-pub fn speaker() -> Result<(String, IAudioEndpointVolume)> {
-    unsafe {
-        let e: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        let d = e.GetDefaultAudioEndpoint(eRender, eConsole)?;
-        let id = d.GetId()?;
-        let name = id.to_string().unwrap_or_default();
-        CoTaskMemFree(Some(id.0 as *const _));
-        Ok((name, d.Activate(CLSCTX_ALL, None)?))
+/// Counts how often Windows chose another loudspeaker, or one came or went.
+static SPEAKERS: AtomicU32 = AtomicU32::new(0);
+
+#[implement(IMMNotificationClient)]
+struct Watch;
+
+impl IMMNotificationClient_Impl for Watch_Impl {
+    fn OnDeviceStateChanged(&self, _: &PCWSTR, _: DEVICE_STATE) -> Result<()> {
+        SPEAKERS.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+    fn OnDeviceAdded(&self, _: &PCWSTR) -> Result<()> {
+        Ok(())
+    }
+    fn OnDeviceRemoved(&self, _: &PCWSTR) -> Result<()> {
+        SPEAKERS.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+    fn OnDefaultDeviceChanged(&self, flow: EDataFlow, _: ERole, _: &PCWSTR) -> Result<()> {
+        if flow == eRender {
+            SPEAKERS.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+    fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> Result<()> {
+        Ok(())
     }
 }
 
-fn endpoint() -> Result<IAudioEndpointVolume> {
-    unsafe {
-        let e: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        e.GetDefaultAudioEndpoint(eRender, eConsole)?.Activate(CLSCTX_ALL, None)
+/// The loudspeaker in use. Opening its volume takes Windows about 4 ms and reading an open one 0.02 ms, so it stays open
+/// until there is another loudspeaker.
+struct Speaker {
+    all: IMMDeviceEnumerator,
+    told: bool, // Windows tells us about changes
+    seen: u32,
+    now: Option<(String, IAudioEndpointVolume)>,
+}
+
+thread_local!(static SPEAKER: RefCell<Option<Speaker>> = const { RefCell::new(None) });
+
+impl Speaker {
+    fn new() -> Result<Self> {
+        unsafe {
+            let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let told = all.RegisterEndpointNotificationCallback(&IMMNotificationClient::from(Watch)).is_ok();
+            let mut s = Self { all, told, seen: 0, now: None };
+            s.look();
+            Ok(s)
+        }
     }
+
+    fn look(&mut self) {
+        self.seen = SPEAKERS.load(Ordering::Relaxed);
+        self.now = self.open().ok();
+    }
+
+    fn open(&self) -> Result<(String, IAudioEndpointVolume)> {
+        unsafe {
+            let d = self.all.GetDefaultAudioEndpoint(eRender, eConsole)?;
+            let id = d.GetId()?;
+            let name = id.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(id.0 as *const _));
+            Ok((name, d.Activate(CLSCTX_ALL, None)?))
+        }
+    }
+}
+
+/// The loudspeaker in use: its name for Windows, and its volume.
+pub fn speaker() -> Result<(String, IAudioEndpointVolume)> {
+    SPEAKER.with_borrow_mut(|s| {
+        let s = match s {
+            Some(s) => s,
+            None => s.insert(Speaker::new()?),
+        };
+        if !s.told || s.seen != SPEAKERS.load(Ordering::Relaxed) {
+            s.look();
+        }
+        s.now.clone().ok_or(ERROR_NOT_FOUND.to_hresult().into())
+    })
+}
+
+fn sound<T>(f: impl Fn(&IAudioEndpointVolume) -> Result<T>) -> Option<T> {
+    f(&speaker().ok()?.1).ok().or_else(|| {
+        // It can be gone before Windows says so.
+        SPEAKER.with_borrow_mut(|s| s.iter_mut().for_each(Speaker::look));
+        f(&speaker().ok()?.1).ok()
+    })
 }
 
 /// (percent, muted). None when there is no sound device.
 pub fn volume() -> Option<(u32, bool)> {
-    unsafe {
-        let v = endpoint().ok()?;
-        Some(((v.GetMasterVolumeLevelScalar().ok()? * 100.0).round() as u32, v.GetMute().ok()?.as_bool()))
-    }
+    sound(|v| unsafe { Ok(((v.GetMasterVolumeLevelScalar()? * 100.0).round() as u32, v.GetMute()?.as_bool())) })
 }
 pub fn change_volume(step: i32) {
-    if let (Ok(v), Some((now, _))) = (endpoint(), volume()) {
-        let _ = unsafe { v.SetMasterVolumeLevelScalar((now as i32 + step).clamp(0, 100) as f32 / 100.0, std::ptr::null()) };
+    if let Some((now, _)) = volume() {
+        sound(|v| unsafe { v.SetMasterVolumeLevelScalar((now as i32 + step).clamp(0, 100) as f32 / 100.0, std::ptr::null()) });
     }
 }
 /// Sets the volume, and turns the sound back on if it was muted.
 pub fn set_volume(p: u32) {
-    if let Ok(v) = endpoint() {
-        unsafe {
-            let _ = v.SetMasterVolumeLevelScalar(p.min(100) as f32 / 100.0, std::ptr::null());
-            if p > 0 {
-                let _ = v.SetMute(false, std::ptr::null());
-            }
-        }
-    }
+    sound(|v| unsafe {
+        v.SetMasterVolumeLevelScalar(p.min(100) as f32 / 100.0, std::ptr::null())?;
+        if p > 0 && v.GetMute()?.as_bool() { v.SetMute(false, std::ptr::null()) } else { Ok(()) }
+    });
 }
 pub fn toggle_mute() {
-    if let (Ok(v), Some((_, m))) = (endpoint(), volume()) {
-        let _ = unsafe { v.SetMute(!m, std::ptr::null()) };
+    if let Some((_, m)) = volume() {
+        sound(|v| unsafe { v.SetMute(!m, std::ptr::null()) });
     }
 }
 
@@ -215,3 +281,28 @@ pub fn clock(date: &str, time: &str) -> String {
     format!("{}  {}", String::from_utf16_lossy(&d[..(n.max(1) - 1) as usize]), self::time(time)).trim().to_string()
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How long each look takes on this PC. It only reads.
+    /// cargo test what_a_look_costs -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn what_a_look_costs() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let time = |what: &str, f: &dyn Fn()| {
+            let mut v: Vec<f64> = (0..200).map(|_| { let t = std::time::Instant::now(); f(); t.elapsed().as_secs_f64() * 1000.0 }).collect();
+            let first = v[0];
+            v.sort_by(f64::total_cmp);
+            println!("{what}: first {first:.3} ms, middle {:.3}, 95% {:.3}, longest {:.3}", v[100], v[190], v[199]);
+        };
+        time("volume", &|| { volume(); });
+        time("battery", &|| { battery(); });
+        time("net", &|| { net(); });
+        time("clock", &|| drop(clock("ddd MMM d", "h:mm tt")));
+        time("brightness", &|| { brightness(); });
+        time("theme", &|| { light("auto"); });
+    }
+}
