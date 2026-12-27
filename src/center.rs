@@ -173,6 +173,41 @@ fn solid(light: bool) -> D2D1_COLOR_F {
     if light { rgba(0.93, 0.93, 0.95, 0.97) } else { rgba(0.27, 0.27, 0.30, 0.97) }
 }
 
+/// Where the days of a month are drawn, before scaling.
+pub struct Sheet {
+    pub left: f32,
+    pub column: f32,
+    pub names: (f32, f32, f32), // top, bottom and font size of the names of the days
+    pub top: f32,
+    pub row: f32,
+    pub font: f32,
+    pub dot: f32,     // radius of the circle around today
+    pub others: bool, // also the days before and after the month
+}
+
+/// The days of a month below their names, `today` in a red circle.
+pub fn days(g: &Gfx, rt: &ID2D1RenderTarget, s: f32, light: bool, m: Month, today: Option<i32>, p: &Sheet) -> Result<()> {
+    let tone = |a: f32| brush(rt, App::ink_on(light, a));
+    let (ink, soft, faint) = (tone(1.0)?, tone(0.62)?, tone(0.32)?);
+    let (red, white) = (brush(rt, rgba(1.0, 0.27, 0.23, 1.0))?, brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?);
+    let (name, day, bold) = (g.font(p.names.2 * s, 400)?, g.font(p.font * s, 400)?, g.font(p.font * s, 650)?);
+    let cell = |i: usize, t: f32, b: f32| rect((p.left + p.column * i as f32) * s, t * s, (p.left + p.column * (i + 1) as f32) * s, b * s);
+    let (first, names) = (dates::first_day(), dates::day_names());
+    for i in 0..7 {
+        text(rt, &name, &names[(first as usize + i) % 7], cell(i, p.names.0, p.names.1), &soft, Align::Center);
+    }
+    for (i, (d, own)) in m.page(first).into_iter().enumerate().filter(|(_, d)| d.1 || p.others) {
+        let y = p.top + p.row * (i / 7) as f32;
+        let (r, now) = (cell(i % 7, y, y + p.row), own && today == Some(d));
+        if now {
+            let e = D2D1_ELLIPSE { point: Vector2 { X: (r.left + r.right) / 2.0, Y: (r.top + r.bottom) / 2.0 }, radiusX: p.dot * s, radiusY: p.dot * s };
+            unsafe { rt.FillEllipse(&e, &red) };
+        }
+        text(rt, if now { &bold } else { &day }, &d.to_string(), r, if now { &white } else if own { &ink } else { &faint }, Align::Center);
+    }
+    Ok(())
+}
+
 fn ease(t: f32) -> f32 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
 }
@@ -388,7 +423,6 @@ impl Center {
             let warm = brush(rt, a.ink(0.07))?;
             let hit = brush(rt, rgba(0.0, 0.0, 0.0, 0.012))?; // fully clear pixels would let clicks through
             let red = brush(rt, rgba(1.0, 0.27, 0.23, 1.0))?;
-            let white = brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?;
             let hot = |x: Act| self.hover.get() == Some(x);
             let icon = |k: f32| a.gfx.icon_font(k * s);
             for c in &*cards {
@@ -470,24 +504,7 @@ impl Center {
                             rt.FillEllipse(&e, &brush(rt, a.ink(if hot(act) { 0.17 } else { 0.08 }))?);
                             text(rt, &icon(10.0)?, g, big(x - 12.0, 14.0, x + 12.0, 38.0), &ink, Align::Center);
                         }
-                        let first = dates::first_day();
-                        let col = (w - 20.0) / 7.0;
-                        let names = dates::day_names();
-                        for i in 0..7 {
-                            let x = 10.0 + col * i as f32;
-                            text(rt, &time, &names[(first as usize + i) % 7], big(x, 54.0, x + col, 72.0), &soft, Align::Center);
-                        }
-                        let (day, bold) = (a.gfx.font(12.5 * s, 400)?, a.gfx.font(12.5 * s, 650)?);
-                        let faint = brush(rt, a.ink(0.32))?;
-                        for (i, (d, own)) in m.page(first).into_iter().enumerate() {
-                            let (x, y) = (10.0 + col * (i % 7) as f32, 75.0 + ROW * (i / 7) as f32);
-                            let now = today && own && d == t.wDay as i32;
-                            if now {
-                                let e = D2D1_ELLIPSE { point: Vector2 { X: (x + col / 2.0) * s, Y: (y + ROW / 2.0) * s }, radiusX: 12.5 * s, radiusY: 12.5 * s };
-                                rt.FillEllipse(&e, &red);
-                            }
-                            text(rt, if now { &bold } else { &day }, &d.to_string(), big(x, y, x + col, y + ROW), if now { &white } else if own { &ink } else { &faint }, Align::Center);
-                        }
+                        days(&a.gfx, rt, s, light, m, today.then_some(t.wDay as i32), &Sheet { left: 10.0, column: (w - 20.0) / 7.0, names: (54.0, 72.0, 11.5), top: 75.0, row: ROW, font: 12.5, dot: 12.5, others: true })?;
                     }
                     What::Foot => {
                         for (l, act, t) in [(0.0, Act::Settings, "Notification Settings..."), (w / 2.0, Act::Windows, "Windows' Own Panel...")] {

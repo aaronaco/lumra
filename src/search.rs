@@ -391,7 +391,7 @@ impl Search {
                 self.typed.borrow_mut().remove(at);
                 self.typed_changed();
             }
-            VK_V if ctrl => self.insert(&paste()),
+            VK_V if ctrl => self.insert(&paste(400)),
             _ => return false,
         }
         true
@@ -420,7 +420,8 @@ pub fn shorten(g: &Gfx, f: &windows::Win32::Graphics::DirectWrite::IDWriteTextFo
 
 const UNICODE_TEXT: u32 = 13;
 
-fn paste() -> String {
+/// The text on the clipboard, up to this many letters.
+pub fn paste(most: usize) -> String {
     unsafe {
         if OpenClipboard(None).is_err() {
             return String::new();
@@ -431,7 +432,7 @@ fn paste() -> String {
             let p = GlobalLock(g) as *const u16;
             if !p.is_null() {
                 let max = GlobalSize(g) / 2;
-                let b = std::slice::from_raw_parts(p, max.min(400));
+                let b = std::slice::from_raw_parts(p, max.min(most));
                 out = String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(b.len())]);
                 let _ = GlobalUnlock(g);
             }
@@ -441,7 +442,7 @@ fn paste() -> String {
     }
 }
 
-fn copy(t: &str) {
+pub fn copy(t: &str) {
     unsafe {
         let b = wide(t);
         if OpenClipboard(Some(app().main)).is_err() {

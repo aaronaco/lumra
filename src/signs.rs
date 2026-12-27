@@ -56,7 +56,7 @@ struct Pen<'a> {
     k: f32,
 }
 
-fn round_ends(rt: &ID2D1RenderTarget) -> Result<ID2D1StrokeStyle> {
+pub fn round_ends(rt: &ID2D1RenderTarget) -> Result<ID2D1StrokeStyle> {
     let p = D2D1_STROKE_STYLE_PROPERTIES {
         startCap: D2D1_CAP_STYLE_ROUND,
         endCap: D2D1_CAP_STYLE_ROUND,
