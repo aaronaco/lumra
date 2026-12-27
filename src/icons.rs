@@ -94,6 +94,14 @@ fn loader() -> &'static Sender<Job> {
     })
 }
 
+/// Asks for a plain icon without a tile. It comes with a LOADED message, for `plain`.
+pub fn want_plain(owner: HWND, id: &str, px: i32) {
+    let _ = loader().send((owner.0 as isize, id.into(), px));
+}
+pub fn plain(l: LPARAM) -> (String, i32, Option<Pixels>) {
+    *unsafe { Box::from_raw(l.0 as *mut _) }
+}
+
 /// Windows' icon code keeps some 50 MB after reading many icons and never returns it. So it runs in a second,
 /// short-lived copy of this program ("mac-shell icons"), and everything is free again once that has closed.
 struct Helper(Child);
@@ -250,6 +258,9 @@ impl Icons {
                 rt.DrawGeometry(&pulse, &brush(rt, rgba(0.36, 0.92, 0.46, 1.0))?, s * 0.05, None);
                 return edge(rt, s, light);
             }
+            if id == own::FINDER.id {
+                return finder(rt, &shape, s, light);
+            }
             let Some(p) = art else {
                 rt.FillGeometry(&shape, &brush(rt, app().ink(0.12))?, None); // still loading
                 return Ok(());
@@ -283,6 +294,30 @@ impl Icons {
         }
         Ok(())
     }
+}
+
+/// A white folder on blue, half open, with two sheets in it.
+fn finder(rt: &ID2D1RenderTarget, shape: &ID2D1PathGeometry, s: f32, light: bool) -> Result<()> {
+    let at = |x: f32, y: f32| Vector2 { X: x * s, Y: y * s };
+    let white = |a: f32| brush(rt, rgba(1.0, 1.0, 1.0, a));
+    let round = |l: f32, t: f32, r: f32, b: f32, k: f32| D2D1_ROUNDED_RECT { rect: rect(l * s, t * s, r * s, b * s), radiusX: k * s, radiusY: k * s };
+    use signs::To::*;
+    unsafe {
+        rt.FillGeometry(shape, &vertical(rt, s, [0.36, 0.76, 1.0], [0.04, 0.40, 0.93])?, None);
+        let back = signs::path(rt, (0.18, 0.72), &[Line(0.18, 0.30), Curve([0.18, 0.265, 0.205, 0.24, 0.24, 0.24]), Line(0.40, 0.24), Curve([0.44, 0.24, 0.45, 0.31, 0.49, 0.31]), Line(0.76, 0.31), Curve([0.795, 0.31, 0.82, 0.335, 0.82, 0.37]), Line(0.82, 0.72)], true, at)?;
+        rt.FillGeometry(&back, &white(0.62)?, None);
+        rt.FillRoundedRectangle(&round(0.27, 0.36, 0.73, 0.70, 0.03), &brush(rt, rgba(0.90, 0.95, 1.0, 1.0))?);
+        rt.FillRoundedRectangle(&round(0.24, 0.41, 0.76, 0.70, 0.03), &white(1.0)?);
+        // The front, with the light of the sheets coming through at its top.
+        let front = signs::path(rt, (0.14, 0.52), &[Curve([0.135, 0.485, 0.16, 0.46, 0.195, 0.46]), Line(0.805, 0.46), Curve([0.84, 0.46, 0.865, 0.485, 0.86, 0.52]), Line(0.825, 0.72), Curve([0.82, 0.755, 0.79, 0.78, 0.755, 0.78]), Line(0.245, 0.78), Curve([0.21, 0.78, 0.18, 0.755, 0.175, 0.72])], true, at)?;
+        let down = signs::path(rt, (0.14, 0.535), &[Line(0.86, 0.535), Line(0.825, 0.735), Curve([0.82, 0.77, 0.79, 0.795, 0.755, 0.795]), Line(0.245, 0.795), Curve([0.21, 0.795, 0.18, 0.77, 0.175, 0.735])], true, at)?;
+        rt.FillGeometry(&down, &brush(rt, rgba(0.0, 0.10, 0.35, 0.16))?, None);
+        let stop = |p: f32, c: [f32; 3]| D2D1_GRADIENT_STOP { position: p, color: rgba(c[0], c[1], c[2], 1.0) };
+        rt.FillGeometry(&front, &gradient(rt, &[stop(0.0, [1.0, 1.0, 1.0]), stop(1.0, [0.84, 0.92, 1.0])], (0.0, 0.46 * s), (0.0, 0.78 * s))?, None);
+        let lines = brush(rt, rgba(0.10, 0.47, 0.95, 1.0))?;
+        rt.FillRoundedRectangle(&round(0.36, 0.60, 0.64, 0.645, 0.0225), &lines);
+    }
+    edge(rt, s, light)
 }
 
 /// The outline of an icon in macOS 27: the corners take a quarter of the width and bend softly into the sides.

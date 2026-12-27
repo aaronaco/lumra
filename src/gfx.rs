@@ -266,7 +266,7 @@ impl Sprite {
     pub fn height(&self) -> f32 {
         (self.h - 2) as f32
     }
-    #[cfg(test)]
+    /// All pixels, with the clear ones around the picture.
     pub fn pixels(&self) -> &[u32] {
         &self.px
     }
