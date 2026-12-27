@@ -39,6 +39,11 @@ impl Month {
         (0..42).map(|i| i - before + 1).map(|d| if d < 1 { (last + d, false) } else if d > own { (d - own, false) } else { (d, true) }).collect()
     }
 
+    /// In how many weeks its days lie.
+    pub fn weeks(self, first: i32) -> i32 {
+        ((self.starts() - first).rem_euclid(7) + self.days() + 6) / 7
+    }
+
     /// For example "December 2026".
     pub fn title(self) -> String {
         name(&SYSTEMTIME { wYear: self.year as u16, wMonth: self.month as u16, wDay: 1, ..Default::default() }, "MMMM yyyy")
@@ -108,6 +113,7 @@ mod tests {
                 let at = p.iter().position(|d| *d == (1, true)).unwrap() as i32;
                 assert!(at < 7);
                 assert_eq!((first + at) % 7, m.starts());
+                assert_eq!(p.iter().rposition(|d| d.1).unwrap() as i32 / 7 + 1, m.weeks(first));
             }
         }
     }

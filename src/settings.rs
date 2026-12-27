@@ -359,6 +359,9 @@ pub fn heard(l: LPARAM) {
     c.put(key, v);
     *a.cfg.borrow_mut() = Rc::new(c);
     a.trying.set(true);
+    if key == "look.glass" {
+        crate::widgets::tint();
+    }
     if let Some(d) = a.dock.get() {
         if key == "look.glass" {
             d.retint();

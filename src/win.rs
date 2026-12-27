@@ -82,6 +82,17 @@ pub fn attach(h: HWND, o: Rc<dyn Win>) {
     }
 }
 
+/// Closes a window and lets go of the object that handles its messages.
+pub fn destroy(h: HWND) {
+    unsafe {
+        let p = SetWindowLongPtrW(h, GWLP_USERDATA, 0) as *mut Rc<dyn Win>;
+        let _ = DestroyWindow(h);
+        if !p.is_null() {
+            drop(Box::from_raw(p));
+        }
+    }
+}
+
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
