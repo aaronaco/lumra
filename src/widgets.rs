@@ -75,6 +75,8 @@ impl One {
         // Before they are first shown, so they never lie in front of a window. The glass goes below its picture.
         for h in [hwnd, one.glass().hwnd] {
             place(h, HWND_BOTTOM, Default::default());
+            let stay = BOOL(1); // while Windows lets the user peek at the desktop
+            let _ = unsafe { DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &stay as *const _ as *const _, 4) };
         }
         attach(hwnd, one.clone());
         Ok(one)
@@ -871,7 +873,7 @@ impl Desk {
     }
 
     fn key(&self, k: VIRTUAL_KEY) -> bool {
-        let (ctrl, shift) = (down(VK_CONTROL), down(VK_SHIFT));
+        let (ctrl, shift) = (down(VK_CONTROL) && !down(VK_MENU), down(VK_SHIFT)); // both together are AltGr, which writes letters
         // To the line above or below, or to an end of this one.
         let line = |w: &mut Writing, up: f32, side: f32| {
             let s = app().scale;
