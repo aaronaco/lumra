@@ -186,7 +186,7 @@ impl Extras {
         }
         let _ = bar.refresh();
         *self.icons.borrow_mut() = tray::icons(); // also when only a text is new
-        if let (true, Some(Spot::Icon(n))) = (self.tip.borrow().as_ref().is_some_and(|t| t.open.get()), self.over.get()) {
+        if let (true, Some(Spot::Icon(n))) = (self.says(), self.over.get()) {
             match self.icon(n) {
                 Some(i) => self.say(bar, Spot::Icon(n), &i.tip),
                 None => self.hush(),
@@ -204,6 +204,9 @@ impl Extras {
             let _ = p.show(t, ((l + r) / 2.0) as i32, bar.bottom());
         }
     }
+    fn says(&self) -> bool {
+        self.tip.borrow().as_ref().is_some_and(|t| t.open.get())
+    }
     fn hush(&self) {
         if let Some(t) = self.tip.borrow().as_ref() {
             t.hide();
@@ -217,7 +220,7 @@ impl Extras {
         if let Some(n) = self.told.take() {
             self.tell(bar, n, Act::Leave);
         }
-        let shown = self.tip.borrow().as_ref().is_some_and(|t| t.open.get());
+        let shown = self.says();
         self.hush();
         unsafe {
             let _ = KillTimer(Some(bar.hwnd), REST);
@@ -544,4 +547,174 @@ fn tip_picture(g: &Gfx, rt: &ID2D1RenderTarget, t: &str, (w, h): (f32, f32), s: 
         text(rt, &f, l, rect(m + 10.0 * s, y, w - m - 9.0 * s, y + 15.0 * s), &ink, Align::Left);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::signs::{Sign, draw_battery, sign};
+
+    fn all(n: u32, hidden: &[u32]) -> Vec<(u32, bool)> {
+        (1..=n).map(|i| (i, !hidden.contains(&i))).collect()
+    }
+    fn order(p: &Plan) -> Vec<u32> {
+        p.spots.iter().map(|s| if let Spot::Icon(n) = s.2 { n } else { 0 }).collect() // 0 is the chevron
+    }
+
+    #[test]
+    fn the_chevron_and_the_first_icons_keep_their_places() {
+        assert_eq!(plan(&[], false, 500.0, 1000.0, 1.0), Plan::default());
+        let few = plan(&all(3, &[]), false, 500.0, 1000.0, 1.0);
+        assert_eq!((order(&few), few.rest), (vec![0, 1, 2, 3], 0));
+        assert_eq!(few.spots.last().map(|s| (s.0, s.1)), Some((974.0, 1000.0)));
+        let shut = plan(&all(12, &[]), false, 500.0, 1000.0, 1.0);
+        assert_eq!((order(&shut), shut.rest), (vec![0, 1, 2, 3, 4, 5], 7));
+        let open = plan(&all(12, &[]), true, 500.0, 1000.0, 1.0);
+        assert_eq!(order(&open), [12, 11, 10, 9, 8, 7, 6, 0, 1, 2, 3, 4, 5]);
+        assert_eq!(open.spots[7..], shut.spots[..]); // nothing moves
+        assert!(open.spots.windows(2).all(|w| (w[0].1 - w[1].0).abs() < 0.01) && open.spots[0].0 >= 500.0);
+        // icons the user does not always want come last, also when there are only a few
+        let p = plan(&all(3, &[1, 3]), false, 500.0, 1000.0, 1.0);
+        assert_eq!((order(&p), p.rest), (vec![0, 2], 2));
+        assert_eq!(order(&plan(&all(3, &[1, 3]), true, 500.0, 1000.0, 1.0)), [3, 1, 0, 2]);
+        assert_eq!(order(&plan(&all(7, &[2]), true, 500.0, 1000.0, 1.0)), [2, 7, 0, 1, 3, 4, 5, 6]);
+        assert_eq!(order(&plan(&all(2, &[1, 2]), false, 500.0, 1000.0, 1.0)), [0]); // so they can come back
+    }
+
+    #[test]
+    fn never_wider_than_the_room() {
+        for n in [1, 3, 12, 64] {
+            for room in 0..700 {
+                for s in [1.0, 1.25, 2.0] {
+                    for open in [false, true] {
+                        let p = plan(&all(n, &[1]), open, 100.0, 100.0 + room as f32, s);
+                        assert!(p.spots.first().is_none_or(|f| f.0 >= 99.9), "{n} {room} {s} {open}");
+                        assert!(p.spots.iter().all(|i| i.1 - i.0 >= MORE * s - 0.1));
+                    }
+                }
+            }
+        }
+        // twelve icons fit on a laptop screen of 1920 points at 125 percent, next to the island and all our symbols
+        assert_eq!(order(&plan(&all(12, &[]), true, 768.0 + ISLAND, 1536.0 - 360.0, 1.0)).len(), 13);
+    }
+
+    #[test]
+    fn programs_go_behind_the_chevron_and_come_back() {
+        let c = Cfg::parse("[bar]\ntray_hide = \" Steam.exe / My; Chat, 2.exe /\"");
+        assert_eq!(behind(&c), ["steam.exe", "my; chat, 2.exe"]);
+        assert_eq!(turned(behind(&c), "vpn.exe"), "steam.exe / my; chat, 2.exe / vpn.exe");
+        assert_eq!(turned(behind(&c), "steam.exe"), "my; chat, 2.exe");
+        assert_eq!(turned(vec!["a.exe".into()], "a.exe"), "");
+        assert!(behind(&Cfg::parse("[bar]\ntray_hide = \"\"")).is_empty());
+    }
+
+    #[test]
+    fn off_unless_it_is_asked_for() {
+        assert_eq!(wanted(&Cfg::parse(cfg::DEFAULT), false), (false, true));
+        let on = Cfg::parse("[bar]\ntray = true");
+        assert_eq!(wanted(&on, false), (true, true));
+        assert_eq!(wanted(&on, true), (true, false)); // a test does not touch the rest of the PC
+        assert_eq!(wanted(&Cfg::parse("[bar]\ntray = true\ntray_test = true"), true), (true, true));
+        assert_eq!(wanted(&Cfg::parse(cfg::DEFAULT), true), (false, false));
+    }
+
+    fn pixels(s: &Sprite) -> Pixels {
+        let (n, w) = (s.width() as usize, s.width() as usize + 2);
+        let data = (0..n * n).flat_map(|i| s.pixels()[(i / n + 1) * w + i % n + 1].to_le_bytes()).collect();
+        Pixels { size: n as u32, data }
+    }
+
+    /// Icons as programs have them: coloured ones of several sizes, white ones and black ones.
+    fn made_up(g: &Gfx) -> Vec<Icon> {
+        let f = |rt: &ID2D1RenderTarget, i: u32, n: f32| -> Result<()> {
+            let c = [(0.35, 0.39, 0.95), (1.0, 1.0, 1.0), (0.10, 0.23, 0.36), (0.12, 0.72, 0.38), (0.0, 0.0, 0.0), (0.98, 0.55, 0.10), (0.90, 0.20, 0.25), (0.15, 0.68, 0.90), (1.0, 1.0, 1.0), (0.62, 0.30, 0.85), (0.95, 0.77, 0.10), (0.30, 0.32, 0.36)][i as usize % 12];
+            let (ink, white) = (brush(rt, rgba(c.0, c.1, c.2, 1.0))?, brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?);
+            let all = rect(0.0, 0.0, n, n);
+            unsafe {
+                match i {
+                    1 => sign(rt, Sign::Lock, all, n, &ink)?,
+                    4 => sign(rt, Sign::Bluetooth, all, n, &ink)?,
+                    8 => sign(rt, Sign::Gear, all, n, &ink)?,
+                    _ if i % 3 == 0 => {
+                        rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(0.0, n * 0.06, n, n * 0.94), radiusX: n * 0.25, radiusY: n * 0.25 }, &ink);
+                        sign(rt, [Sign::Note, Sign::Bolt, Sign::Dock, Sign::Play][i as usize / 3], all, n * 0.62, &white)?;
+                    }
+                    _ => {
+                        rt.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: n / 2.0, Y: n / 2.0 }, radiusX: n / 2.0, radiusY: n / 2.0 }, &ink);
+                        sign(rt, [Sign::Search, Sign::Plus, Sign::Halves][i as usize % 3], all, n * 0.62, &white)?;
+                    }
+                }
+            }
+            Ok(())
+        };
+        let one = |i: u32| {
+            let n = [16, 20, 32, 24][i as usize % 4];
+            tray::sample(i + 1, &format!("program {i}.exe"), "Text", pixels(&g.sprite(n, n, |rt| f(rt, i, n as f32)).unwrap()))
+        };
+        (0..12).map(one).collect()
+    }
+
+    /// With MAC_SHELL_TRAY set, a picture of the right half of the bar is written there (PPM), with 0, 3 and 12 icons, the
+    /// chevron closed and open, on a dark and on a light wallpaper, and the texts below them.
+    #[test]
+    fn every_state_can_be_drawn() {
+        let g = Gfx::new().unwrap();
+        g.use_font("Inter");
+        let icons = made_up(&g);
+        assert_eq!(icons.iter().map(|i| i.plain).collect::<Vec<_>>(), [false, true, false, false, true, false, false, false, true, false, false, false]);
+        let s = 1.25;
+        let (w, h, high, half) = (1920.0f32, 28.0 * s, 110.0, 900.0);
+        let pic = g
+            .sprite((w - half) as i32, high as i32 * 12, |rt| unsafe {
+                for (col, white) in [true, false].into_iter().enumerate() {
+                    for (row, (n, open, down, marked)) in [(0, false, None, false), (3, false, Some(Spot::Icon(2)), false), (12, false, None, false), (12, true, None, false), (12, false, None, true), (3, false, None, false)].into_iter().enumerate() {
+                        let y = (col * 6 + row) as f32 * high;
+                        let at = |x: f32, y: f32| rt.SetTransform(&windows_numerics::Matrix3x2::translation(x, y));
+                        at(-half, y);
+                        let ground = if white { [rgba(0.16, 0.22, 0.42, 1.0), rgba(0.42, 0.24, 0.46, 1.0)] } else { [rgba(0.72, 0.84, 0.95, 1.0), rgba(0.96, 0.86, 0.80, 1.0)] };
+                        let stop = |p, color| D2D1_GRADIENT_STOP { position: p, color };
+                        rt.FillRectangle(&rect(0.0, 0.0, w, high), &gradient(rt, &[stop(0.0, ground[0]), stop(1.0, ground[1])], (half, 0.0), (w, 0.0))?);
+                        rt.FillRectangle(&rect(0.0, 0.0, w, h), &brush(rt, rgba(0.0, 0.0, 0.0, if white { 0.10 } else { 0.012 }))?);
+                        // the island with a song, and our own symbols, as bar.rs draws them
+                        rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(w / 2.0 - 92.0 * s, 3.0 * s, w / 2.0 + 92.0 * s, 25.0 * s), radiusX: 11.0 * s, radiusY: 11.0 * s }, &brush(rt, rgba(0.0, 0.0, 0.0, 1.0))?);
+                        let v = if white { 1.0 } else { 0.0 };
+                        let ink = brush(rt, rgba(v, v, v, 0.96))?;
+                        let f = g.font(13.0 * s, 500)?;
+                        let mut x = w - 8.0 * s;
+                        let clock = "Sat Dec 26  9:41 PM";
+                        x -= text_width(&g, &f, clock)? + 16.0 * s;
+                        text(rt, &f, clock, rect(x + 8.0 * s, 0.0, w, h), &ink, Align::Left);
+                        for z in [Sign::Control, Sign::Search, Sign::Wifi, Sign::Sound(2)] {
+                            sign(rt, z, rect(x - 32.0 * s, 0.0, x, h), 15.0 * s, &ink)?;
+                            x -= 32.0 * s;
+                        }
+                        let tw = text_width(&g, &f, "85%")? + 6.0 * s;
+                        x -= tw + 42.0 * s;
+                        text(rt, &f, "85%", rect(x + 8.0 * s, 0.0, x + 60.0 * s, h), &ink, Align::Left);
+                        draw_battery(rt, x + 8.0 * s + tw, h / 2.0, s, crate::sys::Battery { present: true, pct: 85, plugged: false, charging: false, left: 0 }, &ink, white)?;
+                        let list: Vec<_> = icons[..n].iter().map(|i| (i.n, true)).collect();
+                        let p = plan(&list, open, w / 2.0 + ISLAND * s, x, s);
+                        assert_eq!(p.spots.len(), if n == 12 && !open { MANY + 1 } else if n > 0 { n + 1 } else { 0 });
+                        picture(rt, &p, &icons, Look { h, s, white, open, marked, down })?;
+                        let tip = match (n, open) {
+                            (12, false) if !marked => "Show 7 more",
+                            (12, true) => "Hide 7",
+                            (3, _) if down.is_none() => "Some Chat\n3 new messages from people whose names are much too long for one line of a small window",
+                            _ => continue,
+                        };
+                        let (tw, th) = tip_size(&g, tip, s)?;
+                        let spot = p.spots.iter().find(|s| (s.2 == Spot::More) == (n == 12)).unwrap();
+                        at((spot.0 + spot.1) / 2.0 - tw / 2.0 - half, y + h - 5.0 * s);
+                        tip_picture(&g, rt, tip, (tw, th), s, !white)?;
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+        if let Some(p) = std::env::var_os("MAC_SHELL_TRAY") {
+            let mut out = format!("P6 {} {} 255\n", pic.width() as i32 + 2, pic.height() as i32 + 2).into_bytes();
+            out.extend(pic.pixels().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
+            std::fs::write(p, out).unwrap();
+        }
+    }
 }

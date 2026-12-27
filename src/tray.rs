@@ -153,6 +153,13 @@ impl Icon {
     }
 }
 
+/// An icon for pictures of the bar.
+#[cfg(test)]
+pub fn sample(n: u32, name: &str, tip: &str, p: Pixels) -> Icon {
+    let plain = plain(&p);
+    Icon { n, name: name.into(), tip: tip.into(), picture: Some(Arc::new(p)), plain, version: 0, shows_tip: false, window: 0, pid: 0, id: 0, guid: None, callback: 0, hidden: false, sure: true }
+}
+
 /// Windows and icons have numbers of 32 bits, which are extended with their sign.
 fn handle(n: u32) -> HWND {
     HWND(n as i32 as isize as *mut _)
