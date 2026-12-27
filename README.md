@@ -41,8 +41,9 @@ Everything is kept in one text file, `%USERPROFILE%\.config\mac-shell\config.tom
 | `island.player` | only listen to one program, for example `"spotify"` |
 | `island.timers` | the quick timers in minutes, up to four, for example `"3 5 20 60"` |
 | `island.sound` | ring when a timer ends |
-| `dock.size`, `dock.magnify`, `dock.gap` | icon size, growth under the mouse, space below |
-| `dock.autohide`, `dock.autohide_delay` | slide away when not used, and how long the mouse rests at the bottom edge to bring it back |
+| `dock.side` | the edge of the screen where the dock stands: `bottom`, `left` or `right` |
+| `dock.size`, `dock.magnify`, `dock.gap` | icon size, growth under the mouse, space to the edge of the screen |
+| `dock.autohide`, `dock.autohide_delay` | slide away when not used, and how long the mouse rests at the dock's edge to bring it back |
 | `dock.icon_plates`, `dock.hide_windows_taskbar` | behaviour |
 | `switcher.enabled` | `false` gives Windows' own Alt+Tab back |
 | `overview.enabled` | `false` gives Windows' own Windows+Tab back |
@@ -71,7 +72,8 @@ Dock icons are listed in `pins.txt` in the same folder, one per line, in order. 
 - **Alt+Tab** switches between apps as on a Mac: tap it for the previous app, or hold Alt to see all of them. Tab, Shift+Tab, the arrows or the mouse choose, Escape cancels, Q quits and H hides the selected app.
 - **Windows+Tab** shows all open windows at once, still live, as Mission Control on a Mac. Click one, or choose with the arrows and Enter. Escape, a click between them or Windows+Tab again goes back. The row at the top has Windows' virtual desktops: click one to go there, or the plus for a new one. Minimised windows stay in the dock.
 - The **Windows key** on its own opens all apps, and closes them again. All shortcuts with it, such as Windows+E or Windows+L, work as before.
-- To hide the dock when it is not used: right-click the space between its icons, or open the ⌘ menu, and choose **Turn Dock Hiding On**. Rest the mouse at the bottom edge of the screen to bring it back. Windows then get the full height.
+- To hide the dock when it is not used: right-click the space between its icons, or open the ⌘ menu, and choose **Turn Dock Hiding On**. Rest the mouse at the edge where the dock stands to bring it back. Windows then get the whole screen.
+- To move the dock, right-click the space between its icons and choose Left, Bottom or Right under **Position on Screen**, or use Desktop Settings > Dock. At the sides, names and menus open beside the icons, and the icons get smaller earlier because the edge is shorter.
 - The black pill in the middle of the menu bar is the **Dynamic Island**. It grows to show a new song, the volume while it changes, the charger and a low battery. While music plays it keeps the cover and moving bars; click it for the player with pause, back and next, and click the song there to go to the program that plays it. It works with every player and browser that shows up in Windows' own media controls.
 - Click the empty pill for the battery and **quick timers**. A running timer counts down in the pill; click it to pause or cancel. When it ends the pill grows and Windows' alarm sound plays for up to 30 seconds. Right-click the island to start a timer while music plays. `mac-shell timer 90` starts one of 90 seconds, `timer 0` cancels it.
 - **Activity Monitor** in the ⌘ menu (or in search) lists the programs that run, with their processor time and memory. Click a column to sort by it, type to search, and Delete or the cross asks before it stops the chosen one. Programs that Windows needs cannot be stopped there. It looks every two seconds, and not at all while it is minimised.

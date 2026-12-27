@@ -84,7 +84,7 @@ impl Bar {
         let a = app();
         let h = (a.cfg().n("bar.height", 28.0, 20.0, 60.0) * a.scale).round() as i32;
         if !a.trying.get() {
-            self.y.set(appbar::reserve(self.hwnd, true, h, a.sw, a.sh).top); // moves every full window, so only once
+            self.y.set(appbar::reserve(self.hwnd, ABE_TOP, h, a.sw, a.sh).top); // moves every full window, so only once
         }
         *self.surf.borrow_mut() = Some(Surface::new(&a.gfx, self.hwnd, a.sw, h)?);
         self.pick_ink();
@@ -108,6 +108,10 @@ impl Bar {
 
     pub fn top(&self) -> i32 {
         self.y.get()
+    }
+
+    pub fn bottom(&self) -> i32 {
+        self.y.get() + self.surf.borrow().as_ref().map_or(0, |s| s.h)
     }
 
     pub fn app_name(&self) -> String {
@@ -550,7 +554,7 @@ impl Win for Bar {
                 ABN_POSCHANGED => {
                     let a = app();
                     let hh = self.surf.borrow().as_ref().map_or(0, |s| s.h);
-                    self.y.set(appbar::reserve(self.hwnd, true, hh, a.sw, a.sh).top);
+                    self.y.set(appbar::reserve(self.hwnd, ABE_TOP, hh, a.sw, a.sh).top);
                 }
                 _ => {}
             },

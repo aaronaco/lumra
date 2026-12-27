@@ -1,9 +1,6 @@
-//! One invisible row of pixels at the bottom of the screen. Resting the mouse there brings a hidden dock back.
+//! One invisible row of pixels at the edge of the screen. Resting the mouse there brings a hidden dock back.
 use crate::{app::app, gfx::*, win::*};
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::Cell, rc::Rc};
 use windows::{
     Win32::{
         Foundation::*,
@@ -16,25 +13,27 @@ const WAIT: usize = 1;
 
 pub struct Edge {
     pub hwnd: HWND,
-    surf: RefCell<Option<Surface>>,
+    at: Cell<RECT>, // where the pixels are
     over: Cell<bool>,
 }
 
 impl Edge {
     pub fn new() -> Result<Rc<Self>> {
         let hwnd = create(w!("mac-shell edge"), false)?;
-        let e = Rc::new(Self { hwnd, surf: Default::default(), over: Default::default() });
+        let e = Rc::new(Self { hwnd, at: Default::default(), over: Default::default() });
         attach(hwnd, e.clone());
         Ok(e)
     }
 
-    pub fn show(&self, on: bool) -> Result<()> {
-        let a = app();
-        if on && self.surf.borrow().is_none() {
-            let s = Surface::new(&a.gfx, self.hwnd, a.sw, 1)?;
-            s.canvas().fill(0, 0, a.sw, 1, 0x0100_0000); // Windows only sends the mouse to pixels that are not fully clear
-            s.present(0, a.sh - 1, 255)?;
-            *self.surf.borrow_mut() = Some(s);
+    pub fn show(&self, on: bool, r: RECT) -> Result<()> {
+        if on && self.at.get() != r {
+            let s = Surface::new(&app().gfx, self.hwnd, r.right - r.left, r.bottom - r.top)?;
+            s.canvas().fill(0, 0, s.w, s.h, 0x0100_0000); // Windows only sends the mouse to pixels that are not fully clear
+            s.present(r.left, r.top, 255)?; // and keeps them
+            self.at.set(r);
+            if self.over.replace(false) {
+                self.tell(false); // the mouse is still where the row was before
+            }
         }
         unsafe {
             let _ = ShowWindow(self.hwnd, if on { SW_SHOWNOACTIVATE } else { SW_HIDE });

@@ -214,6 +214,12 @@ impl Glass {
         self.base.SetClip(&self.comp.CreateInsetClipWithInsets(0.0, e, 0.0, e)?)
     }
 
+    /// Shows nothing beyond the left or right end of the window's own area: another screen may begin there.
+    pub fn cut(&self, left: bool, right: bool) -> Result<()> {
+        let e = |on: bool| if on { self.margin } else { 0.0 };
+        if left || right { self.base.SetClip(&self.comp.CreateInsetClipWithInsets(e(left), 0.0, e(right), 0.0)?) } else { self.base.SetClip(None) }
+    }
+
     pub fn show(&self, on: bool) {
         unsafe {
             let _ = ShowWindow(self.hwnd, if on { SW_SHOWNOACTIVATE } else { SW_HIDE });

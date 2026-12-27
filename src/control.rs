@@ -136,6 +136,12 @@ fn value(x: f32, tile: &D2D_RECT_F) -> u32 {
     ((x - l) / (r - l) * 100.0).round().clamp(0.0, 100.0) as u32
 }
 
+/// The left end of the panel when its right end is here, or as near to it as the edge of the screen and a dock there allow.
+fn left(right: i32) -> i32 {
+    let a = app();
+    right.min(a.right() - (6.0 * a.scale) as i32) - (W * a.scale).ceil() as i32
+}
+
 impl Control {
     pub fn new(c: &Compose) -> Result<Rc<Self>> {
         let m = Rc::new(Self {
@@ -199,8 +205,7 @@ impl Control {
         self.focus.set(None);
         self.list.set(false);
         self.read();
-        let a = app();
-        self.pos.set((right.min(a.sw - (6.0 * a.scale) as i32) - (W * a.scale).ceil() as i32, top));
+        self.pos.set((left(right), top));
         self.fit()?;
         self.open.set(true);
         self.glass.show(true);
@@ -421,6 +426,10 @@ impl Control {
             Hiding => {
                 crate::dock::toggle_hiding();
                 self.read();
+                let (x, y) = self.pos.get();
+                self.pos.set((left(x + (W * app().scale).ceil() as i32), y)); // makes way for a dock that comes out there
+                let _ = self.fit();
+                return;
             }
             WifiMore if self.shown.borrow().radios.as_ref().is_some_and(|r| r.wifi.is_some()) => return self.turn(true),
             Wlan(Spot::Back) => return self.turn(false),
