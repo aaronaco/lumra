@@ -6,6 +6,7 @@ mod appbar;
 mod apps;
 mod ask;
 mod bar;
+mod card;
 mod center;
 mod cfg;
 mod control;
