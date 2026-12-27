@@ -22,6 +22,7 @@ mod curtain;
 mod lock;
 mod media;
 mod menu;
+mod nets;
 mod notes;
 mod overview;
 mod pace;

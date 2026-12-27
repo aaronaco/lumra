@@ -98,9 +98,29 @@ try {
     Click (Spot 'Bluetooth'); Check 'Bluetooth switches' (Wait-Radio 'bluetooth' $other) "$($was.bluetooth) to $(Radio 'bluetooth')"
     Click (Spot 'Bluetooth'); Check 'and back' (Wait-Radio 'bluetooth' $was.bluetooth)
     $viaWifi = Get-NetRoute -DestinationPrefix 0.0.0.0/0 -ErrorAction SilentlyContinue | Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.PhysicalMediaType -match '802.11' -and $_.Status -eq 'Up' }
-    if ($viaWifi) { 'SKIP  Wi-Fi: the internet goes through it' } else {
+    # The Wi-Fi list, while Wi-Fi is on. First the real networks, only counted, then made-up ones.
+    function Test-List {
+        $net = { param($i) "Wlan\(Net\($i\)\)" }
+        Click (Spot 'WifiMore'); for ($i = 0; $i -lt 30 -and -not ((List) -match (& $net 0)); $i++) { Start-Sleep -Milliseconds 400 }
+        Check 'the list opens and shows networks nearby' ((Fact 'list') -eq 'true' -and ($n = @((List) -match '^Wlan\(Net').Count) -gt 0) "$n lines after $($i * 0.4) s"
+        $many = (1..20 | ForEach-Object { "Other $($_.ToString('00'))|$($_ * 5)|locked" }) -join "`n"
+        "Home|80|known locked`nOffice|60|known locked here`n$many" | Set-Content "$dir\networks.txt"; Start-Sleep 5
+        Check 'more networks than fit' (@((List) -match '^Wlan\(Net').Count -lt 12 -and (List)[0] -match 'Office')
+        $script:spot = Spot 'Wlan\(Settings\)'; if ($Mouse) { [void][CC.W]::SetCursorPos($spot[0], $spot[1] - 60) }
+        $first = (List) -match '^Wlan\(Net'; for ($i = 0; $i -lt 12; $i++) { [void][CC.W]::PostMessage((Win 'control'), 0x20A, [IntPtr](-120 -shl 16), [IntPtr](($spot[1] -shl 16) -bor $spot[0])); Start-Sleep -Milliseconds 40 }
+        Check 'the wheel scrolls to the last one' (@((List) -match (& $net 21)).Count -eq 1 -and @($first -match (& $net 21)).Count -eq 0)
+        Key 0x21; Key 0x21; Key 0x21; Check 'Page Up goes back to the first' (@((List) -match (& $net 0)).Count -eq 1)
+        Click (Spot (& $net 0)); Check 'a click on the one in use does nothing' (-not (Test-Path "$dir\wifi.txt") -and (Seen))
+        Click (Spot (& $net 1)); for ($i = 0; $i -lt 20 -and -not (Test-Path "$dir\wifi.txt"); $i++) { Start-Sleep -Milliseconds 200 }
+        Check 'a click on a known one joins it' ((Get-Content "$dir\wifi.txt" -ErrorAction SilentlyContinue) -eq 'Home' -and (Seen))
+        Key 0x1B; Check 'Esc goes back to all controls' ((Fact 'list') -eq 'false' -and (Seen) -and @((List) -match '^Display ').Count -eq 1)
+        Click (Spot 'WifiMore'); $a = Fact 'list'; Click (Spot 'Wlan\(Back\)'); Check 'and so does the title' ($a -eq 'true' -and (Fact 'list') -eq 'false')
+    }
+    if ($viaWifi) { 'SKIP  Wi-Fi: the internet goes through it'; Test-List } else {
         $other = if ($was.wifi -eq 'true') { 'false' } else { 'true' }
+        if ($other -eq 'false') { Test-List }
         Click (Spot 'Wifi'); Check 'Wi-Fi switches' (Wait-Radio 'wifi' $other) "$($was.wifi) to $(Radio 'wifi')"
+        if ($other -eq 'true') { Test-List }
         Click (Spot 'Wifi'); Check 'and back' (Wait-Radio 'wifi' $was.wifi)
     }
     Key 0x09; Key 0x09; Check 'Tab moves through the controls' ((Fact 'focus') -match 'WifiMore')

@@ -1,11 +1,12 @@
 //! Control Center as in macOS 27: every control is a piece of glass of its own. Wi-Fi, Bluetooth, dark mode, hiding the
-//! dock, settings, brightness, sound and how clear the glass is.
+//! dock, settings, brightness, sound and how clear the glass is. The Wi-Fi list takes the place of all of them.
 use crate::{
     app::app,
     apps,
     gfx::*,
     glass::{Compose, Glass},
-    radio::{self, Kind, Radios},
+    nets::{Around, List, Near, Spot},
+    radio::{self, Job, Kind, Radios},
     signs::{Sign, sign},
     sys,
     win::*,
@@ -13,6 +14,7 @@ use crate::{
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    time::{Duration, Instant},
 };
 use windows::{
     Win32::{
@@ -37,6 +39,8 @@ enum Part {
     Sound,
     Clear,
     More,
+    /// In the Wi-Fi list.
+    Wlan(Spot),
 }
 use Part::*;
 
@@ -68,6 +72,12 @@ pub struct Control {
     focus: Cell<Option<Part>>, // chosen with the keyboard
     asked: Cell<usize>,        // number of the last question about the radios
     waiting: Cell<bool>,
+    list: Cell<bool>, // the Wi-Fi list is there instead
+    first: Cell<usize>, // its first line, after scrolling
+    looks: Cell<u32>, // how often the list was read since it opened
+    joining: RefCell<Option<(String, Instant)>>,
+    failed: RefCell<Option<String>>,
+    aim: RefCell<String>, // the network under the mouse when the button went down
     pub open: Cell<bool>,
 }
 
@@ -80,6 +90,8 @@ const BUTTON: f32 = 58.0; // the part of a pill that switches, the rest opens mo
 const LAST: f32 = 28.0;
 const TRACK: f32 = 38.0; // from the edge of a tile to its slider
 const KNOB: f32 = 22.0;
+/// Windows does not say that joining failed. After this time without the network it did.
+const JOINING: Duration = Duration::from_secs(20);
 
 /// Where everything is, before scaling, and the height of the panel.
 fn layout(screen: bool, sound: bool, glass: bool) -> (Vec<(Part, D2D_RECT_F)>, f32) {
@@ -137,13 +149,45 @@ impl Control {
             focus: Default::default(),
             asked: Default::default(),
             waiting: Default::default(),
+            list: Default::default(),
+            first: Default::default(),
+            looks: Default::default(),
+            joining: Default::default(),
+            failed: Default::default(),
+            aim: Default::default(),
             open: Default::default(),
         });
         attach(m.hwnd, m.clone());
         Ok(m)
     }
 
+    /// The Wi-Fi list as it is now, for the function.
+    fn with_list<T>(&self, f: impl FnOnce(&List) -> T) -> T {
+        let (s, joining, failed) = (self.shown.borrow(), self.joining.borrow(), self.failed.borrow());
+        let none = Around::Unknown;
+        let r = s.radios.as_ref();
+        f(&List {
+            on: r.map_or(Some(true), |r| r.wifi),
+            around: r.map_or(&none, |r| &r.around),
+            first: self.first.get(),
+            joining: joining.as_ref().map(|j| j.0.as_str()),
+            failed: failed.as_deref(),
+        })
+    }
+
+    /// The network in this line of the list.
+    fn near(&self, i: usize) -> Option<Near> {
+        match self.shown.borrow().radios.as_ref().map(|r| &r.around) {
+            Some(Around::Seen(v)) => v.get(i).cloned(),
+            _ => None,
+        }
+    }
+
     fn layout(&self) -> (Vec<(Part, D2D_RECT_F)>, f32) {
+        if self.list.get() {
+            let (v, h) = self.with_list(|l| l.layout(W));
+            return (v.into_iter().map(|(p, r)| (Wlan(p), r)).collect(), h);
+        }
         let s = self.shown.borrow();
         layout(s.screen.is_some(), s.sound.is_some(), s.glass.is_some())
     }
@@ -153,6 +197,7 @@ impl Control {
         self.hover.set(None);
         self.pressed.set(None);
         self.focus.set(None);
+        self.list.set(false);
         self.read();
         let a = app();
         self.pos.set((right.min(a.sw - (6.0 * a.scale) as i32) - (W * a.scale).ceil() as i32, top));
@@ -164,7 +209,7 @@ impl Control {
             stack(&[self.hwnd, self.glass.hwnd]);
             let _ = SetForegroundWindow(self.hwnd);
         }
-        self.ask(None);
+        self.ask(Job::Look);
         Ok(())
     }
 
@@ -216,25 +261,80 @@ impl Control {
         } else if old != new {
             let _ = self.render();
         }
+        if self.joining.borrow().as_ref().is_some_and(|j| j.1.elapsed() > JOINING) {
+            *self.failed.borrow_mut() = self.joining.take().map(|j| j.0);
+            let _ = self.render();
+        }
         if !self.waiting.get() {
-            self.ask(None);
+            self.ask(self.look());
         }
     }
 
-    fn ask(&self, change: Option<(Kind, bool)>) {
+    /// The next look at the radios. With the list open also at the networks, and every ten seconds for new ones.
+    fn look(&self) -> Job {
+        if !self.list.get() {
+            return Job::Look;
+        }
+        self.looks.set(self.looks.get() + 1);
+        Job::List(self.looks.get() % 5 == 1)
+    }
+
+    fn ask(&self, job: Job) {
         self.asked.set(self.asked.get() + 1);
         self.waiting.set(true);
-        radio::ask(app().main, self.asked.get(), change);
+        radio::ask(app().main, self.asked.get(), job);
+    }
+
+    /// Opens the Wi-Fi list in the place of everything else, or goes back.
+    fn turn(&self, list: bool) {
+        self.list.set(list);
+        self.first.set(0);
+        self.looks.set(0);
+        self.hover.set(None);
+        self.focus.set(None);
+        *self.failed.borrow_mut() = None;
+        let _ = self.fit();
+        self.ask(self.look());
+    }
+
+    fn join(&self, n: Near) {
+        if n.here {
+            return;
+        }
+        if n.profile.is_empty() {
+            self.close();
+            return apps::open("ms-availablenetworks:"); // Windows asks for the password
+        }
+        *self.failed.borrow_mut() = None;
+        *self.joining.borrow_mut() = Some((n.name.clone(), Instant::now()));
+        let _ = self.render();
+        self.ask(Job::Join(n));
     }
 
     /// Windows answered. Only the answer to the last question counts.
     pub fn radios(&self, ask: usize, r: Radios) {
         if ask == self.asked.get() {
             self.waiting.set(false);
+            let mut r = r;
+            if self.list.get() && r.wifi == Some(true) && r.around == Around::Unknown {
+                // An answer without the list, after a switch: the old one stays until the next look.
+                if let Some(old) = self.shown.borrow().radios.as_ref() {
+                    r.around = old.around.clone();
+                }
+            }
+            let there = |name: &str| matches!(&r.around, Around::Seen(v) if v.iter().any(|n| n.here && n.name == name));
+            let mut joining = self.joining.borrow_mut();
+            if joining.as_ref().is_some_and(|j| there(&j.0)) {
+                *joining = None;
+            } else if r.refused {
+                *self.failed.borrow_mut() = joining.take().map(|j| j.0);
+            }
+            drop(joining);
+            let high = self.layout().1;
             let new = Some(r);
             if self.shown.borrow().radios != new {
                 self.shown.borrow_mut().radios = new;
-                let _ = self.render();
+                let _ = if self.layout().1 != high { self.fit() } else { self.render() };
             }
         }
     }
@@ -247,7 +347,7 @@ impl Control {
         *on = !*on; // shown at once, and corrected by the answer if Windows refuses
         let on = *on;
         drop(s);
-        self.ask(Some((k, on)));
+        self.ask(Job::Switch(k, on));
     }
 
     fn set(&self, p: Part, v: u32) {
@@ -322,12 +422,22 @@ impl Control {
                 crate::dock::toggle_hiding();
                 self.read();
             }
-            WifiMore | BluetoothMore | Settings | More => {
+            WifiMore if self.shown.borrow().radios.as_ref().is_some_and(|r| r.wifi.is_some()) => return self.turn(true),
+            Wlan(Spot::Back) => return self.turn(false),
+            Wlan(Spot::Switch) => {
+                self.switch(Kind::Wifi);
+                let _ = self.fit();
+                return;
+            }
+            Wlan(Spot::Net(i)) => return self.near(i).map_or((), |n| self.join(n)),
+            WifiMore | BluetoothMore | Settings | More | Wlan(Spot::Location | Spot::Settings) => {
                 self.close();
                 match p {
                     WifiMore => apps::open("ms-availablenetworks:"),
                     BluetoothMore => apps::open("ms-settings:bluetooth"),
                     Settings => crate::settings::open(0),
+                    Wlan(Spot::Location) => apps::open("ms-settings:privacy-location"),
+                    Wlan(_) => apps::open("ms-settings:network-wifi"),
                     _ => drop(crate::bar::win_combo(b'A')), // Windows' own panel
                 }
                 return;
@@ -338,6 +448,9 @@ impl Control {
     }
 
     fn render(&self) -> Result<()> {
+        if self.list.get() {
+            return self.render_list();
+        }
         let a = app();
         let s = a.scale;
         let surf = self.surf.borrow();
@@ -473,8 +586,39 @@ impl Control {
         surf.present(x, y, 255)
     }
 
+    fn render_list(&self) -> Result<()> {
+        let a = app();
+        let surf = self.surf.borrow();
+        let Some(surf) = surf.as_ref() else { return Ok(()) };
+        let light = !self.shown.borrow().dark;
+        let (w, h) = ((W * a.scale).round(), (self.layout().1 * a.scale).round());
+        let k = (a.corner() * 1.2).min(32.0 * a.scale);
+        self.glass.panes(&[(rect(0.0, 0.0, w, h), k)], false)?;
+        let spot = |p: Option<Part>| if let Some(Wlan(s)) = p { Some(s) } else { None };
+        surf.draw(|rt| {
+            unsafe { rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(0.0, 0.0, w, h), radiusX: k, radiusY: k }, &brush(rt, rgba(0.5, 0.5, 0.5, 0.012))?) };
+            panel_edge(rt, w, h, k, light)?;
+            self.with_list(|l| l.draw(rt, &a.gfx, W, a.scale, light, spot(self.pressed.get().or(self.hover.get())), spot(self.focus.get())))
+        })?;
+        let (x, y) = self.pos.get();
+        surf.present(x, y, 255)
+    }
+
+    /// Moves the list by so many lines.
+    fn scroll(&self, by: i32) {
+        let to = (self.first.get() as i32 + by).clamp(0, self.with_list(|l| l.end()) as i32) as usize;
+        if self.first.replace(to) != to {
+            let _ = self.fit();
+        }
+    }
+
     fn hit(&self, l: LPARAM) -> (Option<Part>, f32) {
         self.part_at(lo(l), hi(l))
+    }
+
+    /// The name of the network that is meant. The list can change while the mouse button is down.
+    fn aimed(&self, p: Option<Part>) -> String {
+        if let Some(Wlan(Spot::Net(i))) = p { self.near(i).map_or(String::new(), |n| n.name) } else { String::new() }
     }
 
     fn part_at(&self, x: i32, y: i32) -> (Option<Part>, f32) {
@@ -495,7 +639,9 @@ impl Control {
         let i = parts.iter().position(|p| Some(p.0) == self.focus.get());
         let back = k == VK_UP || k == VK_LEFT || k == VK_TAB && unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
         match (k, self.focus.get()) {
+            (VK_ESCAPE, _) if self.list.get() => self.turn(false),
             (VK_ESCAPE, _) => self.close(),
+            (VK_NEXT | VK_PRIOR, _) if self.list.get() => self.scroll(if k == VK_NEXT { 6 } else { -6 }),
             (VK_LEFT | VK_RIGHT, Some(p)) if p.slides() => self.step(p, if back { -5 } else { 5 }),
             (VK_SPACE | VK_RETURN, Some(p)) => self.run(p),
             (VK_TAB | VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT, _) => {
@@ -519,8 +665,8 @@ impl Control {
         let (x, y) = self.pos.get();
         let now = self.shown.borrow();
         let mut t = format!(
-            "open={} waiting={} dark={} hiding={} screen={:?} sound={:?} glass={:?} radios={:?} focus={:?}\n",
-            self.open.get(), self.waiting.get(), now.dark, now.hiding, now.screen, now.sound, now.glass, now.radios, self.focus.get()
+            "open={} list={} waiting={} dark={} hiding={} screen={:?} sound={:?} glass={:?} radios={:?} focus={:?}\n",
+            self.open.get(), self.list.get(), self.waiting.get(), now.dark, now.hiding, now.screen, now.sound, now.glass, now.radios, self.focus.get()
         );
         for (p, r) in self.layout().0 {
             t += &format!("{p:?} {} {} {} {}\n", x + (r.left * s) as i32, y + (r.top * s) as i32, x + (r.right * s) as i32, y + (r.bottom * s) as i32);
@@ -552,6 +698,7 @@ impl Win for Control {
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 let (p, x) = self.hit(l);
                 self.pressed.set(p);
+                *self.aim.borrow_mut() = self.aimed(p);
                 if let Some(p) = p.filter(|p| p.slides()) {
                     unsafe { SetCapture(h) };
                     self.drag(p, x);
@@ -565,7 +712,7 @@ impl Win for Control {
                     }
                     self.keep();
                     let _ = self.render();
-                } else if let Some(p) = was.filter(|p| self.hit(l).0 == Some(*p)) {
+                } else if let Some(p) = was.filter(|p| self.hit(l).0 == Some(*p) && self.aimed(was) == *self.aim.borrow()) {
                     self.run(p);
                 }
             }
@@ -574,6 +721,10 @@ impl Win for Control {
                 self.keep();
             }
             WM_MOUSEWHEEL => {
+                if self.list.get() {
+                    self.scroll(if (w.0 >> 16) as i16 > 0 { -2 } else { 2 });
+                    return Some(LRESULT(0));
+                }
                 let (x, y) = self.pos.get(); // the wheel reports a place on the screen
                 if let Some(p) = self.part_at(lo(l) - x, hi(l) - y).0.filter(|p| p.slides()) {
                     self.step(p, if (w.0 >> 16) as i16 > 0 { 4 } else { -4 });

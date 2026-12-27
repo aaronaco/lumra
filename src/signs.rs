@@ -8,6 +8,8 @@ use windows_numerics::Vector2;
 pub enum Sign {
     Wifi,
     WifiOff,
+    /// The lowest one, two or three parts of the Wi-Fi symbol, for the strength of a network.
+    Waves(u8),
     Wired,
     Control,
     Search,
@@ -153,9 +155,10 @@ fn triangle(p: &Pen, a: f32, b: f32, t: f32) -> Result<()> {
 pub fn sign(rt: &ID2D1RenderTarget, s: Sign, r: D2D_RECT_F, size: f32, ink: &ID2D1SolidColorBrush) -> Result<()> {
     let p = Pen { rt, ink, round: round_ends(rt)?, x: (r.left + r.right - size) / 2.0, y: (r.top + r.bottom - size) / 2.0, k: size / 16.0 };
     match s {
-        Sign::Wifi | Sign::WifiOff => {
+        Sign::Wifi | Sign::WifiOff | Sign::Waves(_) => {
             // Three parts of circles around one point, as wide as the gaps between them.
-            for r in [10.6, 6.7] {
+            let n = if let Sign::Waves(n) = s { n } else { 3 };
+            for r in [10.6, 6.7].into_iter().skip(3 - n.clamp(1, 3) as usize) {
                 p.arc(8.0, 13.2, r, 47.0, 133.0, 2.0)?;
             }
             let c = 2.9;
@@ -383,7 +386,7 @@ mod tests {
     fn every_symbol_can_be_drawn() {
         let g = Gfx::new().unwrap();
         let all = [
-            Sign::Wifi, Sign::WifiOff, Sign::Wired, Sign::Control, Sign::Search, Sign::Sound(0), Sign::Sound(1), Sign::Sound(2), Sign::Sound(3),
+            Sign::Wifi, Sign::WifiOff, Sign::Waves(1), Sign::Waves(2), Sign::Wired, Sign::Control, Sign::Search, Sign::Sound(0), Sign::Sound(1), Sign::Sound(2), Sign::Sound(3),
             Sign::Bluetooth, Sign::Halves, Sign::Gear, Sign::Dock, Sign::Sun(false), Sign::Sun(true), Sign::Bolt, Sign::Windows, Sign::Lock, Sign::Play, Sign::Pause, Sign::Skip(false), Sign::Skip(true), Sign::Note, Sign::Island, Sign::Timer, Sign::Cross, Sign::Again, Sign::Drop(false), Sign::Drop(true),
         ];
         let (w, h) = (all.len() as i32 * 80, 430);

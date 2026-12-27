@@ -74,7 +74,7 @@ Dock icons are listed in `pins.txt` in the same folder, one per line, in order. 
 - To hide the dock when it is not used: right-click the space between its icons, or open the ⌘ menu, and choose **Turn Dock Hiding On**. Rest the mouse at the bottom edge of the screen to bring it back. Windows then get the full height.
 - The black pill in the middle of the menu bar is the **Dynamic Island**. It grows to show a new song, the volume while it changes, the charger and a low battery. While music plays it keeps the cover and moving bars; click it for the player with pause, back and next, and click the song there to go to the program that plays it. It works with every player and browser that shows up in Windows' own media controls.
 - Click the empty pill for the battery and **quick timers**. A running timer counts down in the pill; click it to pause or cancel. When it ends the pill grows and Windows' alarm sound plays for up to 30 seconds. Right-click the island to start a timer while music plays. `mac-shell timer 90` starts one of 90 seconds, `timer 0` cancels it.
-- The two-switch icon next to the clock opens **Control Center**: Wi-Fi, Bluetooth, dark mode, dock hiding, settings, and sliders for brightness, sound and the glass. Click the round button of Wi-Fi or Bluetooth to switch it, and the rest of the capsule for the list of networks or devices.
+- The two-switch icon next to the clock opens **Control Center**: Wi-Fi, Bluetooth, dark mode, dock hiding, settings, and sliders for brightness, sound and the glass. Click the round button of Wi-Fi or Bluetooth to switch it. The rest of the Wi-Fi capsule opens the list of networks nearby: click one that this PC knows to join it. A new one opens Windows' own list, which asks for the password. The rest of the Bluetooth capsule opens Windows' list of devices.
 - **Ctrl+Alt+Q**, or Lock Screen in the ⌘ menu, locks the PC. With the sign-in page of mac-signin (a program of its own) switched on, that page comes at once. Otherwise it is a screen as on a Mac: the wallpaper, a large glass clock, and your picture and name. Any key or click leads to Windows' own password box, so mac-shell never sees your password. It is a screen saver that Windows starts and protects, and it never starts by itself. If it does not appear, the PC is locked in the normal way. **Win+L** cannot be changed and opens Windows' own lock screen.
 - Click the clock for **Notification Center**: your notifications, stacked by app, and a calendar. Click a stack to open it, the cross to clear it. It reads the same list as Windows, so what you clear is gone there too.
 - Scroll on the menu bar to change the volume.
@@ -99,7 +99,7 @@ If mac-shell crashes, a tiny guard process brings the Windows taskbar back and s
 - The dock and the menu bar make way for full-screen apps. Recording the screen, for example with Snipping Tool, does not count as one, so they stay.
 - Windows can only be moved to another virtual desktop in Windows' own view, because there is no documented way for other programs to do that.
 - While a program running as administrator is in front, Windows' own Alt+Tab, Windows+Tab and Start menu appear. In full-screen apps and games they do too, unless `fullscreen = true` is set under `[switcher]`. That keeps the keyboard hook running during games, and no maker of anti-cheat software has said whether that is fine.
-- Control Center changes the brightness of the built-in screen only. The choice of a Wi-Fi network and passwords stay in Windows' own list.
+- Control Center changes the brightness of the built-in screen only. Passwords of new Wi-Fi networks stay in Windows' own list.
 
 ## Privacy
 
@@ -107,6 +107,7 @@ If mac-shell crashes, a tiny guard process brings the Windows taskbar back and s
 - The Dynamic Island reads the title, artist and cover of the song from Windows. They are only kept in memory, and `island.music = false` stops it.
 - Alt+Tab, Windows+Tab and the Windows key need a keyboard hook. It only reacts to those and to the keys used while switching, and never stores a key or passes it on. It also sends one unused key and one empty mouse movement, so that menus stay closed and Windows allows the switch.
 - Notifications are read only while Notification Center is open and are not saved.
+- The networks nearby are read only while the Wi-Fi list is open and are not saved. Windows only shows them while its Location setting is on, and may mark mac-shell there as a program that asked.
 
 ## Tests
 
