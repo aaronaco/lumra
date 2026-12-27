@@ -7,6 +7,7 @@ use crate::{
     lock,
     menu::{At, Item},
     own::{self, CORNER, Frame, Inside, SETTINGS},
+    side::SIDES,
     signs::{Sign, sign},
     walls::{self, Shots},
     win::*,
@@ -120,9 +121,10 @@ static PAGES: [Page; 8] = [
             &[
                 row("dock.size", "Size", slide(24.0, 96.0, 1.0, 40.0, ("Small", "Large"), plain)),
                 row("dock.magnify", "Magnification", slide(1.0, 2.2, 0.05, 1.5, ("Off", "Large"), growth)),
-                row("dock.gap", "Space below", slide(0.0, 40.0, 1.0, 6.0, ("None", "Large"), plain)),
+                row("dock.gap", "Space to the edge", slide(0.0, 40.0, 1.0, 6.0, ("None", "Large"), plain)),
             ],
             &[
+                row("dock.side", "Position on screen", Pick("bottom", &SIDES)),
                 row("dock.minimize", "Minimize windows using", Pick("genie", &[("genie", "Genie Effect"), ("scale", "Scale Effect")])),
                 row("dock.autohide", "Automatically hide and show the Dock", Switch(false)),
                 Row { key: "dock.autohide_delay", label: "Wait before showing", note: "", kind: slide(0.0, 1000.0, 50.0, 100.0, ("At once", "1 second"), wait), needs: "dock.autohide" },
@@ -229,7 +231,7 @@ static PAGES: [Page; 8] = [
 ];
 
 const W: f32 = 690.0;
-const H: f32 = 506.0;
+const H: f32 = 530.0;
 const SIDE: f32 = 196.0;
 const M: f32 = 20.0;
 const TOP: f32 = 52.0;
