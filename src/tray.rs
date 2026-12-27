@@ -18,8 +18,9 @@ use std::{
     sync::{
         Arc, Mutex, MutexGuard, OnceLock,
         atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering::Relaxed},
-        mpsc::{Sender, channel},
+        mpsc::{Receiver, Sender, channel},
     },
+    time::Duration,
 };
 use windows::{
     Win32::{
@@ -812,8 +813,10 @@ fn serve(ready: Sender<u32>, is_real: fn(HWND) -> bool, tell: isize, size: (i32,
     post.aside();
 }
 
-/// Switches this part on or off. `size` is that of the menu bar, `px` that of an icon.
+/// Switches this part on or off. `size` is that of the menu bar, `px` that of an icon. Off means that our window is gone
+/// when this returns, so what mac-shell asks the taskbar next, as when it quits, reaches Explorer directly.
 pub fn switch(on: bool, tell: HWND, size: (i32, i32), px: i32) {
+    static ENDS: Mutex<Option<Receiver<u32>>> = Mutex::new(None);
     if on == self::on() {
         return;
     }
@@ -821,9 +824,13 @@ pub fn switch(on: bool, tell: HWND, size: (i32, i32), px: i32) {
         let (tell, (tx, rx)) = (tell.0 as isize, channel());
         if std::thread::Builder::new().name("tray".into()).stack_size(256 * 1024).spawn(move || serve(tx, is_explorer, tell, size, px)).is_ok() {
             THREAD.store(rx.recv().unwrap_or(0), Relaxed);
+            *ENDS.lock().unwrap_or_else(|e| e.into_inner()) = Some(rx);
         }
     } else {
         let _ = unsafe { PostThreadMessageW(THREAD.swap(0, Relaxed), STOP, WPARAM(0), LPARAM(0)) };
+        if let Some(rx) = ENDS.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = rx.recv_timeout(Duration::from_secs(1)); // the other end goes with the thread. It only takes longer when Explorer hangs
+        }
     }
 }
 
@@ -840,7 +847,7 @@ pub fn check() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{path::PathBuf, time::Duration};
+    use std::path::PathBuf;
     use windows::Win32::System::StationsAndDesktops::*;
 
     /// A message as Windows' own code sends it: 1484 bytes on Windows 11, for 32 and 64 bit programs alike. Windows 10 did
@@ -1285,6 +1292,16 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("waited in vain: {what}, {:?}", heard());
+    }
+
+    /// Only looks: at the window of the desktop, and at ourselves.
+    #[test]
+    fn explorer_is_known_by_its_program() {
+        let shell = unsafe { GetShellWindow() };
+        assert!(shell.is_invalid() || is_explorer(shell));
+        let h = quiet_window();
+        assert!(!is_explorer(h) && !is_ours(h) && !is_explorer(HWND::default()));
+        let _ = unsafe { DestroyWindow(h) };
     }
 
     #[test]
