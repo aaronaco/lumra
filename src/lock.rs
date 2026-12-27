@@ -82,7 +82,7 @@ pub fn tidy() {
 }
 
 /// Whether Windows says that this session is locked.
-fn locked() -> bool {
+pub fn locked() -> bool {
     unsafe {
         let (mut p, mut n) = (PWSTR::null(), 0);
         if WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut p, &mut n).is_err() || p.is_null() {

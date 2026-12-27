@@ -1,7 +1,9 @@
 //! Notification Center: notifications in stacks per app and a calendar, each on its own piece of glass at the right.
 use crate::{
-    app::{App, app},
+    app::app,
     apps,
+    banner,
+    card::{self, Kit, M, W, round},
     dates::{self, Month},
     gfx::*,
     glass::{Compose, Glass},
@@ -87,8 +89,6 @@ pub struct Center {
     pub open: Cell<bool>,
 }
 
-const W: f32 = 356.0; // with a margin of 8 on both sides
-const M: f32 = 8.0;
 const GAP: f32 = 8.0;
 const FEW: usize = 4; // stacks shown at first, so the calendar stays in sight
 const ROW: f32 = 27.0; // one week
@@ -124,14 +124,13 @@ fn layout(v: Option<&[Note]>, sizes: &[(usize, usize)], open: &str, all: bool, l
     match v {
         Some(v) if !v.is_empty() => {
             add(What::Head, 32.0, 0);
-            let tall = |n: u32| 40.0 + 16.0 * n.max(1) as f32;
             let shown = if all || sizes.len() == FEW + 1 { sizes.len() } else { sizes.len().min(FEW) };
             for &(i, of) in &sizes[..shown] {
                 if of > 1 && v[i].app == open {
                     add(What::App(i), 30.0, 0);
-                    (i..i + of).for_each(|i| add(What::Note { i, of: 1, lines: lines(i) }, tall(lines(i)), 0));
+                    (i..i + of).for_each(|i| add(What::Note { i, of: 1, lines: lines(i) }, card::tall(lines(i)), 0));
                 } else {
-                    add(What::Note { i, of, lines: lines(i) }, tall(lines(i)), (of - 1).min(2));
+                    add(What::Note { i, of, lines: lines(i) }, card::tall(lines(i)), (of - 1).min(2));
                 }
             }
             if shown < sizes.len() {
@@ -148,7 +147,7 @@ fn layout(v: Option<&[Note]>, sizes: &[(usize, usize)], open: &str, all: bool, l
 /// The places on a card that can be clicked. The first one that fits counts.
 fn spots(c: &Card) -> Vec<(Act, D2D_RECT_F)> {
     let r = c.r;
-    let cross = |a| (a, rect(r.left - 6.0, r.top - 6.0, r.left + 17.0, r.top + 17.0));
+    let cross = |a| (a, card::cross_at(&r));
     match c.what {
         What::Head => vec![(Act::Clear, rect(r.right - 120.0, r.top, r.right, r.bottom))],
         What::Note { i, of: 1, .. } => vec![cross(Act::Drop(i)), (Act::Go(i), r)],
@@ -168,12 +167,18 @@ fn spots(c: &Card) -> Vec<(Act, D2D_RECT_F)> {
     }
 }
 
-/// A colour without glass, for small things that lie on top of a card.
-fn solid(light: bool) -> D2D1_COLOR_F {
-    if light { rgba(0.93, 0.93, 0.95, 0.97) } else { rgba(0.27, 0.27, 0.30, 0.97) }
+/// Opens the app that a notification came from. `None` for a part of Windows without a program to open.
+pub fn way(app: &str) -> Option<Box<dyn FnOnce()>> {
+    let a = self::app();
+    if let Some(h) = apps::windows().into_iter().find(|h| a.entry(*h).is_some_and(|e| e.id.eq_ignore_ascii_case(app))) {
+        return Some(Box::new(move || apps::activate(h)));
+    }
+    a.catalog.borrow().by_id(app)?;
+    let app = app.to_string();
+    Some(Box::new(move || apps::open(&app)))
 }
 
-fn ease(t: f32) -> f32 {
+pub fn ease(t: f32) -> f32 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
 }
 
@@ -212,6 +217,7 @@ impl Center {
     pub fn show(&self, top: i32) -> Result<()> {
         let a = app();
         self.hide(); // in case it is still sliding away
+        banner::clear();
         self.pos.set((a.right() - (W * a.scale).ceil() as i32, top - (M * a.scale) as i32));
         self.open.set(true);
         self.fit()?;
@@ -335,12 +341,12 @@ impl Center {
             let v = notes.as_mut().and_then(|n| n.as_mut());
             let sizes = v.map(|v| stacks(v)).unwrap_or_default();
             let v = notes.as_ref().and_then(|n| n.as_deref());
-            let small = a.gfx.font_cut(12.5, 400)?;
-            let lines = |i: usize| v.map_or(1, |v| line_count(&a.gfx, &small, &v[i].body, W - 2.0 * M - 72.0).min(2));
+            let small = card::small(&a.gfx, 1.0)?;
+            let lines = |i: usize| v.map_or(1, |v| card::lines(&a.gfx, &small, &v[i]));
             let (cards, tall) = layout(v, &sizes, &self.stack.borrow(), self.all.get(), lines);
             for c in &cards {
                 if let (What::Note { i, .. } | What::App(i), Some(v)) = (c.what, v) {
-                    self.icons.want(&v[i].app, (36.0 * s) as i32);
+                    self.icons.want(&v[i].app, (card::ICON * s) as i32);
                 }
             }
             *self.cards.borrow_mut() = cards;
@@ -369,25 +375,11 @@ impl Center {
         let v = all.as_ref().and_then(|n| n.as_ref()).unwrap_or(&none);
         let cards = self.cards.borrow();
         let up = self.scroll.get();
-        let curve = |r: &D2D_RECT_F| (a.corner()).min((r.bottom - r.top) * s / 2.0);
-        // glass: the edges of a stack first, so the card itself lies on top of them
-        let mut panes = vec![];
-        for c in &*cards {
-            for k in (0..=c.stack).rev() {
-                let (i, d) = (9.0 * k as f32, 6.0 * k as f32);
-                let top = if k == 0 { c.r.top } else { c.r.bottom - 30.0 };
-                panes.push((rect((c.r.left + i) * s, (top - up) * s, (c.r.right - i) * s, (c.r.bottom + d - up) * s), curve(&c.r).min((c.r.bottom + d - top) * s / 2.0)));
-            }
-        }
+        let panes: Vec<_> = cards.iter().flat_map(|c| card::panes(&rect(c.r.left, c.r.top - up, c.r.right, c.r.bottom - up), c.stack, a.corner(), s)).collect();
         self.glass.panes(&panes, self.tall.get() > self.view.get())?;
-        let name = a.gfx.font_cut(13.0 * s, 600)?;
-        let small = a.gfx.font_cut(12.5 * s, 400)?;
-        let time = a.gfx.font(11.5 * s, 400)?;
         surf.draw(|rt| unsafe {
-            let ink = brush(rt, a.ink(1.0))?;
-            let soft = brush(rt, a.ink(0.62))?;
-            let warm = brush(rt, a.ink(0.07))?;
-            let hit = brush(rt, rgba(0.0, 0.0, 0.0, 0.012))?; // fully clear pixels would let clicks through
+            let kit = Kit::new(rt, &a.gfx, s, light, a.corner())?;
+            let Kit { name, small, time, ink, soft, warm, .. } = &kit;
             let red = brush(rt, rgba(1.0, 0.27, 0.23, 1.0))?;
             let white = brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?;
             let hot = |x: Act| self.hover.get() == Some(x);
@@ -397,26 +389,15 @@ impl Center {
                 if r.bottom + 14.0 < up || r.top - 8.0 > up + self.view.get() {
                     continue;
                 }
-                let (w, h) = ((r.right - r.left) * s, (r.bottom - r.top) * s);
+                let (w, h) = (r.right - r.left, r.bottom - r.top);
                 rt.SetTransform(&Matrix3x2::translation((r.left * s).round(), ((r.top - up) * s).round()));
                 let big = |l: f32, t: f32, r: f32, b: f32| rect(l * s, t * s, r * s, b * s);
-                let round = |r: D2D_RECT_F, k: f32| D2D1_ROUNDED_RECT { rect: r, radiusX: k, radiusY: k };
-                for k in (1..=c.stack).rev() {
-                    let (i, d) = (9.0 * k as f32 * s, 6.0 * k as f32 * s);
-                    rt.PushAxisAlignedClip(&rect(0.0, h + d - 6.0 * s, w, h + d + 1.0), D2D1_ANTIALIAS_MODE_ALIASED);
-                    let e = rect(i + 0.5, 0.5, w - i - 0.5, h + d - 0.5);
-                    rt.FillRoundedRectangle(&round(e, curve(&r)), &brush(rt, rgba(0.0, 0.0, 0.0, if light { 0.05 } else { 0.12 } * k as f32))?);
-                    rt.DrawRoundedRectangle(&round(e, curve(&r)), &brush(rt, rgba(1.0, 1.0, 1.0, if light { 0.55 } else { 0.2 }))?, 1.0, None);
-                    rt.PopAxisAlignedClip();
-                }
-                rt.FillRoundedRectangle(&round(rect(0.0, 0.0, w, h), curve(&r)), &hit);
-                panel_edge(rt, w, h, curve(&r), light)?;
-                let (w, h) = (w / s, h / s);
+                kit.sheet(&r, c.stack)?;
                 match c.what {
                     What::Head => {
                         text(rt, &name, "Notification Center", big(14.0, 0.0, w - 120.0, h), &ink, Align::Left);
                         if hot(Act::Clear) {
-                            rt.FillRoundedRectangle(&round(big(w - 116.0, 5.0, w - 6.0, h - 5.0), 11.0 * s), &warm);
+                            rt.FillRoundedRectangle(&round(big(w - 116.0, 5.0, w - 6.0, h - 5.0), 11.0 * s), warm);
                         }
                         text(rt, &time, if self.sure.get() { "Clear everything?" } else { "Clear All" }, big(w - 114.0, 0.0, w - 14.0, h), if self.sure.get() { &red } else { &soft }, Align::Right);
                     }
@@ -431,31 +412,21 @@ impl Center {
                     What::Note { i, of, lines: n } => {
                         let Some(o) = v.get(i) else { continue };
                         if hot(Act::Go(i)) || hot(Act::Spread(i)) {
-                            rt.FillRoundedRectangle(&round(rect(0.0, 0.0, w * s, h * s), curve(&r)), &warm);
+                            kit.hot(&r);
                         }
-                        let t = if o.title.is_empty() { &o.name } else { &o.title };
-                        text(rt, &time, &dates::ago(notes::now() - o.time), big(w - 90.0, 10.0, w - 14.0, 28.0), &soft, Align::Right);
-                        text(rt, &name, t, big(58.0, 10.0, w - 78.0, 28.0), &ink, Align::Left);
-                        let more = if of > 1 { format!("{} more", of - 1) } else { String::new() };
-                        let body = if o.body.is_empty() { &o.name } else { &o.body };
-                        paragraph(rt, &small, body, big(58.0, 28.5, w - 14.0, 29.5 + 16.0 * n.max(1) as f32), 16.0 * s, &ink);
-                        if hot(Act::Spread(i)) {
-                            let k = text_width(&a.gfx, &time, &more)? / s + 16.0;
-                            rt.FillRoundedRectangle(&round(big(w - k - 8.0, h - 23.0, w - 8.0, h - 5.0), 9.0 * s), &brush(rt, solid(light))?);
-                            text(rt, &time, &more, big(w - k - 8.0, h - 23.0, w - 8.0, h - 5.0), &ink, Align::Center);
-                        }
+                        kit.note(&r, o, n, if hot(Act::Spread(i)) { of - 1 } else { 0 })?;
                     }
                     What::App(i) => {
                         let Some(o) = v.get(i) else { continue };
                         if hot(Act::Less) {
-                            rt.FillRoundedRectangle(&round(rect(0.0, 0.0, w * s, h * s), curve(&r)), &warm);
+                            kit.hot(&r);
                         }
                         text(rt, &name, &o.name, big(38.0, 0.0, w - 90.0, h), &ink, Align::Left);
                         text(rt, &time, "Show Less", big(w - 90.0, 0.0, w - 14.0, h), &soft, Align::Right);
                     }
                     What::More(n) => {
                         if hot(Act::More) {
-                            rt.FillRoundedRectangle(&round(rect(0.0, 0.0, w * s, h * s), curve(&r)), &warm);
+                            kit.hot(&r);
                         }
                         text(rt, &small, &format!("Show {n} More Apps"), big(0.0, 0.0, w, h), &soft, Align::Center);
                     }
@@ -493,7 +464,7 @@ impl Center {
                     What::Foot => {
                         for (l, act, t) in [(0.0, Act::Settings, "Notification Settings..."), (w / 2.0, Act::Windows, "Windows' Own Panel...")] {
                             if hot(act) {
-                                rt.FillRoundedRectangle(&round(big(l + 4.0, 4.0, l + w / 2.0 - 4.0, h - 4.0), 11.0 * s), &warm);
+                                rt.FillRoundedRectangle(&round(big(l + 4.0, 4.0, l + w / 2.0 - 4.0, h - 4.0), 11.0 * s), warm);
                             }
                             text(rt, &time, t, big(l, 0.0, l + w / 2.0, h), &soft, Align::Center);
                         }
@@ -505,10 +476,10 @@ impl Center {
         })?;
         let to = surf.canvas();
         for c in &*cards {
-            let (x, y) = (c.r.left, c.r.top - up);
+            let (x, y) = card::icon_at(&c.r);
             match c.what {
-                What::Note { i, .. } if i < v.len() => self.icons.paint(&to, &v[i].app, (x + 12.0) * s, (y + (c.r.bottom - c.r.top) / 2.0 - 18.0) * s, 36.0 * s),
-                What::App(i) if i < v.len() => self.icons.paint(&to, &v[i].app, (x + 12.0) * s, (y + 6.0) * s, 18.0 * s),
+                What::Note { i, .. } if i < v.len() => self.icons.paint(&to, &v[i].app, x * s, (y - up) * s, card::ICON * s),
+                What::App(i) if i < v.len() => self.icons.paint(&to, &v[i].app, x * s, (c.r.top - up + 6.0) * s, 18.0 * s),
                 _ => {}
             }
         }
@@ -516,16 +487,7 @@ impl Center {
         let over = |c: &&Card| spots(c).iter().any(|p| Some(p.0) == self.hover.get());
         let cross = |c: &Card| spots(c).into_iter().map(|p| p.0).find(|p| matches!(p, Act::Drop(_) | Act::DropAll(_)));
         if let Some((c, act)) = cards.iter().find(over).and_then(|c| Some((c, cross(c)?))) {
-            let n = (20.0 * s).round();
-            let look = light != (self.hover.get() == Some(act)); // the other colour while the mouse is on it
-            let p = a.gfx.sprite(n as i32, n as i32, |rt| unsafe {
-                let e = D2D1_ELLIPSE { point: Vector2 { X: n / 2.0, Y: n / 2.0 }, radiusX: n / 2.0 - 1.0, radiusY: n / 2.0 - 1.0 };
-                rt.FillEllipse(&e, &brush(rt, solid(look))?);
-                rt.DrawEllipse(&e, &brush(rt, rgba(0.0, 0.0, 0.0, 0.25))?, 1.0, None);
-                text(rt, &a.gfx.icon_font(8.5 * s)?, "\u{E711}", rect(0.0, 0.0, n, n), &brush(rt, App::ink_on(look, 1.0))?, Align::Center);
-                Ok(())
-            })?;
-            to.put(&p, ((c.r.left - 4.0) * s).round(), ((c.r.top - 4.0 - up) * s).round(), n, n);
+            card::cross(&a.gfx, &to, (c.r.left * s, (c.r.top - up) * s), s, light, self.hover.get() == Some(act))?;
         }
         surf.present(self.x(), self.pos.get().1, 255)
     }
@@ -550,18 +512,10 @@ impl Center {
             Act::DropAll(i) => return self.remove(note(i).map(|n| same(&n.app)).unwrap_or_default()),
             Act::Spread(i) => *self.stack.borrow_mut() = note(i).unwrap_or_default().app,
             Act::Go(i) => {
-                let (a, Some(n)) = (app(), note(i)) else { return };
-                let open = apps::windows().into_iter().find(|h| a.entry(*h).is_some_and(|e| e.id.eq_ignore_ascii_case(&n.app)));
-                if open.is_none() && a.catalog.borrow().by_id(&n.app).is_none() {
-                    return; // a part of Windows without a program to open
-                }
-                self.remove(vec![n.id]);
+                let Some((n, go)) = note(i).and_then(|n| Some((n.id, way(&n.app)?))) else { return };
+                self.remove(vec![n]);
                 self.close();
-                match open {
-                    Some(h) => apps::activate(h),
-                    None => apps::open(&n.app),
-                }
-                return;
+                return go();
             }
             Act::Less => self.stack.borrow_mut().clear(),
             Act::More => self.all.set(true),
