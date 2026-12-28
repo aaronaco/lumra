@@ -201,7 +201,10 @@ impl Speaker {
     fn new() -> Result<Self> {
         unsafe {
             let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-            let told = all.RegisterEndpointNotificationCallback(&IMMNotificationClient::from(Watch)).is_ok();
+            // Windows does not hold on to the listener itself, and calls it until the program ends. So it is never let go:
+            // without this the next change of a sound device ended the program.
+            let ears = std::mem::ManuallyDrop::new(IMMNotificationClient::from(Watch));
+            let told = all.RegisterEndpointNotificationCallback(&*ears).is_ok();
             let mut s = Self { all, told, seen: 0, now: None };
             s.look();
             Ok(s)
@@ -289,6 +292,24 @@ pub fn clock(date: &str, time: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    static GONE: AtomicU32 = AtomicU32::new(0);
+    impl Drop for Watch {
+        fn drop(&mut self) {
+            GONE.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn the_listener_for_loudspeakers_stays() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        drop(IMMNotificationClient::from(Watch));
+        assert_eq!(GONE.load(Ordering::SeqCst), 1, "one that is let go is gone at once");
+        let s = Speaker::new().unwrap();
+        assert!(s.told);
+        drop(s);
+        assert_eq!(GONE.load(Ordering::SeqCst), 1, "Windows still calls this one");
+    }
 
     /// How long each look takes on this PC. It only reads.
     /// cargo test what_a_look_costs -- --ignored --nocapture
