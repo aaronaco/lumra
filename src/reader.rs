@@ -21,7 +21,7 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::{Gdi::BITMAPINFOHEADER, Imaging::*},
-        System::{Com::*, Memory::*, WinRT::*},
+        System::{Com::*, Memory::*, Threading::{GetCurrentProcess, TerminateProcess}, WinRT::*},
         UI::{
             Shell::{SHCreateMemStream, SHCreateStreamOnFileEx, StrCmpLogicalW},
             WindowsAndMessaging::{PostMessageW, WM_APP},
@@ -476,9 +476,27 @@ fn dib(b: &IWICBitmap, pose: Pose) -> Result<HGLOBAL> {
     })?
 }
 
+/// Ends this program at once. The PDF part of Windows draws with the graphics driver, and in a normal end of a program that
+/// driver can wait forever for its own threads, which are gone by then. The program then never ends and keeps a processor busy.
+pub fn end(code: u32) -> ! {
+    let _ = unsafe { TerminateProcess(GetCurrentProcess(), code) };
+    std::process::abort()
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use std::{os::windows::process::CommandExt, panic};
+
+    /// Runs a test that draws pages in a program of its own, because of what `end` says.
+    pub fn apart(name: &str, test: impl FnOnce()) {
+        if std::env::var_os("MAC_SHELL_APART").is_some_and(|n| n == name) {
+            end(panic::catch_unwind(panic::AssertUnwindSafe(test)).is_err() as u32);
+        }
+        let me = std::env::current_exe().unwrap();
+        let o = std::process::Command::new(me).args([name, "--exact", "--nocapture"]).env("MAC_SHELL_APART", name).creation_flags(0x0800_0000).output().unwrap(); // without a console
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    }
 
     /// A folder for one test, gone at its end.
     pub struct Folder(pub PathBuf);
@@ -670,6 +688,10 @@ pub mod tests {
 
     #[test]
     fn a_tiny_pdf_is_drawn_without_a_window() {
+        apart("reader::tests::a_tiny_pdf_is_drawn_without_a_window", tiny);
+    }
+
+    fn tiny() {
         com();
         let d = Folder::new("pdf");
         let p = d.put("tiny.pdf", &made(&[(600, 800), (400, 300)]));

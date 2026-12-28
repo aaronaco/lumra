@@ -6,7 +6,7 @@ use crate::{
     gfx::*,
     own::{self, CORNER, Frame, Inside, PREVIEW},
     pace::Pace,
-    reader::{About, Answer, KINDS, READY, Reader, Shot, Trouble},
+    reader::{About, Answer, KINDS, READY, Reader, Shot, Trouble, end},
     sheets::{Area, Sheets, Wish, beside, matrix},
     signs::{Sign, sign},
     win::*,
@@ -1164,13 +1164,13 @@ pub fn run(file: Option<&str>) -> Result<()> {
     // The window appears with the picture in it, or a little later without one.
     me.open(p);
     me.frame.stay();
-    std::process::exit(0)
+    end(0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::reader::tests::{Folder, com, made, opened, write};
+    use crate::reader::tests::{Folder, apart, com, made, opened, write};
 
     const S: f32 = 1.25;
 
@@ -1289,6 +1289,10 @@ mod tests {
     /// With MAC_SHELL_PREVIEW set, a picture of the window is written there (PPM): photos, PDFs and messages, light and dark.
     #[test]
     fn every_state_can_be_drawn() {
+        apart("preview::tests::every_state_can_be_drawn", draw);
+    }
+
+    fn draw() {
         com();
         let g = Gfx::new().unwrap();
         g.use_font("Inter");
