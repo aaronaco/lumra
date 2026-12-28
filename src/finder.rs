@@ -75,6 +75,8 @@ struct Finder {
     then: RefCell<Option<Then>>,
     undo: RefCell<Vec<Undo>>,
     work: Cell<u32>,    // how much Windows is still doing for us
+    backs: Cell<u32>,   // how often Ctrl+Z was pressed meanwhile
+    backing: Cell<bool>, // the last thing was to take something back
     closing: Cell<bool>, // the window is closed as soon as that is done
     clip: Cell<u32>,    // the number of the clipboard since we cut something
     due: Cell<bool>,    // new pictures will be drawn soon
@@ -495,6 +497,7 @@ impl Finder {
     /// Everything that changes files begins here.
     fn act(&self, plan: impl FnOnce() -> Plan + Send + 'static, cut: bool) {
         self.work.set(self.work.get() + 1);
+        self.backing.set(false);
         deeds::start(self.hwnd(), DONE, plan, cut);
     }
 
@@ -517,6 +520,9 @@ impl Finder {
             deeds::drop_clip(self.hwnd());
         }
         self.look_at_clip();
+        if d.undo.is_none() && !self.backing.get() {
+            self.backs.set(0); // it did not work, and Ctrl+Z was not meant for what came before it
+        }
         if let Some(u) = d.undo {
             let mut all = self.undo.borrow_mut();
             all.push(u);
@@ -532,6 +538,10 @@ impl Finder {
         self.look_at_drives();
         if let Some(t) = d.trouble {
             self.say(&t);
+        }
+        if self.work.get() == 0 && self.backs.get() > 0 {
+            self.backs.set(self.backs.get() - 1);
+            self.take_back();
         }
     }
 
@@ -568,10 +578,18 @@ impl Finder {
         }
     }
 
+    /// Ctrl+Z means what was done last. That is on the list only when Windows is done with it, so this waits for it.
+    /// Otherwise it would take back something from before.
     fn take_back(&self) {
+        if self.work.get() > 0 {
+            return self.backs.set(self.backs.get() + 1);
+        }
         let last = self.undo.borrow_mut().pop();
         match last {
-            Some(u) => self.act(move || u.plan, false),
+            Some(u) => {
+                self.act(move || u.plan, false);
+                self.backing.set(true);
+            }
             None => self.say("There is nothing to undo."),
         }
     }
@@ -682,7 +700,7 @@ impl Finder {
                 if deeds::has_clip() {
                     m.push(e("Paste", "Ctrl+V", |me| me.paste()));
                 }
-                if let Some(u) = self.undo.borrow().last() {
+                if let Some(u) = self.undo.borrow().last().filter(|_| self.work.get() == 0) {
                     m.push(e(&format!("Undo {}", u.name), "Ctrl+Z", |me| me.take_back()));
                 }
                 m.push(Entry::line());
@@ -1504,6 +1522,8 @@ pub fn run(what: Option<PathBuf>) -> Result<()> {
         then: Default::default(),
         undo: Default::default(),
         work: Default::default(),
+        backs: Default::default(),
+        backing: Default::default(),
         closing: Default::default(),
         clip: Default::default(),
         due: Default::default(),
