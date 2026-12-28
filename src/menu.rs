@@ -1,5 +1,5 @@
 //! Pop-up glass menus.
-use crate::{app::app, gfx::*, glass::Glass, win::*};
+use crate::{app::{App, app}, gfx::*, glass::Glass, win::*};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -98,6 +98,43 @@ fn indent(items: &[Item]) -> f32 {
     if items.iter().any(|i| i.on) { 25.0 } else { 16.0 }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn paint(g: &Gfx, rt: &ID2D1RenderTarget, (w, h): (f32, f32), s: f32, corner: f32, light: bool, items: &[Item], hover: Option<usize>) -> Result<()> {
+    // Windows sends the mouse through fully clear pixels, so between the letters it would meet the program behind the list.
+    unsafe { rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(0.0, 0.0, w, h), radiusX: corner, radiusY: corner }, &brush(rt, rgba(0.5, 0.5, 0.5, 0.012))?) };
+    panel_edge(rt, w, h, corner, light)?;
+    let ink = brush(rt, App::ink_on(light, 1.0))?;
+    let soft = brush(rt, App::ink_on(light, 0.5))?;
+    let white = brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?;
+    let accent = brush(rt, rgba(0.04, 0.48, 1.0, 1.0))?;
+    let f = g.font(13.0 * s, 400)?;
+    let tick = g.icon_font(10.0 * s)?;
+    let mut y = PAD * s;
+    let indent = indent(items);
+    for (n, i) in items.iter().enumerate() {
+        if i.is_line() {
+            let line = brush(rt, App::ink_on(light, 0.14))?;
+            let ly = (y + LINE * s / 2.0).round();
+            unsafe { rt.FillRectangle(&rect(14.0 * s, ly, w - 14.0 * s, ly + 1.0), &line) };
+            y += LINE * s;
+            continue;
+        }
+        let hot = hover == Some(n) && i.action.is_some();
+        if hot {
+            unsafe { rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(5.0 * s, y, w - 5.0 * s, y + ROW * s), radiusX: 7.0 * s, radiusY: 7.0 * s }, &accent) };
+        }
+        let main = if hot { &white } else if i.action.is_some() { &ink } else { &soft };
+        let row = |l: f32, r: f32| rect(l, y, r, y + ROW * s);
+        if i.on {
+            text(rt, &tick, "\u{E73E}", row(9.0 * s, 24.0 * s), main, Align::Left);
+        }
+        text(rt, &f, &i.label, row(indent * s, w - 14.0 * s), main, Align::Left);
+        text(rt, &f, &i.detail, row(indent * s, w - 14.0 * s), if hot { &white } else { &soft }, Align::Right);
+        y += ROW * s;
+    }
+    Ok(())
+}
+
 impl Menu {
     pub fn new(c: &crate::glass::Compose) -> Result<Rc<Self>> {
         let m = Rc::new(Self {
@@ -176,46 +213,7 @@ impl Menu {
         let s = a.scale;
         let surf = self.surf.borrow();
         let Some(surf) = surf.as_ref() else { return Ok(()) };
-        let light = a.light();
-        surf.draw(|rt| {
-            panel_edge(rt, surf.w as f32, surf.h as f32, a.corner() * 0.6, light)?;
-            let ink = brush(rt, a.ink(1.0))?;
-            let soft = brush(rt, a.ink(0.5))?;
-            let white = brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?;
-            let accent = brush(rt, rgba(0.04, 0.48, 1.0, 1.0))?;
-            let f = a.gfx.font(13.0 * s, 400)?;
-            let tick = a.gfx.icon_font(10.0 * s)?;
-            let mut y = PAD * s;
-            let indent = indent(&self.items.borrow());
-            for (n, i) in self.items.borrow().iter().enumerate() {
-                let w = surf.w as f32;
-                if i.is_line() {
-                    let line = brush(rt, a.ink(0.14))?;
-                    let ly = (y + LINE * s / 2.0).round();
-                    unsafe { rt.FillRectangle(&rect(14.0 * s, ly, w - 14.0 * s, ly + 1.0), &line) };
-                    y += LINE * s;
-                    continue;
-                }
-                let hot = self.hover.get() == Some(n) && i.action.is_some();
-                if hot {
-                    unsafe {
-                        rt.FillRoundedRectangle(
-                            &D2D1_ROUNDED_RECT { rect: rect(5.0 * s, y, w - 5.0 * s, y + ROW * s), radiusX: 7.0 * s, radiusY: 7.0 * s },
-                            &accent,
-                        )
-                    };
-                }
-                let main = if hot { &white } else if i.action.is_some() { &ink } else { &soft };
-                let row = |l: f32, r: f32| rect(l, y, r, y + ROW * s);
-                if i.on {
-                    text(rt, &tick, "\u{E73E}", row(9.0 * s, 24.0 * s), main, Align::Left);
-                }
-                text(rt, &f, &i.label, row(indent * s, w - 14.0 * s), main, Align::Left);
-                text(rt, &f, &i.detail, row(indent * s, w - 14.0 * s), if hot { &white } else { &soft }, Align::Right);
-                y += ROW * s;
-            }
-            Ok(())
-        })?;
+        surf.draw(|rt| paint(&a.gfx, rt, (surf.w as f32, surf.h as f32), s, a.corner() * 0.6, a.light(), &self.items.borrow(), self.hover.get()))?;
         let (x, y) = self.pos.get();
         surf.present(x, y, 255)
     }
@@ -296,6 +294,23 @@ mod tests {
         assert!(!heads_for(list, (1600, 20), (1640, 20)), "exactly along the bar");
         assert!(!heads_for(list, (1625, 30), (1640, 22)), "back up");
         assert!(!heads_for(list, (1600, 30), (1560, 38)), "past the left side of the list");
+    }
+
+    #[test]
+    fn the_mouse_meets_every_part_of_a_list() {
+        let (g, s, corner) = (Gfx::new().unwrap(), 1.25, 15.0);
+        g.use_font("Inter");
+        let items = [Item::new("Loudspeaker", || {}).check(true), Item::line(), Item::info("Volume", "40%"), Item::new("Sound Settings...", || {})];
+        let (w, h) = (240, ((2.0 * PAD + 3.0 * ROW + LINE) * s) as i32);
+        for light in [true, false] {
+            for hover in [None, Some(3)] {
+                let p = g.sprite(w, h, |rt| paint(&g, rt, (w as f32, h as f32), s, corner, light, &items, hover)).unwrap();
+                let (pw, ph, cover) = p.cover();
+                let k = corner as i32 + 1; // outside the round corners there is nothing
+                let holes = (1..ph - 1).flat_map(|y| (1..pw - 1).map(move |x| (x, y))).filter(|(x, y)| (*x > k && *x < pw - k) || (*y > k && *y < ph - k)).filter(|(x, y)| cover[(y * pw + x) as usize] == 0).count();
+                assert_eq!(holes, 0, "Windows sends the mouse through pixels that are fully clear, to the program behind");
+            }
+        }
     }
 
     #[test]
