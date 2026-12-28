@@ -34,7 +34,8 @@ pub struct Own {
 pub const SETTINGS: Own = Own { id: "mac-shell:settings", name: "Desktop Settings", word: "settings", many: false };
 pub const ACTIVITY: Own = Own { id: "mac-shell:activity", name: "Activity Monitor", word: "activity", many: false };
 pub const PREVIEW: Own = Own { id: "mac-shell:preview", name: "Preview", word: "preview", many: true };
-pub const ALL: [&Own; 3] = [&SETTINGS, &ACTIVITY, &PREVIEW];
+pub const FINDER: Own = Own { id: "mac-shell:finder", name: "Finder", word: "finder", many: true };
+pub const ALL: [&Own; 4] = [&SETTINGS, &ACTIVITY, &PREVIEW, &FINDER];
 
 /// Says on each of our windows which one of ALL it is, counted from 1, because the title can be the name of a file.
 const MARK: PCWSTR = w!("mac-shell own");

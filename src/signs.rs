@@ -55,6 +55,21 @@ pub enum Sign {
     Arrow(bool),
     /// Out of this window into another program.
     Out,
+    // for Finder
+    Home,
+    Page,
+    /// An arrow that points down, in a circle.
+    Down,
+    Film,
+    Apps,
+    Drive,
+    Cloud,
+    Bin,
+    /// To the left, or to the right.
+    Chevron(bool),
+    Grid,
+    Lines,
+    Sort,
 }
 
 /// Draws lines and shapes on a square that is 16 units wide.
@@ -122,6 +137,10 @@ impl Pen<'_> {
         let g = path(self.rt, p[0], &to, false, |x, y| self.at(x, y))?;
         unsafe { self.rt.DrawGeometry(&g, self.ink, wide * self.k, &self.round) }
         Ok(())
+    }
+    fn frame(&self, l: f32, t: f32, r: f32, b: f32, round: f32) {
+        let part = D2D1_ROUNDED_RECT { radiusX: round * self.k, radiusY: round * self.k, ..self.pill(l, t, r, b) };
+        unsafe { self.rt.DrawRoundedRectangle(&part, self.ink, 1.4 * self.k, None) }
     }
     fn shape(&self, from: (f32, f32), to: &[To]) -> Result<()> {
         let g = path(self.rt, from, to, true, |x, y| self.at(x, y))?;
@@ -337,6 +356,64 @@ pub fn sign(rt: &ID2D1RenderTarget, s: Sign, r: D2D_RECT_F, size: f32, ink: &ID2
             p.line((5.3, 10.7), (10.4, 5.6), 1.5);
             p.strip(&[(6.2, 5.3), (10.7, 5.3), (10.7, 9.8)], 1.5)?;
         }
+        Sign::Home => {
+            p.strip(&[(1.4, 8.0), (8.0, 2.0), (14.6, 8.0)], 1.5)?;
+            p.strip(&[(3.3, 7.4), (3.3, 13.8), (12.7, 13.8), (12.7, 7.4)], 1.4)?;
+            p.strip(&[(6.6, 13.6), (6.6, 10.0), (9.4, 10.0), (9.4, 13.6)], 1.3)?;
+        }
+        Sign::Page => {
+            p.strip(&[(3.2, 8.0), (3.2, 1.6), (9.2, 1.6), (12.8, 5.2), (12.8, 14.4), (3.2, 14.4), (3.2, 8.0)], 1.4)?;
+            p.strip(&[(9.0, 1.8), (9.0, 5.4), (12.6, 5.4)], 1.2)?;
+        }
+        Sign::Down => {
+            p.ring(8.0, 8.0, 6.4, 1.4);
+            p.line((8.0, 4.6), (8.0, 11.0), 1.4);
+            p.strip(&[(5.4, 8.6), (8.0, 11.2), (10.6, 8.6)], 1.4)?;
+        }
+        Sign::Film => {
+            p.frame(1.2, 2.9, 14.8, 13.1, 2.4);
+            p.shape((6.3, 5.5), &[To::Line(10.8, 8.0), To::Line(6.3, 10.5)])?;
+        }
+        Sign::Apps => (0..9).for_each(|i| p.dot(3.0 + 5.0 * (i % 3) as f32, 3.0 + 5.0 * (i / 3) as f32, 1.55)),
+        Sign::Drive => {
+            p.frame(1.0, 4.2, 15.0, 11.8, 2.2);
+            p.dot(12.0, 8.0, 1.0);
+            p.line((3.9, 8.0), (7.6, 8.0), 1.2);
+        }
+        Sign::Cloud => {
+            let c = |a, b, c, d, e, f| To::Curve([a, b, c, d, e, f]);
+            let all = [c(2.2, 12.6, 0.8, 11.1, 0.8, 9.3), c(0.8, 7.6, 2.0, 6.3, 3.6, 6.1), c(4.1, 3.9, 5.9, 2.9, 7.7, 2.9), c(9.8, 2.9, 11.5, 4.3, 11.9, 6.3), c(13.9, 6.4, 15.2, 7.8, 15.2, 9.5), c(15.2, 11.3, 13.8, 12.6, 12.0, 12.6)];
+            let g = path(rt, (4.4, 12.6), &all, true, |x, y| p.at(x, y))?;
+            unsafe { rt.DrawGeometry(&g, ink, 1.4 * p.k, &p.round) };
+        }
+        Sign::Bin => {
+            p.line((2.0, 4.0), (14.0, 4.0), 1.4);
+            p.strip(&[(6.0, 3.8), (6.0, 1.8), (10.0, 1.8), (10.0, 3.8)], 1.2)?;
+            p.strip(&[(3.5, 4.2), (4.3, 14.4), (11.7, 14.4), (12.5, 4.2)], 1.4)?;
+            p.line((6.5, 6.8), (6.7, 11.8), 1.1);
+            p.line((9.5, 6.8), (9.3, 11.8), 1.1);
+        }
+        Sign::Chevron(on) => {
+            let x = |v: f32| if on { v } else { 16.0 - v };
+            p.strip(&[(x(5.8), 2.8), (x(10.8), 8.0), (x(5.8), 13.2)], 1.9)?;
+        }
+        Sign::Grid => {
+            for (l, t) in [(1.8, 1.8), (9.2, 1.8), (1.8, 9.2), (9.2, 9.2)] {
+                p.frame(l, t, l + 5.0, t + 5.0, 1.3);
+            }
+        }
+        Sign::Lines => {
+            for y in [3.4, 8.0, 12.6] {
+                p.dot(2.4, y, 1.0);
+                p.line((5.6, y), (14.4, y), 1.5);
+            }
+        }
+        Sign::Sort => {
+            p.line((4.8, 13.2), (4.8, 3.0), 1.5);
+            p.strip(&[(2.0, 5.8), (4.8, 2.8), (7.6, 5.8)], 1.5)?;
+            p.line((11.2, 2.8), (11.2, 13.0), 1.5);
+            p.strip(&[(8.4, 10.2), (11.2, 13.2), (14.0, 10.2)], 1.5)?;
+        }
     }
     Ok(())
 }
@@ -434,6 +511,7 @@ mod tests {
             Sign::Wifi, Sign::WifiOff, Sign::Waves(1), Sign::Waves(2), Sign::Wired, Sign::Control, Sign::Search, Sign::Sound(0), Sign::Sound(1), Sign::Sound(2), Sign::Sound(3),
             Sign::Bluetooth, Sign::Halves, Sign::Gear, Sign::Dock, Sign::Sun(false), Sign::Sun(true), Sign::Bolt, Sign::Windows, Sign::Lock, Sign::Play, Sign::Pause, Sign::Skip(false), Sign::Skip(true), Sign::Note, Sign::Island, Sign::Timer, Sign::Cross, Sign::Again, Sign::Drop(false), Sign::Drop(true),
             Sign::Loupe(false), Sign::Loupe(true), Sign::Turn, Sign::Folder, Sign::Side, Sign::Arrow(false), Sign::Arrow(true), Sign::Out, Sign::Picture,
+            Sign::Home, Sign::Page, Sign::Down, Sign::Film, Sign::Apps, Sign::Drive, Sign::Cloud, Sign::Bin, Sign::Chevron(false), Sign::Chevron(true), Sign::Grid, Sign::Lines, Sign::Sort,
         ];
         let (w, h) = (all.len() as i32 * 80, 430);
         let s = g
