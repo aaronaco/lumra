@@ -152,7 +152,7 @@ static PAGES: [Page; 8] = [
                 row("bar.show_cpu", "Processor use", Switch(false)),
                 row("bar.show_ram", "Memory use", Switch(false)),
             ],
-            &[Row { key: "bar.tray", label: "Icons of other programs", note: "The ones Windows shows in its taskbar. New, not yet tried much", kind: Switch(false), needs: "" }],
+            &[Row { key: "bar.tray", label: "Icons of other programs", note: "The ones in the Windows taskbar. New, not yet tried much", kind: Switch(false), needs: "" }],
         ],
     },
     Page {
