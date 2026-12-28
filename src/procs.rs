@@ -98,7 +98,7 @@ pub struct Load {
 #[derive(Default)]
 pub struct Sampler {
     pub load: Load,
-    whole: [u64; 3],
+    whole: [u64; 5],
     last: HashMap<(u32, i64), u64>,
     at: Option<Instant>,
 }
@@ -122,12 +122,18 @@ impl Sampler {
         if unsafe { GetSystemTimes(Some(&mut i), Some(&mut k), Some(&mut u)) }.is_err() {
             return Default::default();
         }
-        let (now, was) = ([f(i), f(k), f(u)], self.whole);
+        let (still, every) = crate::sys::cycles().unwrap_or_default();
+        let (now, was) = ([f(i), f(k), f(u), still, every], self.whole);
         self.whole = now;
-        let [idle, kernel, user] = [0, 1, 2].map(|n| now[n].saturating_sub(was[n]) as f32);
-        // The kernel's time already includes the idle time.
-        let all = (kernel + user).max(1.0);
-        if was[0] == 0 { Default::default() } else { Load { system: 100.0 * (kernel - idle).max(0.0) / all, user: 100.0 * user / all } }
+        let [idle, kernel, user, still, every] = [0, 1, 2, 3, 4].map(|n| now[n].saturating_sub(was[n]) as f32);
+        if was[0] == 0 {
+            return Default::default();
+        }
+        // How much it is comes from the cycles, as in the menu bar. The times are too rough for that, but tell whose it is. The
+        // kernel's time already includes the idle time.
+        let (system, all) = ((kernel - idle).max(0.0), 100.0 * (1.0 - still / every.max(1.0)).clamp(0.0, 1.0));
+        let part = if system + user > 0.0 { system / (system + user) } else { 0.5 };
+        Load { system: all * part, user: all * (1.0 - part) }
     }
 }
 

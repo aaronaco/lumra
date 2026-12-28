@@ -131,17 +131,17 @@ impl Bar {
         let name = self.app_name();
         let clock = sys::clock(&c.s("bar.clock_date", "ddd MMM d"), &c.s("bar.clock_time", "h:mm tt"));
         let (bat, net, vol) = (sys::battery(), sys::net(), sys::volume());
-        let mut stats = String::new();
-        if c.b("bar.show_cpu", false) {
-            stats += &format!("CPU {}%", a.cpu.read());
-        }
+        let mut stats = vec![];
         if c.b("bar.show_ram", false) {
-            stats += &format!("{}RAM {}%", if stats.is_empty() { "" } else { "   " }, sys::memory().0);
+            stats.push(("RAM", format!("{}%", sys::memory().0)));
+        }
+        if c.b("bar.show_cpu", false) {
+            stats.push(("CPU", format!("{}%", a.cpu.read())));
         }
         let marked = self.opened.get().filter(|_| a.bar_busy());
         let waves = vol.map(|(p, m)| if m || p == 0 { 0 } else if p < 34 { 1 } else if p < 67 { 2 } else { 3 });
         // Only redraw when something visible changed.
-        let key = format!("{name}|{clock}|{bat:?}|{net:?}|{waves:?}|{stats}|{marked:?}|{}|{}", self.white.get(), self.extras.key());
+        let key = format!("{name}|{clock}|{bat:?}|{net:?}|{waves:?}|{stats:?}|{marked:?}|{}|{}", self.white.get(), self.extras.key());
         if *self.drawn.borrow() == key {
             return Ok(());
         }
@@ -181,7 +181,7 @@ impl Bar {
             }
             // right side, from the edge inwards
             let mut x = w - 8.0 * s;
-            let tw = text_width(&a.gfx, &plain, &clock)?;
+            let tw = text_width(&a.gfx, &plain, &steady(&clock))?;
             let l = x - tw - 16.0 * s;
             hot(Zone::Clock, l, x);
             text(rt, &plain, &clock, rect(l + 8.0 * s, 0.0, x, h), &ink, Align::Left);
@@ -209,7 +209,7 @@ impl Bar {
             }
             if bat.present {
                 let pct = if c.b("bar.show_battery_percent", true) { format!("{}%", bat.pct) } else { String::new() };
-                let tw = if pct.is_empty() { 0.0 } else { text_width(&a.gfx, &plain, &pct)? + 6.0 * s };
+                let tw = if pct.is_empty() { 0.0 } else { text_width(&a.gfx, &plain, &steady(&pct))? + 6.0 * s };
                 let l = x - tw - 42.0 * s;
                 hot(Zone::Battery, l, x);
                 text(rt, &plain, &pct, rect(l + 8.0 * s, 0.0, x, h), &ink, Align::Left);
@@ -218,9 +218,20 @@ impl Bar {
                 x = l;
             }
             if !stats.is_empty() {
-                let l = x - text_width(&a.gfx, &plain, &stats)? - 18.0 * s;
+                // Every number has room for two digits, and the third one of 100% still fits before the name. So nothing beside
+                // it ever moves.
+                let room = text_width(&a.gfx, &plain, &steady("10%"))?;
+                let (near, far) = (9.0 * s, 16.0 * s);
+                let names = stats.iter().map(|n| text_width(&a.gfx, &plain, n.0)).collect::<Result<Vec<_>>>()?;
+                let l = x - names.iter().sum::<f32>() - (room + near) * names.len() as f32 - far * (names.len() - 1) as f32 - 18.0 * s;
                 hot(Zone::Stats, l, x);
-                text(rt, &plain, &stats, rect(l + 9.0 * s, 0.0, x, h), &ink, Align::Left);
+                let mut r = x - 9.0 * s;
+                for ((name, n), w) in stats.iter().zip(&names) {
+                    text(rt, &plain, n, rect(r - room - near, 0.0, r, h), &ink, Align::Right);
+                    r -= room + near;
+                    text(rt, &plain, name, rect(r - w, 0.0, r + 2.0 * s, h), &ink, Align::Left);
+                    r -= w + far;
+                }
                 zones.push((l, x, Zone::Stats));
                 x = l;
             }
@@ -346,6 +357,11 @@ impl Bar {
         self.opened.set(Some(z));
         self.refresh()
     }
+}
+
+/// The same text with the widest digit everywhere: how much room it needs whatever the numbers are.
+fn steady(t: &str) -> String {
+    t.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect()
 }
 
 pub fn close_all() {
@@ -551,7 +567,9 @@ impl Win for Bar {
                     let _ = self.click(z);
                 }
             },
-            WM_LBUTTONDOWN => {
+            // Or the click would bring the bar to the front, which closes the calendar, and then open that again.
+            WM_MOUSEACTIVATE => return Some(LRESULT(MA_NOACTIVATE as isize)),
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 let z = self.zone_at(lo(l));
                 if let Some(z) = z {
                     self.press(z);
@@ -578,3 +596,18 @@ impl Win for Bar {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_keep_their_place() {
+        let g = crate::gfx::Gfx::new().unwrap();
+        let f = g.font(13.0, 500).unwrap();
+        let wide = |t: &str| text_width(&g, &f, t).unwrap();
+        for n in 0..=100 {
+            assert!(wide(&format!("{n}%")) <= wide(&steady("10%")) + 9.0, "{n}% does not fit");
+        }
+        assert_eq!(steady("Sun Dec 27  2:41 AM"), "Sun Dec 00  0:00 AM");
+    }
+}

@@ -3,6 +3,7 @@ use crate::win::wide;
 use std::{
     cell::{Cell, RefCell},
     sync::atomic::{AtomicU32, Ordering},
+    time::{Duration, Instant},
 };
 use windows::{
     Win32::{
@@ -11,7 +12,7 @@ use windows::{
         Media::Audio::{Endpoints::IAudioEndpointVolume, *},
         NetworkManagement::IpHelper::*,
         Storage::FileSystem::*,
-        System::{Com::*, IO::DeviceIoControl, Power::*, Registry::*, SystemInformation::*, Threading::GetSystemTimes},
+        System::{Com::*, IO::DeviceIoControl, Power::*, Registry::*, SystemInformation::*, WindowsProgramming::QueryIdleProcessorCycleTime},
         UI::WindowsAndMessaging::*,
     },
     core::*,
@@ -107,22 +108,40 @@ pub fn battery() -> Battery {
     }
 }
 
+/// When it was measured, the cycles until then in which a processor was idle and all there were, and the percentage.
 #[derive(Default)]
-pub struct Cpu(Cell<(u64, u64)>);
+pub struct Cpu(Cell<Option<(Instant, u64, u64, u32)>>);
 
 impl Cpu {
-    /// Percent of the whole processor used since the last call.
+    /// Percent of the whole processor used in the last seconds. It counts cycles, as Windows does for its own idle threads.
+    /// The times in GetSystemTimes only move in steps of 16 ms for each processor: a quiet PC then shows anything from 0 to
+    /// 30%. A new look needs time to pass, so clicks in between change nothing.
     pub fn read(&self) -> u32 {
-        let f = |t: FILETIME| ((t.dwHighDateTime as u64) << 32) | t.dwLowDateTime as u64;
-        let (mut i, mut k, mut u) = Default::default();
-        if unsafe { GetSystemTimes(Some(&mut i), Some(&mut k), Some(&mut u)) }.is_err() {
-            return 0;
+        let was = self.0.get();
+        if let Some((at, _, _, p)) = was && at.elapsed() < Duration::from_millis(1500) {
+            return p;
         }
-        let (idle, total) = (f(i), f(k) + f(u)); // kernel time already includes idle time
-        let (pi, pt) = self.0.replace((idle, total));
-        let (di, dt) = (idle.saturating_sub(pi), total.saturating_sub(pt));
-        if dt == 0 { 0 } else { (100 * dt.saturating_sub(di) / dt) as u32 }
+        let Some((idle, all)) = cycles() else { return 0 };
+        let p = was.map_or(0, |w| busy(idle.saturating_sub(w.1), all.saturating_sub(w.2)));
+        self.0.set(Some((Instant::now(), idle, all, p)));
+        p
     }
+}
+
+/// The cycles of all processors so far: idle ones, and all.
+pub fn cycles() -> Option<(u64, u64)> {
+    let mut idle = [0u64; 64]; // a group of processors is never larger
+    let mut n = size_of_val(&idle) as u32;
+    let all = unsafe {
+        QueryIdleProcessorCycleTime(&mut n, Some(idle.as_mut_ptr())).ok()?;
+        core::arch::x86_64::_rdtsc()
+    };
+    let n = n as usize / size_of::<u64>();
+    Some((idle[..n].iter().sum(), all * n as u64))
+}
+
+fn busy(idle: u64, total: u64) -> u32 {
+    if total == 0 { 0 } else { ((100 * total.saturating_sub(idle) + total / 2) / total) as u32 }
 }
 
 /// (percent used, used GB, total GB)
@@ -301,6 +320,17 @@ mod tests {
     }
 
     #[test]
+    fn the_processor_is_measured_over_a_while() {
+        assert_eq!((busy(100, 100), busy(0, 100), busy(994, 1000), busy(996, 1000), busy(0, 0)), (0, 100, 1, 0, 0));
+        let c = Cpu::default();
+        let first = c.read();
+        let end = Instant::now() + Duration::from_millis(60);
+        while Instant::now() < end {
+            assert_eq!(c.read(), first, "asking again at once changes nothing");
+        }
+    }
+
+    #[test]
     fn the_listener_for_loudspeakers_stays() {
         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         drop(IMMNotificationClient::from(Watch));
@@ -309,6 +339,19 @@ mod tests {
         assert!(s.told);
         drop(s);
         assert_eq!(GONE.load(Ordering::SeqCst), 1, "Windows still calls this one");
+    }
+
+    /// What the bar would say, every two seconds, to compare with Task Manager.
+    /// cargo test how_busy_it_is -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn how_busy_it_is() {
+        let c = Cpu::default();
+        c.read();
+        for _ in 0..8 {
+            std::thread::sleep(Duration::from_secs(2));
+            println!("{}%", c.read());
+        }
     }
 
     /// How long each look takes on this PC. It only reads.
@@ -324,6 +367,7 @@ mod tests {
             println!("{what}: first {first:.3} ms, middle {:.3}, 95% {:.3}, longest {:.3}", v[100], v[190], v[199]);
         };
         time("volume", &|| { volume(); });
+        time("cycles", &|| { cycles(); });
         time("battery", &|| { battery(); });
         time("net", &|| { net(); });
         time("clock", &|| drop(clock("ddd MMM d", "h:mm tt")));
