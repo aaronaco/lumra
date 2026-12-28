@@ -26,6 +26,17 @@ pub struct Pic {
 }
 
 impl Pic {
+    pub fn of(p: Pixels) -> Self {
+        Self { w: p.size, h: p.size, px: p.data.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect() }
+    }
+
+    /// A picture that no file has to exist for.
+    #[cfg(test)]
+    pub fn made(w: u32, h: u32, c: impl Fn(f32, f32) -> [f32; 3]) -> Self {
+        let px = (0..w * h).map(|i| c((i % w) as f32 / w as f32, (i / w) as f32 / h as f32)).map(|c| pixel(rgba(c[0], c[1], c[2], 1.0))).collect();
+        Self { w, h, px }
+    }
+
     /// Draws it in the middle of `r`, as large as it is or smaller.
     pub fn draw(&self, rt: &ID2D1RenderTarget, r: D2D_RECT_F, round: f32, alpha: f32) -> Result<D2D_RECT_F> {
         let format = D2D1_BITMAP_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0 };
@@ -181,8 +192,7 @@ impl Pics {
 
     pub fn icon(&self, l: LPARAM) {
         let (_, _, px) = icons::plain(l);
-        let words = |p: Pixels| p.data.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
-        self.arrived(1, px.map(|p| Pic { w: p.size, h: p.size, px: words(p) }));
+        self.arrived(1, px.map(Pic::of));
     }
 
     /// One of our own drawings, made once for each size.
@@ -200,12 +210,9 @@ impl Pics {
         self.have.borrow_mut().clear();
     }
 
-    /// A picture that no file has to exist for.
     #[cfg(test)]
-    pub fn made(&self, w: &Wish, wide: u32, high: u32, c: impl Fn(f32, f32) -> [f32; 3]) {
-        let at = |i: u32| c((i % wide) as f32 / wide as f32, (i / wide) as f32 / high as f32);
-        let px = (0..wide * high).map(at).map(|c| pixel(rgba(c[0], c[1], c[2], 1.0))).collect();
-        self.have.borrow_mut().insert(w.key.clone(), Some(Rc::new(Pic { w: wide, h: high, px })));
+    pub fn put(&self, w: &Wish, p: Pic) {
+        self.have.borrow_mut().insert(w.key.clone(), Some(Rc::new(p)));
     }
 
     /// How many pictures there are, and their memory in bytes.
@@ -215,15 +222,27 @@ impl Pics {
     }
 }
 
-/// A small copy of an image, with its longer side `n` pixels long. The file is read bit by bit and never kept as a whole.
 fn small(path: &Path, n: u32) -> Result<Pic> {
+    fitted(path, n, n)
+}
+
+/// A copy of an image that fits into this many pixels. The file is read bit by bit and never kept as a whole.
+pub fn fitted(path: &Path, wide: u32, high: u32) -> Result<Pic> {
     unsafe {
         let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
         let d = f.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
         let frame = d.GetFrame(0)?;
         let (mut w, mut h) = (0, 0);
         frame.GetSize(&mut w, &mut h)?;
-        let k = (n as f64 / w.max(h).max(1) as f64).min(1.0);
+        // Phones write down how they were held.
+        let held = frame.GetMetadataQueryReader().ok().and_then(|q| {
+            let mut v = Default::default();
+            q.GetMetadataByName(w!("System.Photo.Orientation"), &mut v).ok()?;
+            u32::try_from(&v).ok()
+        });
+        let turn = match held { Some(6) => 1, Some(3) => 2, Some(8) => 3, _ => 0 };
+        let (wide, high) = if turn % 2 == 1 { (high, wide) } else { (wide, high) };
+        let k = (wide as f64 / w.max(1) as f64).min(high as f64 / h.max(1) as f64).min(1.0);
         let fit = |v: u32| ((v as f64 * k).round() as u32).max(1);
         // Scaled first: a decoder for photos can then skip most of the work.
         let s = f.CreateBitmapScaler()?;
@@ -233,13 +252,7 @@ fn small(path: &Path, n: u32) -> Result<Pic> {
         c.GetSize(&mut w, &mut h)?;
         let mut px = vec![0u32; (w * h) as usize];
         c.CopyPixels(std::ptr::null(), w * 4, std::slice::from_raw_parts_mut(px.as_mut_ptr().cast(), px.len() * 4))?;
-        // Phones write down how they were held.
-        let held = frame.GetMetadataQueryReader().ok().and_then(|q| {
-            let mut v = Default::default();
-            q.GetMetadataByName(w!("System.Photo.Orientation"), &mut v).ok()?;
-            u32::try_from(&v).ok()
-        });
-        Ok(Pic { w, h, px }.turned(match held { Some(6) => 1, Some(3) => 2, Some(8) => 3, _ => 0 }))
+        Ok(Pic { w, h, px }.turned(turn))
     }
 }
 
@@ -249,7 +262,7 @@ pub enum Drawing {
     Page,
 }
 
-fn drawing(g: &Gfx, d: Drawing, n: i32) -> Result<Pic> {
+pub fn drawing(g: &Gfx, d: Drawing, n: i32) -> Result<Pic> {
     let s = g.sprite(n, n, |rt| match d {
         Drawing::Folder => folder(rt, n as f32),
         Drawing::Page => page(rt, n as f32),

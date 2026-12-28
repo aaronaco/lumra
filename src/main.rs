@@ -34,6 +34,7 @@ mod overview;
 mod own;
 mod pace;
 mod page;
+mod peek;
 mod pics;
 mod procs;
 mod radio;

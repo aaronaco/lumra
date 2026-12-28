@@ -10,11 +10,12 @@ use crate::{
     menu::{At, Item as Entry},
     own::{self, FINDER, Frame, Inside},
     pace::Pace,
-    pics::{Pics, wishes},
+    peek::Peek,
+    pics::{Pics, is_image, wishes},
     win::*,
 };
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     ffi::OsString,
     path::{Path, PathBuf},
     rc::Rc,
@@ -27,6 +28,9 @@ use windows::{
     },
     core::*,
 };
+
+/// "Open in Preview" in the menu, for pictures and PDFs. It needs "mac-shell preview <file>".
+const PREVIEW: bool = false;
 
 const LIST: u32 = WM_APP + 21; // the reader has something
 const CHANGED: u32 = WM_APP + 22; // something happened in the folder
@@ -81,6 +85,7 @@ struct Finder {
     goal: Cell<f32>, // where the scrolling goes
     pace: Pace,
     typed: RefCell<(String, Option<Instant>)>,
+    peek: OnceCell<Rc<Peek>>, // Quick Look
 }
 
 /// How the last window looked, for the next one.
@@ -244,6 +249,7 @@ impl Finder {
             v.can = (self.history.borrow().can(false), self.history.borrow().can(true));
         }
         let _ = unsafe { SetWindowTextW(self.hwnd(), &HSTRING::from(to.name())) };
+        self.close_peek();
         self.pace.set(false);
         self.goal.set(0.0);
         *self.press.borrow_mut() = None;
@@ -639,6 +645,10 @@ impl Finder {
             Some(Zone::Item(_)) => {
                 let one = v.chosen.of(&v.items).next().filter(|_| v.chosen.len() == 1);
                 m.push(e("Open", "Enter", |me| me.open()));
+                m.push(e("Quick Look", "Space", |me| me.peek()));
+                if PREVIEW && one.is_some_and(|i| is_image(i) || i.ending() == "pdf") {
+                    m.push(e("Open in Preview", "", |me| if let Some(t) = me.picked().first() { preview(&t.path) }));
+                }
                 if one.is_some_and(|i| i.dir) {
                     m.push(e("Open in New Window", "", |me| if let Some(t) = me.picked().first() { window(Some(&t.path)) }));
                     m.push(e("Add to Sidebar", "", |me| if let Some(t) = me.picked().first() { me.favourite(&t.path, true) }));
@@ -771,15 +781,20 @@ impl Finder {
         let _ = self.render();
     }
 
+    /// The next letter belongs to the ones before it.
+    fn typing(&self) -> bool {
+        self.typed.borrow().1.is_some_and(|t| t.elapsed() < Duration::from_millis(1000))
+    }
+
     /// Letters typed one after the other lead to the name that begins with them.
     fn jump(&self, c: char) {
+        if !self.typing() {
+            if c == ' ' {
+                return;
+            }
+            self.typed.borrow_mut().0.clear();
+        }
         let mut t = self.typed.borrow_mut();
-        if t.1.is_none_or(|t| t.elapsed() > Duration::from_millis(1000)) {
-            t.0.clear();
-        }
-        if t.0.is_empty() && c == ' ' {
-            return;
-        }
         t.0.push(c);
         t.1 = Some(Instant::now());
         let to = {
@@ -797,6 +812,43 @@ impl Finder {
             v.chosen.click(&v.items, i, false, shift);
         }
         self.see(i);
+        self.peek_on();
+    }
+
+    /// Quick Look on or off.
+    fn peek(&self) {
+        if self.peek.get().is_some_and(|p| p.open.get()) {
+            return self.close_peek();
+        }
+        if self.peek.get().is_none() {
+            let Ok(p) = Peek::new(self.hwnd()) else { return };
+            let _ = self.peek.set(p);
+        }
+        self.look();
+    }
+
+    /// While it is open, it shows what is chosen.
+    fn peek_on(&self) {
+        if self.peek.get().is_some_and(|p| p.open.get()) {
+            self.look();
+        }
+    }
+
+    fn look(&self) {
+        let one = {
+            let v = self.view.borrow();
+            v.chosen.at(&v.items).and_then(|i| v.items.get(i)).filter(|i| v.chosen.has(i)).or_else(|| v.chosen.of(&v.items).next()).cloned()
+        };
+        match (one, self.peek.get()) {
+            (Some(i), Some(p)) => drop(p.show(self.dir().as_deref(), &i)),
+            _ => self.close_peek(),
+        }
+    }
+
+    fn close_peek(&self) {
+        if let Some(p) = self.peek.get() {
+            p.close();
+        }
     }
 
     fn arrow(&self, dx: i32, dy: i32, shift: bool) {
@@ -841,6 +893,8 @@ impl Finder {
                     self.pick(if k == VK_HOME { 0 } else { n - 1 }, shift);
                 }
             }
+            VK_SPACE if !ctrl && !self.typing() => self.peek(),
+            VK_ESCAPE if self.peek.get().is_some_and(|p| p.open.get()) => self.close_peek(),
             VK_ESCAPE => {
                 let find = !self.view.borrow().find.is_empty();
                 if find {
@@ -1124,12 +1178,26 @@ fn window(dir: Option<&Path>) {
     }
 }
 
+/// Opens a picture or a PDF in our own Preview.
+fn preview(p: &Path) {
+    if deeds::only_told(&format!("Preview {p:?}")) {
+        return;
+    }
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    if let Ok(e) = std::env::current_exe() {
+        let _ = std::process::Command::new(e).arg("preview").arg(p).spawn();
+    }
+}
+
 struct Shell(Rc<Finder>);
 
 impl Win for Shell {
     fn msg(&self, h: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         let me = &self.0;
         unsafe {
+            if m == WM_ACTIVATE && w.0 & 0xffff == 0 || m == WM_SIZE && w.0 as u32 == SIZE_MINIMIZED {
+                me.close_peek();
+            }
             if let Some(r) = own::msg(&**me, h, m, w, l) {
                 if m == WM_SIZE && w.0 as u32 != SIZE_MINIMIZED && me.stale.get() {
                     me.again();
@@ -1308,6 +1376,7 @@ pub fn run(what: Option<PathBuf>) -> Result<()> {
         goal: Default::default(),
         pace: Pace::new(h, TICK),
         typed: Default::default(),
+        peek: Default::default(),
         frame,
     });
     app().tint(&me.frame.glass)?;

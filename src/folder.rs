@@ -965,7 +965,7 @@ fn edit_box(l: &Look, v: &View) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::files::tests::item;
+    use crate::{files::tests::item, pics::Pic};
     use windows::Win32::Foundation::HWND;
 
     const NOW: u64 = 134_112_000_000_000_000;
@@ -1153,7 +1153,8 @@ mod tests {
             for (i, wide, high) in [(4, 1.0, 0.66), (5, 1.0, 0.56), (13, 0.5, 1.0)] {
                 let n = picture_size(m, s);
                 let size = |k: f32| (n as f32 * k) as u32;
-                pics.made(&pics::wishes(states[0].dir(), &states[0].items[i], n)[0], size(wide), size(high), |x, y| if y > 0.55 + 0.1 * (x * 7.0).sin() { [0.25, 0.5 - 0.2 * y, 0.3] } else { [0.45 + 0.4 * y, 0.7, 0.95] });
+                let hills = Pic::made(size(wide), size(high), |x, y| if y > 0.55 + 0.1 * (x * 7.0).sin() { [0.25, 0.5 - 0.2 * y, 0.3] } else { [0.45 + 0.4 * y, 0.7, 0.95] });
+                pics.put(&pics::wishes(states[0].dir(), &states[0].items[i], n)[0], hills);
             }
         }
         // pictures, some of them chosen
