@@ -251,6 +251,19 @@ impl Extras {
         }
     }
 
+    /// Menus and small windows close when their program is no longer in front. A click on our bar does not change that by
+    /// itself, a click on the Windows taskbar does.
+    fn end_popup(&self, bar: &Bar) {
+        if let Some(h) = foreign_menu() {
+            let _ = unsafe { SendNotifyMessageW(h, WM_CANCELMODE, WPARAM(0), LPARAM(0)) };
+        }
+        let h = unsafe { GetForegroundWindow() };
+        let small = |h| unsafe { !IsWindowVisible(h).as_bool() || GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & (WS_EX_TOPMOST | WS_EX_TOOLWINDOW).0 != 0 };
+        if !h.is_invalid() && small(h) && self.icons.borrow().iter().any(|i| i.owns(h)) {
+            let _ = unsafe { SetForegroundWindow(bar.hwnd) };
+        }
+    }
+
     fn press(&self, bar: &Bar, spot: Spot, b: Button, again: bool) {
         self.hush();
         let _ = unsafe { KillTimer(Some(bar.hwnd), REST) };
@@ -277,7 +290,7 @@ impl Extras {
         }
         let spot = self.at(lo(l));
         let button = |b, again| {
-            end_foreign_menu();
+            self.end_popup(bar);
             if let Some(s) = spot {
                 self.press(bar, s, b, again);
             }
@@ -384,13 +397,6 @@ fn foreign_menu() -> Option<HWND> {
         let mut pid = 0;
         GetWindowThreadProcessId(g.hwndMenuOwner, Some(&mut pid));
         (open && pid != 0 && pid != GetCurrentProcessId()).then_some(g.hwndMenuOwner)
-    }
-}
-
-/// A menu closes when its program is no longer in front. A click on our bar does not change that, so we have to say it.
-fn end_foreign_menu() {
-    if let Some(h) = foreign_menu() {
-        let _ = unsafe { SendNotifyMessageW(h, WM_CANCELMODE, WPARAM(0), LPARAM(0)) };
     }
 }
 

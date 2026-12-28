@@ -152,6 +152,9 @@ impl Icon {
     pub fn own_popup(&self) -> bool {
         self.version >= 4 && !self.shows_tip
     }
+    pub fn owns(&self, h: HWND) -> bool {
+        process(h) == self.pid
+    }
 }
 
 /// An icon for pictures of the bar.
