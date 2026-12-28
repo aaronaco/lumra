@@ -8,6 +8,7 @@ use crate::{
     gfx::*,
     glass::{Compose, Glass},
     icons::{Icons, LOADED},
+    month,
     notes::{self, Note},
     pace::Pace,
     win::*,
@@ -441,7 +442,7 @@ impl Center {
                             rt.FillEllipse(&e, &brush(rt, a.ink(if hot(act) { 0.17 } else { 0.08 }))?);
                             text(rt, &icon(10.0)?, g, big(x - 12.0, 14.0, x + 12.0, 38.0), &ink, Align::Center);
                         }
-                        dates::draw(&a.gfx, rt, s, light, m, today.then_some(t.wDay as i32), &dates::Sheet { left: 10.0, column: (w - 20.0) / 7.0, names: (54.0, 72.0, 11.5), top: 75.0, row: ROW, font: 12.5, dot: 12.5, others: true })?;
+                        month::draw(&a.gfx, rt, s, light, m, today.then_some(t.wDay as i32), &month::Sheet { left: 10.0, column: (w - 20.0) / 7.0, names: (54.0, 72.0, 11.5), top: 75.0, row: ROW, font: 12.5, dot: 12.5, others: true })?;
                     }
                     What::Foot => {
                         for (l, act, t) in [(0.0, Act::Settings, "Notification Settings..."), (w / 2.0, Act::Windows, "Windows' Own Panel...")] {

@@ -33,6 +33,7 @@ mod curtain;
 mod lock;
 mod media;
 mod menu;
+mod month;
 mod nets;
 mod notes;
 mod overview;
