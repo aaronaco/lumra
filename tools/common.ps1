@@ -22,7 +22,12 @@ $Early = @(@($ser, 'StartupDelayInMSec'), @($ser, 'WaitForIdleState'))
 $lck = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lock Screen'
 $Lock = @(@($lck, 'LockScreenWidgetsEnabled'), @($cdm, 'RotatingLockScreenEnabled'), @($cdm, 'RotatingLockScreenOverlayEnabled'), @($cdm, 'SubscribedContent-338387Enabled'))
 Add-Type -Namespace MacShell -Name Desk -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern bool SystemParametersInfo(uint a, uint b, string c, uint d);'
-function Read-Value($key, $name) { $i = Get-ItemProperty -Path $key -ErrorAction SilentlyContinue; if ($i -and $i.PSObject.Properties[$name]) { $i.$name } }
+# A value that is not there has to be a real $null: Windows PowerShell 5.1 would write "nothing" into before.json as {}.
+function Read-Value($key, $name) { $i = Get-ItemProperty -Path $key -ErrorAction SilentlyContinue; if ($i -and $i.PSObject.Properties[$name]) { $i.$name } else { $null } }
+# Puts one value back to what before.json says. A {} in there also means that there was none.
+function Set-Old($v) {
+    if ($null -eq $v.old -or $v.old -is [Management.Automation.PSCustomObject]) { Remove-ItemProperty $v.key $v.name -ErrorAction SilentlyContinue } else { Set-ItemProperty $v.key $v.name $v.old -Type DWord }
+}
 # Switches values off and first writes down what they were, but only the first time, so uninstall.ps1 can put them back.
 function Set-Off($list) {
     $b = Get-Content $Before -Raw | ConvertFrom-Json
@@ -36,7 +41,7 @@ function Set-Back($list) {
     foreach ($q in $list) {
         $v = $b.values | Where-Object { $_.key -eq $q[0] -and $_.name -eq $q[1] }
         if (-not $v) { continue }   # never changed by us
-        if ($null -eq $v.old) { Remove-ItemProperty $q[0] $q[1] -ErrorAction SilentlyContinue } else { Set-ItemProperty $q[0] $q[1] $v.old -Type DWord }
+        Set-Old $v
     }
 }
 function Set-Wallpaper($path) { [void][MacShell.Desk]::SystemParametersInfo(20, 0, $path, 3) }

@@ -1,4 +1,4 @@
-# Removes mac-shell and puts back everything install.ps1 changed. Your settings and pins stay unless you add -All.
+# Removes mac-shell and puts back everything install.ps1 changed. Your settings and pins stay unless you add -All, which also removes the notes of the widgets.
 param([switch]$All)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\tools\common.ps1"
@@ -8,12 +8,11 @@ Remove-ItemProperty $RunKey 'mac-shell' -ErrorAction SilentlyContinue
 [void](& "$PSScriptRoot\tools\start-menu.ps1" -Remove)
 if (Test-Path $Before) {
     $b = Get-Content $Before -Raw | ConvertFrom-Json
-    foreach ($v in $b.values) {
-        if ($null -eq $v.old) { Remove-ItemProperty $v.key $v.name -ErrorAction SilentlyContinue } else { Set-ItemProperty $v.key $v.name $v.old -Type DWord }
-    }
+    foreach ($v in $b.values) { Set-Old $v }
     if ((Read-Value 'HKCU:\Control Panel\Desktop' 'WallPaper') -like "$Home2*") { Set-Wallpaper $b.wallpaper }
     Remove-Item $Before
 }
 foreach ($f in 'mac-shell.exe', 'folds-dark.png', 'folds-light.png', 'dunes-dark.png', 'dunes-light.png', 'Inter.ttf', 'Inter-LICENSE.txt', 'hotkey.txt', 'started.txt', 'timer.txt', 'lock.txt', 'lock.before') { Remove-Item (Join-Path $Home2 $f) -ErrorAction SilentlyContinue }
-if ($All) { foreach ($f in 'config.toml', 'pins.txt') { Remove-Item (Join-Path $Home2 $f) -ErrorAction SilentlyContinue } }
+if (Test-Path "$Home2\files") { Remove-Item "$Home2\files" -Recurse -ErrorAction SilentlyContinue }   # the names of your files, for the search
+if ($All) { foreach ($f in 'config.toml', 'pins.txt', 'folders.txt', 'wallpapers.txt', 'finder-view.txt', 'finder-sidebar.txt', 'note.txt', 'note-?.txt') { Remove-Item (Join-Path $Home2 $f) -ErrorAction SilentlyContinue } }
 'Removed. Windows is back to how it was.'

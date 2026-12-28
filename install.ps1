@@ -4,10 +4,11 @@
 param([switch]$KeepWallpaper, [switch]$KeepSuggestions, [switch]$KeepDelay, [switch]$KeepLockScreen)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\tools\common.ps1"
-$new = "$PSScriptRoot\target\release\mac-shell.exe"
-if (-not (Test-Path $new)) { throw 'Build it first: cargo build --release' }
+$new = "$PSScriptRoot\mac-shell.exe", "$PSScriptRoot\target\release\mac-shell.exe" | Where-Object { Test-Path $_ } | Select-Object -First 1   # in a download, or built here
+if (-not $new) { throw 'Build it first: cargo build --release' }
 New-Item -ItemType Directory -Force $Home2 | Out-Null
-if (-not (Test-Path $Before)) {
+$first = -not (Test-Path $Before)   # later it is an update, and the wallpaper may be another one by now
+if ($first) {
     [ordered]@{
         saved     = (Get-Date).ToString('s')
         wallpaper = Read-Value 'HKCU:\Control Panel\Desktop' 'WallPaper'
@@ -22,7 +23,7 @@ Set-ItemProperty $RunKey 'mac-shell' "`"$Exe`""
 if (-not $KeepSuggestions) { Set-Off $Quiet }
 if (-not $KeepDelay) { Set-Off $Early }
 if (-not $KeepLockScreen) { Set-Off $Lock }
-if (-not $KeepWallpaper) {
+if ($first -and -not $KeepWallpaper) {
     $light = (Read-Value 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' 'AppsUseLightTheme') -eq 1
     Set-Wallpaper (Join-Path $Home2 $(if ($light) { 'folds-light.png' } else { 'folds-dark.png' }))
 }
