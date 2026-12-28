@@ -361,7 +361,11 @@ fn restore(id: &[u8], owner: HWND, quiet: bool) -> Result<()> {
         let i: IShellItem = SHCreateItemFromIDList(id.as_ptr().cast())?;
         let m: IContextMenu = i.BindToHandler(None, &BHID_SFUIObject)?;
         let silent = if quiet { SEE_MASK_FLAG_NO_UI } else { 0 };
-        m.InvokeCommand(&CMINVOKECOMMANDINFO { cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32, fMask: SEE_MASK_NOASYNC | silent, hwnd: owner, lpVerb: s!("undelete"), nShow: SW_SHOWNORMAL.0, ..Default::default() })
+        // The menu is never shown, but without filling it Windows can answer that the parameter is incorrect.
+        let menu = CreatePopupMenu()?;
+        let r = m.QueryContextMenu(menu, 0, 1, 0x7fff, CMF_NORMAL).ok().and_then(|_| m.InvokeCommand(&CMINVOKECOMMANDINFO { cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32, fMask: SEE_MASK_NOASYNC | silent, hwnd: owner, lpVerb: s!("undelete"), nShow: SW_SHOWNORMAL.0, ..Default::default() }));
+        let _ = DestroyMenu(menu);
+        r
     }
 }
 
