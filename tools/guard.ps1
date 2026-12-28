@@ -28,7 +28,7 @@ function Assert-OurKeys([int[]]$more = @()) { if (-not (Test-Ours ([GD.W]::GetFo
 # Covers everything with our own wallpaper and waits until it is really on top.
 function Start-Cover([string]$Picture = '', [int]$Seconds = 30) {
     $more = if ($Picture) { "-Picture `"$Picture`"" } else { '' }
-    $b = Start-Process pwsh -ArgumentList "-NoProfile -WindowStyle Hidden -File `"$PSScriptRoot\backdrop.ps1`" -Seconds $Seconds $more" -PassThru -WindowStyle Hidden
+    $b = Start-Process (Get-Process -Id $PID).Path -ArgumentList "-NoProfile -WindowStyle Hidden -File `"$PSScriptRoot\backdrop.ps1`" -Seconds $Seconds $more" -PassThru -WindowStyle Hidden
     for ($i = 0; $i -lt 50; $i++) {
         $h = [GD.W]::FindWindow([NullString]::Value, 'mac-shell test backdrop')
         if ($h -ne [IntPtr]::Zero -and [GD.W]::IsWindowVisible($h)) {

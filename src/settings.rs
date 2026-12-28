@@ -33,6 +33,7 @@ use windows_numerics::Vector2;
 
 const WALLPAPER: usize = 1;
 pub const DOCK: usize = 2;
+pub const BAR: usize = 3;
 pub const ISLAND: usize = 4;
 
 struct Slide {
@@ -154,6 +155,7 @@ static PAGES: [Page; 8] = [
                 row("bar.show_ram", "Memory use", Switch(false)),
             ],
             &[Row { key: "notifications.banners", label: "Notification banners as on a Mac", note: "Windows' own come back when this is off", kind: Switch(false), needs: "" }],
+            &[Row { key: "bar.tray", label: "Icons of other programs", note: "The ones in the Windows taskbar. New, not yet tried much", kind: Switch(false), needs: "" }],
         ],
     },
     Page {

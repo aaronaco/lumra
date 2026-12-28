@@ -5,6 +5,7 @@ use crate::{
     ask::{Ask, Question},
     center::Center,
     control::Control,
+    extras::Extras,
     gfx::*,
     menu::{At, Item},
     signs::{Sign, draw_battery, sign},
@@ -35,6 +36,8 @@ pub enum Zone {
     Go,
     Window,
     Stats,
+    /// The chevron next to the icons of other programs.
+    More,
     Volume,
     Battery,
     Net,
@@ -45,7 +48,7 @@ pub enum Zone {
 
 impl Zone {
     fn has_menu(self) -> bool {
-        !matches!(self, Zone::Search | Zone::Control | Zone::Clock)
+        !matches!(self, Zone::Search | Zone::Control | Zone::Clock | Zone::More)
     }
 }
 
@@ -62,6 +65,7 @@ pub struct Bar {
     drawn: RefCell<String>,
     white: Cell<bool>,
     y: Cell<i32>,
+    pub extras: Extras,
 }
 
 impl Bar {
@@ -75,6 +79,7 @@ impl Bar {
             drawn: Default::default(),
             white: Cell::new(true),
             y: Cell::new(0),
+            extras: Default::default(),
         });
         attach(b.hwnd, b.clone());
         Ok(b)
@@ -136,7 +141,7 @@ impl Bar {
         let marked = self.opened.get().filter(|_| a.bar_busy());
         let waves = vol.map(|(p, m)| if m || p == 0 { 0 } else if p < 34 { 1 } else if p < 67 { 2 } else { 3 });
         // Only redraw when something visible changed.
-        let key = format!("{name}|{clock}|{bat:?}|{net:?}|{waves:?}|{stats}|{marked:?}|{}", self.white.get());
+        let key = format!("{name}|{clock}|{bat:?}|{net:?}|{waves:?}|{stats}|{marked:?}|{}|{}", self.white.get(), self.extras.key());
         if *self.drawn.borrow() == key {
             return Ok(());
         }
@@ -217,6 +222,10 @@ impl Bar {
                 hot(Zone::Stats, l, x);
                 text(rt, &plain, &stats, rect(l + 9.0 * s, 0.0, x, h), &ink, Align::Left);
                 zones.push((l, x, Zone::Stats));
+                x = l;
+            }
+            if let Some((l, r)) = self.extras.draw(rt, x, h, self.white.get(), marked == Some(Zone::More))? {
+                zones.push((l, r, Zone::More));
             }
             Ok(())
         })?;
@@ -301,6 +310,7 @@ impl Bar {
                 Item::new("Network Settings...", || apps::open("ms-settings:network")),
             ],
             Zone::Volume => volume_items(),
+            Zone::More => self.extras.menu(),
             Zone::Search => {
                 crate::toggle_search();
                 return Ok(());
@@ -338,7 +348,7 @@ impl Bar {
     }
 }
 
-fn close_all() {
+pub fn close_all() {
     app().menu().close();
     if let Some(c) = app().control.get() {
         c.close();
@@ -526,6 +536,9 @@ fn volume_items() -> Vec<Item> {
 
 impl Win for Bar {
     fn msg(&self, _: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
+        if self.extras.heard(self, m, w, l) {
+            return Some(LRESULT(0));
+        }
         match m {
             WM_MOUSEMOVE => self.moved(lo(l), hi(l)),
             WM_TIMER if w.0 == WAIT => unsafe {

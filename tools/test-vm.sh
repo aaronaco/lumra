@@ -6,7 +6,7 @@ R='C:\t\repo'; n=${1%.ps1}; shift
 r() { gcmd "$1" 2>/dev/null; }
 unlock || exit 1
 r "C:\\t\\ms\\go.cmd quit & ping -n 3 127.0.0.1 >nul & md $R\\tools & md $R\\assets & md $R\\target\\release & del $R\\out.txt" >/dev/null
-for f in tools/{guard,common,backdrop}.ps1 "tools/$n.ps1"; do put "$(cygpath -w "$PWD/$f")" "$R\\tools" | grep -i error; done
+for f in tools/{guard,common,backdrop,shot}.ps1 tools/sample-notes.txt "tools/$n.ps1"; do put "$(cygpath -w "$PWD/$f")" "$R\\tools" | grep -i error; done
 for f in assets/{Inter.ttf,folds-dark.png}; do put "$(cygpath -w "$PWD/$f")" "$R\\assets" | grep -i error; done
 for f in config.default.toml Cargo.toml; do put "$(cygpath -w "$PWD/$f")" "$R" | grep -i error; done
 put 'D:\codes\mac-shell\target\release\mac-shell.exe' "$R\\target\\release" | grep -i error

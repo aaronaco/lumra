@@ -341,7 +341,7 @@ fn vertical(rt: &ID2D1RenderTarget, s: f32, a: [f32; 3], b: [f32; 3]) -> Result<
 
 /// Halves a picture until it is less than twice the size it is needed in. That keeps small icons crisp
 /// and saves memory: Windows often hands out 256 pixels where 60 are shown.
-fn shrink(mut p: Pixels, px: i32) -> Pixels {
+pub fn shrink(mut p: Pixels, px: i32) -> Pixels {
     while p.size >= 2 * px.max(8) as u32 && p.size % 2 == 0 {
         let (n, h) = (p.size as usize, p.size as usize / 2);
         let mut d = Vec::with_capacity(h * h * 4);
