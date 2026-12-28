@@ -72,7 +72,7 @@ try {
     Check 'the same app keeps its banner' ($s.banners -eq '3' -and $s.Card[1][4] -like 'of=2*') $s.Card[1][4]
     $c = $s.Card[1]; [void][BN.W]::SetCursorPos([int](($c[0] + $c[2]) / 2), [int](($c[1] + $c[3]) / 2)); Start-Sleep -Milliseconds 400; Assert-Ours; Snap '2-hover'; Start-Sleep 6; $s = Look
     Check 'they stay while the mouse is on one' ($s.banners -eq '3' -and $s.over -eq 'true')
-    [void][BN.W]::SetCursorPos($old.X, $old.Y); $s = Until { param($s) $s.banners -eq '0' } 5000; Check 'and go when it leaves' ($s.banners -eq '0')
+    [void][BN.W]::SetCursorPos($old.X, $old.Y); $w = [Diagnostics.Stopwatch]::StartNew(); $s = Until { param($s) $s.banners -eq '0' } 8000; Check 'and go when it leaves, after what was left of their time' ($s.banners -eq '0') "$($w.ElapsedMilliseconds) ms"
     # the cross, a push to the right, and one that is cleared somewhere else
     $id = Arrive "$calc|Cross|Clear me."; $s = Rests 1; $c = $s.Cross[0]; $x = [int](($c[0] + $c[2]) / 2); $y = [int](($c[1] + $c[3]) / 2); Send 0x201 $x $y 1; Send 0x202 $x $y
     $s = Until { param($s) $s.banners -eq '0' } 2000; Start-Sleep -Milliseconds 400; Check 'the cross clears it, also in the list' ($s.banners -eq '0' -and -not (Listed $id))

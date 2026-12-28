@@ -30,7 +30,7 @@ function Room { $r = New-Object DS.W+R; [void][DS.W]::SystemParametersInfo(0x30,
 function Say($r) { "$($r.L),$($r.T) to $($r.Rr),$($r.B)" }
 function Pause-Ms($t) { $w = [Diagnostics.Stopwatch]::StartNew(); while ($w.ElapsedMilliseconds -lt $t) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 10 } }
 function Wait($what, $most = 2500) { $w = [Diagnostics.Stopwatch]::StartNew(); while (-not (& $what) -and $w.ElapsedMilliseconds -lt $most) { Pause-Ms 20 }; $w.ElapsedMilliseconds }
-function Ask($what) { Remove-Item "$dir\$what.txt" -ErrorAction SilentlyContinue; & $exe "$what-list"; [void](Wait { (Test-Path "$dir\$what.txt") -and (Get-Item "$dir\$what.txt").Length } 1500); @(Get-Content "$dir\$what.txt" -Encoding utf8) }
+function Ask($of) { $f = "$dir\$of.txt"; Remove-Item $f -ErrorAction SilentlyContinue; & $exe "$of-list"; [void](Wait { (Test-Path $f) -and (Get-Item $f).Length } 1500); @(Get-Content $f -Encoding utf8) }
 # One line for every icon. Other open apps are in there too, so their names are never printed.
 function Tiles { foreach ($l in Ask dock) { if ($l -match '^(.*?) \| (.*?) \| pinned=(\w+) \| x=(-?\d+) y=(-?\d+)') { [pscustomobject]@{ Name = $Matches[1]; Pinned = $Matches[3] -eq 'true'; X = [int]$Matches[4]; Y = [int]$Matches[5]; To = $(if ($l -match 'lands at ([^|]+?) \|') { $Matches[1] }) } } } }
 function Saved($key) { (Get-Content "$dir\config.toml" | Where-Object { $_ -match "^$key\s*=" }) -replace '^[^=]*=\s*' -replace '\s*#.*' }

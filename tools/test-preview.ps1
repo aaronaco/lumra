@@ -46,14 +46,14 @@ Picture 'a2.jpg' 1200 800 ([Drawing.Imaging.ImageFormat]::Jpeg) 6
 Pages 'b.pdf' 5
 'this is not a picture' | Set-Content "$files\broken.png"
 'neither is this' | Set-Content "$files\broken.pdf"
-function Sums { (Get-ChildItem $files | Sort-Object Name | ForEach-Object { "$($_.Name) $((Get-FileHash $_).Hash) $($_.LastWriteTimeUtc.Ticks)" }) -join "`n" }
+function Sums { (Get-ChildItem $files | Sort-Object Name | ForEach-Object { "$($_.Name) $((Get-FileHash $_.FullName).Hash) $($_.LastWriteTimeUtc.Ticks)" }) -join "`n" }
 $sums = Sums
 
 function Win($name) { [GD.W]::FindWindow('MacShellWindow', $name) }
 function Until($what, $ms = 4000) { $t = [Diagnostics.Stopwatch]::StartNew(); while ($t.ElapsedMilliseconds -lt $ms) { if (& $what) { return $true }; Start-Sleep -Milliseconds 25 }; $false }
 function Told($cmd, $file) { Remove-Item "$dir\$file" -ErrorAction SilentlyContinue; & $exe $cmd; [void](Until { Test-Path "$dir\$file" } 1000); Start-Sleep -Milliseconds 25; @(Get-Content "$dir\$file" -ErrorAction SilentlyContinue) }
 function List { Told 'preview-list' 'preview.txt' } # of the window in front
-function Says($what, $ms = 4000) { Until { (List) -match $what } $ms }
+function Says($words, $ms = 4000) { Until { (List) -match $words } $ms }
 function Fact($key) { if ((List) -join ' ' -match "\b$key=(\S+)") { $Matches[1] } }
 function Place($what) { $l = @((List) -match "^$([regex]::Escape($what)) \| ")[0]; if (-not $l) { throw "$what is not in the window" }; , [int[]](($l -split ' \| ')[1].Split(' ')) }
 function Middle($what) { $r = Place $what; , @([int](($r[0] + $r[2]) / 2), [int](($r[1] + $r[3]) / 2)) }
