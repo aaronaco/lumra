@@ -43,6 +43,7 @@ mod sys;
 mod taskbar;
 mod trace;
 mod walls;
+mod widgets;
 mod win;
 
 use app::{App, app};
@@ -131,6 +132,7 @@ fn fullscreen(on: bool) {
     if let Some(i) = app().island.get() {
         i.cover(on);
     }
+    widgets::cover(on);
 }
 
 /// What Windows sends with that question. Its own description names 32-bit numbers, but what arrives are 16-bit ones.
@@ -179,6 +181,7 @@ fn relayout() {
     if let Some(d) = app().dock.get() {
         let _ = d.layout();
     }
+    widgets::layout();
 }
 
 /// Reads the settings file again and rebuilds everything that depends on it.
@@ -219,6 +222,7 @@ impl win::Win for Main {
                 if let Some(d) = a.dock.get() {
                     d.look_at_bin();
                 }
+                widgets::tick();
                 if let Some(c) = a.control.get() {
                     c.refresh();
                 }
@@ -270,6 +274,7 @@ impl win::Win for Main {
                         taskbar::keep_hidden();
                     }
                 }
+                widgets::settle();
             }
             CATALOG => {
                 let c = unsafe { Box::from_raw(l.0 as *mut apps::Catalog) };
@@ -388,6 +393,8 @@ impl win::Win for Main {
                 25 => { let _ = std::fs::write(cfg::dir().join("genie.txt"), a.genie.get().map_or(String::new(), |g| g.describe())); }
                 15 => { let _ = bar::ask(l.0 == 0); }
                 16 => { let _ = std::fs::write(cfg::dir().join("ask.txt"), a.ask.get().map_or("open=false\n".into(), |q| q.describe())); }
+                60 => widgets::edit(),
+                61 => { let _ = std::fs::write(cfg::dir().join("widgets.txt"), widgets::describe()); }
                 8 => if let Some(s) = a.search.get() { let _ = std::fs::write(cfg::dir().join("search.txt"), s.describe()); },
                 _ => {}
             },
@@ -403,6 +410,7 @@ impl win::Win for Main {
                 if matches!(w.0 & 0x7fff, 4) {
                     a.note_active(HWND(l.0 as *mut _));
                 }
+                widgets::front();
                 unsafe { SetTimer(Some(h), SETTLE, 120, None) };
             }
             _ if m == self.explorer => relayout(), // Explorer restarted
@@ -499,6 +507,7 @@ fn run() -> Result<i32> {
         if let Some(b) = a.bar.get() {
             appbar::release(b.hwnd);
         }
+        widgets::close();
         if let Some(d) = a.dock.get() {
             appbar::release(d.hwnd);
         }
@@ -591,6 +600,8 @@ fn main() -> Result<()> {
                 "banner-list" => 36,
                 "island-list" => 22,
                 "island-power" => 23,
+                "widgets" => 60, // opens Edit Widgets
+                "widgets-list" => 61,
                 "timer" => 24, // with a number of seconds, 0 stops it
                 "settings-list" | "activity-list" => 0, // these go to the window itself, see below
                 _ => return Ok(()),

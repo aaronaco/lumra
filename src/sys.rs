@@ -270,8 +270,12 @@ pub fn toggle_mute() {
 
 /// The time now, in the way Windows writes a format, for example "h:mm tt".
 pub fn time(format: &str) -> String {
+    time_at(None, format)
+}
+/// The same for another time.
+pub fn time_at(t: Option<&SYSTEMTIME>, format: &str) -> String {
     let mut b = [0u16; 80];
-    let n = unsafe { GetTimeFormatEx(PCWSTR::null(), TIME_FORMAT_FLAGS(0), None, PCWSTR(wide(format).as_ptr()), Some(&mut b)) };
+    let n = unsafe { GetTimeFormatEx(PCWSTR::null(), TIME_FORMAT_FLAGS(0), t.map(|t| t as *const _), PCWSTR(wide(format).as_ptr()), Some(&mut b)) };
     String::from_utf16_lossy(&b[..(n.max(1) - 1) as usize])
 }
 

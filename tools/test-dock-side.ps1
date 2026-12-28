@@ -16,10 +16,11 @@ Add-Type -Namespace DS -Name W -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
 [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, out R r, uint d);
 [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
+[DllImport("user32.dll")] public static extern uint GetDpiForSystem();
 public struct R { public int L, T, Rr, B; }
 "@
 Real-Pixels
-$script:bad = 0; $clock = [Diagnostics.Stopwatch]::StartNew(); $sw = [DS.W]::GetSystemMetrics(0); $sh = [DS.W]::GetSystemMetrics(1); $k = 1.25
+$script:bad = 0; $clock = [Diagnostics.Stopwatch]::StartNew(); $sw = [DS.W]::GetSystemMetrics(0); $sh = [DS.W]::GetSystemMetrics(1); $k = [DS.W]::GetDpiForSystem() / 96
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
 function Win($n) { [DS.W]::FindWindow('MacShellWindow', "mac-shell $n") }
 function Desk { $p = [uint32]0; [void][DS.W]::GetWindowThreadProcessId((Win main), [ref]$p); $p }

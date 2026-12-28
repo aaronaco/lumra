@@ -419,6 +419,7 @@ fn logo_items() -> Vec<Item> {
         Item::new("App Store...", || apps::open("ms-windows-store:")),
         Item::new(crate::dock::hiding_label(), crate::dock::toggle_hiding),
         Item::new("Desktop Settings...", || crate::settings::open(0)),
+        Item::new("Edit Widgets...", crate::widgets::edit),
         Item::line(),
         Item::new("Activity Monitor...", || crate::own::ACTIVITY.open(0)),
         Item::new("Task Manager", || apps::run("taskmgr.exe", "")),

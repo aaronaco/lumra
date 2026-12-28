@@ -1,9 +1,14 @@
-//! Calendar sums, and dates in the user's own language.
-use crate::win::wide;
+//! Calendar sums, dates in the user's own language, and how the days of a month are drawn.
+use crate::{app::App, gfx::*, win::wide};
 use windows::{
-    Win32::{Foundation::SYSTEMTIME, Globalization::*},
+    Win32::{
+        Foundation::SYSTEMTIME,
+        Globalization::*,
+        Graphics::Direct2D::{D2D1_ELLIPSE, ID2D1RenderTarget},
+    },
     core::*,
 };
+use windows_numerics::Vector2;
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Month {
@@ -37,6 +42,11 @@ impl Month {
     pub fn page(self, first: i32) -> Vec<(i32, bool)> {
         let (before, own, last) = ((self.starts() - first).rem_euclid(7), self.days(), self.add(-1).days());
         (0..42).map(|i| i - before + 1).map(|d| if d < 1 { (last + d, false) } else if d > own { (d - own, false) } else { (d, true) }).collect()
+    }
+
+    /// In how many weeks its days lie.
+    pub fn weeks(self, first: i32) -> i32 {
+        ((self.starts() - first).rem_euclid(7) + self.days() + 6) / 7
     }
 
     /// For example "December 2026".
@@ -78,6 +88,41 @@ pub fn ago(seconds: i64) -> String {
     }
 }
 
+/// Where the days of a month are drawn, before scaling.
+pub struct Sheet {
+    pub left: f32,
+    pub column: f32,
+    pub names: (f32, f32, f32), // top, bottom and font size of the names of the days
+    pub top: f32,
+    pub row: f32,
+    pub font: f32,
+    pub dot: f32,     // radius of the circle around today
+    pub others: bool, // also the days before and after the month
+}
+
+/// The days of a month below their names, `today` in a red circle.
+pub fn draw(g: &Gfx, rt: &ID2D1RenderTarget, s: f32, light: bool, m: Month, today: Option<i32>, p: &Sheet) -> Result<()> {
+    let tone = |a: f32| brush(rt, App::ink_on(light, a));
+    let (ink, soft, faint) = (tone(1.0)?, tone(0.62)?, tone(0.32)?);
+    let (red, white) = (brush(rt, rgba(1.0, 0.27, 0.23, 1.0))?, brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?);
+    let (name, day, bold) = (g.font(p.names.2 * s, 400)?, g.font(p.font * s, 400)?, g.font(p.font * s, 650)?);
+    let cell = |i: usize, t: f32, b: f32| rect((p.left + p.column * i as f32) * s, t * s, (p.left + p.column * (i + 1) as f32) * s, b * s);
+    let (first, names) = (first_day(), day_names());
+    for i in 0..7 {
+        text(rt, &name, &names[(first as usize + i) % 7], cell(i, p.names.0, p.names.1), &soft, Align::Center);
+    }
+    for (i, (d, own)) in m.page(first).into_iter().enumerate().filter(|(_, d)| d.1 || p.others) {
+        let y = p.top + p.row * (i / 7) as f32;
+        let (r, now) = (cell(i % 7, y, y + p.row), own && today == Some(d));
+        if now {
+            let e = D2D1_ELLIPSE { point: Vector2 { X: (r.left + r.right) / 2.0, Y: (r.top + r.bottom) / 2.0 }, radiusX: p.dot * s, radiusY: p.dot * s };
+            unsafe { rt.FillEllipse(&e, &red) };
+        }
+        text(rt, if now { &bold } else { &day }, &d.to_string(), r, if now { &white } else if own { &ink } else { &faint }, Align::Center);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,6 +153,7 @@ mod tests {
                 let at = p.iter().position(|d| *d == (1, true)).unwrap() as i32;
                 assert!(at < 7);
                 assert_eq!((first + at) % 7, m.starts());
+                assert_eq!(p.iter().rposition(|d| d.1).unwrap() as i32 / 7 + 1, m.weeks(first));
             }
         }
     }

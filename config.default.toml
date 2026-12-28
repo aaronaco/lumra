@@ -41,6 +41,10 @@ autohide = false        # true = slide away when not used, back when the mouse r
 autohide_delay = 100    # how long the mouse rests there first, in milliseconds
 hide_windows_taskbar = true
 
+[widgets]
+cards = ""              # the widgets on the desktop: name, size, column from the right, row. Edit Widgets... in the first menu of the bar changes them
+seconds = false         # second hand on the clock. It moves every second, so it costs a little more than all the others together
+
 [switcher]
 enabled = true          # Alt+Tab as on a Mac, one icon per app. false gives Windows' own Alt+Tab back
 fullscreen = false      # true = also in full-screen apps and games. Anti-cheat programs may not like the keyboard hook it needs

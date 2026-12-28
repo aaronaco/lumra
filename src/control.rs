@@ -375,6 +375,7 @@ impl Control {
                 if let Some(d) = a.dock.get() {
                     d.retint();
                 }
+                crate::widgets::tint();
             }
             _ => return,
         }

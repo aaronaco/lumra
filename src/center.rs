@@ -381,7 +381,6 @@ impl Center {
             let kit = Kit::new(rt, &a.gfx, s, light, a.corner())?;
             let Kit { name, small, time, ink, soft, warm, .. } = &kit;
             let red = brush(rt, rgba(1.0, 0.27, 0.23, 1.0))?;
-            let white = brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?;
             let hot = |x: Act| self.hover.get() == Some(x);
             let icon = |k: f32| a.gfx.icon_font(k * s);
             for c in &*cards {
@@ -442,24 +441,7 @@ impl Center {
                             rt.FillEllipse(&e, &brush(rt, a.ink(if hot(act) { 0.17 } else { 0.08 }))?);
                             text(rt, &icon(10.0)?, g, big(x - 12.0, 14.0, x + 12.0, 38.0), &ink, Align::Center);
                         }
-                        let first = dates::first_day();
-                        let col = (w - 20.0) / 7.0;
-                        let names = dates::day_names();
-                        for i in 0..7 {
-                            let x = 10.0 + col * i as f32;
-                            text(rt, &time, &names[(first as usize + i) % 7], big(x, 54.0, x + col, 72.0), &soft, Align::Center);
-                        }
-                        let (day, bold) = (a.gfx.font(12.5 * s, 400)?, a.gfx.font(12.5 * s, 650)?);
-                        let faint = brush(rt, a.ink(0.32))?;
-                        for (i, (d, own)) in m.page(first).into_iter().enumerate() {
-                            let (x, y) = (10.0 + col * (i % 7) as f32, 75.0 + ROW * (i / 7) as f32);
-                            let now = today && own && d == t.wDay as i32;
-                            if now {
-                                let e = D2D1_ELLIPSE { point: Vector2 { X: (x + col / 2.0) * s, Y: (y + ROW / 2.0) * s }, radiusX: 12.5 * s, radiusY: 12.5 * s };
-                                rt.FillEllipse(&e, &red);
-                            }
-                            text(rt, if now { &bold } else { &day }, &d.to_string(), big(x, y, x + col, y + ROW), if now { &white } else if own { &ink } else { &faint }, Align::Center);
-                        }
+                        dates::draw(&a.gfx, rt, s, light, m, today.then_some(t.wDay as i32), &dates::Sheet { left: 10.0, column: (w - 20.0) / 7.0, names: (54.0, 72.0, 11.5), top: 75.0, row: ROW, font: 12.5, dot: 12.5, others: true })?;
                     }
                     What::Foot => {
                         for (l, act, t) in [(0.0, Act::Settings, "Notification Settings..."), (w / 2.0, Act::Windows, "Windows' Own Panel...")] {
