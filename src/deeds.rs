@@ -467,6 +467,11 @@ pub fn only_told(what: &str) -> bool {
     test
 }
 
+/// Files as they are now, for those that come from the clipboard or another program. One that is not there stops everything.
+pub fn things(paths: Vec<PathBuf>) -> Vec<Thing> {
+    paths.into_iter().map(|p| Thing::at(p.clone()).unwrap_or(Thing { path: p, dir: false, born: 0 })).collect()
+}
+
 fn run(plan: &Plan, owner: HWND) -> Done {
     let acts = match plan.acts(&look, &known()) {
         Ok(a) => a,
@@ -482,12 +487,12 @@ fn run(plan: &Plan, owner: HWND) -> Done {
 }
 
 /// Does it beside the window, and posts a Done.
-pub fn start(owner: HWND, msg: u32, plan: Plan, cut: bool) {
+pub fn start(owner: HWND, msg: u32, plan: impl FnOnce() -> Plan + Send + 'static, cut: bool) {
     let to = owner.0 as isize;
     std::thread::spawn(move || unsafe {
         let _ = OleInitialize(None);
         let owner = HWND(to as *mut _);
-        let d = run(&plan, owner);
+        let d = run(&plan(), owner);
         let cut = cut && !d.made.is_empty();
         let d = Box::into_raw(Box::new(Done { cut, ..d }));
         if PostMessageW(Some(owner), msg, WPARAM(0), LPARAM(d as isize)).is_err() {
@@ -511,6 +516,23 @@ pub fn open(paths: Vec<PathBuf>) {
         }
         OleUninitialize();
     });
+}
+
+/// Windows' own window with everything about a file.
+pub fn properties(owner: HWND, p: &Path) {
+    if only_told(&format!("Properties {p:?}")) {
+        return;
+    }
+    let file = HSTRING::from(p);
+    let mut i = SHELLEXECUTEINFOW { cbSize: size_of::<SHELLEXECUTEINFOW>() as u32, fMask: SEE_MASK_INVOKEIDLIST, hwnd: owner, lpVerb: w!("properties"), lpFile: PCWSTR(file.as_ptr()), nShow: SW_SHOWNORMAL.0, ..Default::default() };
+    let _ = unsafe { ShellExecuteExW(&mut i) };
+}
+
+/// Shows a file in File Explorer.
+pub fn reveal(p: &Path) {
+    if !only_told(&format!("Show {p:?}")) {
+        crate::apps::run("explorer.exe", &format!("/select,\"{}\"", p.display()));
+    }
 }
 
 /// Files on their way from one window to another.

@@ -2,8 +2,8 @@
 use crate::{
     app::app,
     apps, cfg,
-    deeds,
-    field::Did,
+    deeds::{self, Clip, Done, Plan, Thing, Undo, What},
+    field::{Did, Field},
     files::*,
     folder::*,
     icons,
@@ -33,19 +33,30 @@ const CHANGED: u32 = WM_APP + 22; // something happened in the folder
 const IMAGE: u32 = WM_APP + 23;
 const DRIVES: u32 = WM_APP + 24;
 const TICK: u32 = WM_APP + 25; // the folder is scrolling
+const DONE: u32 = WM_APP + 26; // what was asked for was done, or not
 // timers
 const NOTE: usize = 1;
 const AGAIN: usize = 2;
 const SEARCH: usize = 3;
 const BAND: usize = 4;
+const DRAW: usize = 5;
+const STICKS: usize = 6;
 
 /// What the mouse holds down.
 #[derive(Clone, Default)]
 struct Press {
     at: (f32, f32),
-    item: Option<usize>, // it was chosen already, so only the end of a click makes it the only one
+    item: Option<OsString>, // it was chosen already, so only the end of a click makes it the only one
     band: bool,
     thumb: Option<f32>, // where the folder was scrolled to
+}
+
+/// What happens when the folder has been read.
+#[derive(Default)]
+struct Then {
+    choose: Vec<OsString>,
+    scroll: Option<f32>,
+    rename: bool, // a new folder wants a name
 }
 
 struct Finder {
@@ -55,8 +66,12 @@ struct Finder {
     reader: Reader,
     watch: RefCell<Option<Watch>>,
     history: RefCell<History>,
-    /// What to choose and how far to scroll when the folder has been read.
-    then: RefCell<Option<(Vec<OsString>, Option<f32>)>>,
+    then: RefCell<Option<Then>>,
+    undo: RefCell<Vec<Undo>>,
+    work: Cell<u32>,    // how much Windows is still doing for us
+    closing: Cell<bool>, // the window is closed as soon as that is done
+    clip: Cell<u32>,    // the number of the clipboard since we cut something
+    due: Cell<bool>,    // new pictures will be drawn soon
     asked: Cell<bool>,     // the reader is at work
     stale: Cell<bool>,     // something happened since it began, or while nobody could see it
     read: Cell<Instant>,
@@ -80,16 +95,16 @@ impl Past {
     fn read(t: &str) -> Self {
         let c = cfg::Cfg::parse(t);
         let of = |k: &str| c.s(k, "").to_lowercase();
-        let by = [By::Name, By::Date, By::Size, By::Kind].into_iter().find(|b| format!("{b:?}").to_lowercase() == of("sort")).unwrap_or_default();
+        let by = [By::Name, By::Date, By::Size, By::Kind].into_iter().find(|b| format!("{b:?}").to_lowercase() == of("window.sort")).unwrap_or_default();
         Self {
-            mode: if of("view") == "list" { Mode::List } else { Mode::Icons },
-            sort: Sort { by, down: c.b("down", false) },
-            hidden: c.b("hidden", false),
-            size: (c.n("width", W, LEAST.0, 4000.0), c.n("height", H, LEAST.1, 3000.0)),
+            mode: if of("window.view") == "list" { Mode::List } else { Mode::Icons },
+            sort: Sort { by, down: c.b("window.down", false) },
+            hidden: c.b("window.hidden", false),
+            size: (c.n("window.width", W, LEAST.0, 4000.0), c.n("window.height", H, LEAST.1, 3000.0)),
         }
     }
     fn write(&self) -> String {
-        format!("view = \"{:?}\"\nsort = \"{:?}\"\ndown = {}\nhidden = {}\nwidth = {:.0}\nheight = {:.0}\n", self.mode, self.sort.by, self.sort.down, self.hidden, self.size.0, self.size.1)
+        format!("[window]\nview = \"{:?}\"\nsort = \"{:?}\"\ndown = {}\nhidden = {}\nwidth = {:.0}\nheight = {:.0}\n", self.mode, self.sort.by, self.sort.down, self.hidden, self.size.0, self.size.1)
     }
 }
 
@@ -140,9 +155,11 @@ impl Inside for Finder {
     fn front(&self) {
         let _ = self.render();
         // A stick is not watched, and a folder may have changed while the window was minimised.
-        if self.stale.get() || self.watch.borrow().is_none() && self.read.get().elapsed() > Duration::from_secs(2) {
+        let folder = self.view.borrow().find.is_empty();
+        if self.stale.get() || folder && self.watch.borrow().is_none() && self.read.get().elapsed() > Duration::from_secs(2) {
             self.again();
         }
+        self.look_at_clip();
         if self.looked.get().is_none_or(|t| t.elapsed() > Duration::from_secs(20)) {
             self.look_at_drives();
         }
@@ -225,13 +242,13 @@ impl Finder {
             (v.finding, v.edit, v.band, v.free) = (false, None, None, None);
             v.place = Some(to.clone());
             v.can = (self.history.borrow().can(false), self.history.borrow().can(true));
-            let _ = unsafe { SetWindowTextW(self.hwnd(), &HSTRING::from(to.name())) };
         }
+        let _ = unsafe { SetWindowTextW(self.hwnd(), &HSTRING::from(to.name())) };
         self.pace.set(false);
         self.goal.set(0.0);
         *self.press.borrow_mut() = None;
         *self.watch.borrow_mut() = None;
-        *self.then.borrow_mut() = Some((choose, scroll));
+        *self.then.borrow_mut() = Some(Then { choose, scroll, rename: false });
         self.read(false);
         self.free();
         let _ = self.render();
@@ -275,10 +292,7 @@ impl Finder {
                     v.edit = None;
                 }
             }
-            // The bar belongs to the old places, and so does what the mouse is on.
-            v.hover = None;
             v.hold();
-            self.mouse.set(-1);
         }
         if l.done {
             self.asked.set(false);
@@ -295,18 +309,29 @@ impl Finder {
     }
 
     fn choose_then(&self) {
-        let Some((names, scroll)) = self.then.borrow_mut().take() else { return };
+        let Some(t) = self.then.borrow_mut().take() else { return };
         let mut v = self.view.borrow_mut();
-        let here: Vec<OsString> = names.into_iter().filter(|n| v.items.iter().any(|i| i.rel == *n)).collect();
+        let all: std::collections::HashSet<&OsString> = v.items.iter().map(|i| &i.rel).collect();
+        let here: Vec<OsString> = t.choose.into_iter().filter(|n| all.contains(n)).collect();
+        if t.rename && here.len() == 1 && v.edit.is_none() {
+            v.edit = Some(Edit { field: Field::name(&here[0].to_string_lossy(), true), rel: here[0].clone() });
+        }
         if !here.is_empty() {
             v.chosen.only(here);
         }
-        if let Some(s) = scroll {
+        if let Some(s) = t.scroll {
             v.scroll = s.clamp(0.0, v.end());
         } else if let Some(i) = v.chosen.at(&v.items) {
             v.scroll = v.reach(i);
         }
         self.goal.set(v.scroll);
+    }
+
+    /// Draws new pictures of files, several at once when they come fast.
+    fn soon(&self) {
+        if !self.due.replace(true) {
+            self.timer(DRAW, 30);
+        }
     }
 
     /// Looks at the drives beside the window. One in the network can take long.
@@ -446,6 +471,227 @@ impl Finder {
         }
     }
 
+    /// What is chosen, as it was when it was read. The plan compares it with what is there when it is carried out.
+    fn picked(&self) -> Vec<Thing> {
+        let v = self.view.borrow();
+        let Some(dir) = v.dir() else { return vec![] };
+        v.chosen.of(&v.items).map(|i| Thing { path: dir.join(&i.rel), dir: i.dir, born: i.born }).collect()
+    }
+
+    fn dir(&self) -> Option<PathBuf> {
+        self.view.borrow().dir().map(Into::into)
+    }
+
+    /// Everything that changes files begins here.
+    fn act(&self, plan: impl FnOnce() -> Plan + Send + 'static, cut: bool) {
+        self.work.set(self.work.get() + 1);
+        deeds::start(self.hwnd(), DONE, plan, cut);
+    }
+
+    fn act_on_picked(&self, what: What) {
+        let things = self.picked();
+        if !things.is_empty() {
+            self.act(move || Plan { what, things }, false);
+        }
+    }
+
+    fn done(&self, d: Done) {
+        self.work.set(self.work.get().saturating_sub(1));
+        if self.closing.get() {
+            if self.work.get() == 0 {
+                unsafe { PostQuitMessage(0) };
+            }
+            return;
+        }
+        if d.cut && deeds::clip_number() == self.clip.get() {
+            deeds::drop_clip(self.hwnd());
+        }
+        self.look_at_clip();
+        if let Some(u) = d.undo {
+            let mut all = self.undo.borrow_mut();
+            all.push(u);
+            if all.len() > 10 {
+                all.remove(0);
+            }
+        }
+        if let Some(dir) = self.dir() {
+            let here = d.made.iter().filter(|p| p.parent().is_some_and(|p| same(p, &dir))).filter_map(|p| p.file_name()).map(Into::into).collect();
+            *self.then.borrow_mut() = Some(Then { choose: here, scroll: Some(self.view.borrow().scroll).filter(|_| d.made.is_empty()), rename: d.folder });
+            self.read(true);
+        }
+        self.look_at_drives();
+        if let Some(t) = d.trouble {
+            self.say(&t);
+        }
+    }
+
+    fn new_folder(&self) {
+        if let Some(d) = self.dir() {
+            self.act(move || Plan { what: What::Folder(d), things: vec![] }, false);
+        }
+    }
+
+    fn copy(&self, cut: bool) {
+        let paths: Vec<PathBuf> = self.picked().into_iter().map(|t| t.path).collect();
+        if paths.is_empty() {
+            return;
+        }
+        self.view.borrow_mut().cut = if cut { paths.iter().cloned().collect() } else { Default::default() };
+        self.clip.set(deeds::put(self.hwnd(), &Clip { paths, cut }));
+        let _ = self.render();
+    }
+
+    fn paste(&self) {
+        self.look_at_clip();
+        let (Some(dir), Some(c)) = (self.dir(), deeds::take(self.hwnd())) else { return };
+        self.clip.set(deeds::clip_number());
+        let what = if c.cut { What::Move(dir) } else { What::Copy(dir) };
+        self.act(move || Plan { what, things: deeds::things(c.paths) }, c.cut);
+    }
+
+    /// Something else is on the clipboard, so what was cut here stays where it is.
+    fn look_at_clip(&self) {
+        let cut = !self.view.borrow().cut.is_empty();
+        if cut && deeds::clip_number() != self.clip.get() {
+            self.view.borrow_mut().cut.clear();
+            let _ = self.render();
+        }
+    }
+
+    fn take_back(&self) {
+        let last = self.undo.borrow_mut().pop();
+        match last {
+            Some(u) => self.act(move || u.plan, false),
+            None => self.say("There is nothing to undo."),
+        }
+    }
+
+    /// Writes the name of the one that is chosen anew.
+    fn rename(&self) {
+        {
+            let mut v = self.view.borrow_mut();
+            let one = v.chosen.of(&v.items).next().filter(|_| v.chosen.len() == 1).map(|i| (i.rel.clone(), i.name(), i.dir));
+            let (Some((rel, name, dir)), Some(_)) = (one, v.dir()) else { return };
+            v.edit = Some(Edit { field: Field::name(&name, dir), rel });
+            v.finding = false;
+        }
+        let at = self.view.borrow().chosen.at(&self.view.borrow().items);
+        match at {
+            Some(i) => self.see(i),
+            None => drop(self.render()),
+        }
+    }
+
+    /// Ends the writing of a name. A name that Windows does not take can be corrected, unless one went on to something else.
+    fn renamed(&self, stay: bool) {
+        let Some(e) = self.view.borrow().edit.clone() else { return };
+        let (old, new) = (Path::new(&e.rel).file_name().unwrap_or_default().to_os_string(), e.field.text());
+        let good = deeds::good_name(&new);
+        if let (Err(t), true) = (&good, stay) {
+            return self.say(t);
+        }
+        let thing = {
+            let mut v = self.view.borrow_mut();
+            v.edit = None;
+            v.items.iter().find(|i| i.rel == e.rel).zip(v.dir()).map(|(i, d)| Thing { path: d.join(&i.rel), dir: i.dir, born: i.born })
+        };
+        match (good, thing) {
+            (Ok(n), Some(t)) if n != old => self.act(move || Plan { what: What::Rename(n), things: vec![t] }, false),
+            (Err(t), _) => self.say(t),
+            _ => {}
+        }
+        let _ = self.render();
+    }
+
+    /// Puts a folder into the sidebar, or takes it out again.
+    fn favourite(&self, p: &Path, on: bool) {
+        let mut all = added();
+        all.retain(|a| !same(a, p));
+        if on && !self.view.borrow().usual.iter().any(|u| same(&u.2, p)) {
+            all.push(p.into());
+        }
+        let _ = std::fs::write(added_file(), all.iter().map(|p| format!("{}\n", p.display())).collect::<String>());
+        let drives: Vec<Drive> = self.view.borrow().side.iter().filter_map(|l| Some(Drive { root: l.to.as_ref().filter(|_| l.free.is_some())?.dir()?.into(), name: l.name.clone(), free: l.free })).collect();
+        self.sidebar(&drives);
+        let _ = self.render();
+    }
+
+    /// The menu of the right button.
+    fn menu(self: &Rc<Self>, z: Option<Zone>, at: At) {
+        // The folder can change while the menu is open, and with it what is chosen. Then nothing is done.
+        let was = Rc::new(self.picked());
+        let e = |label: &str, key: &str, f: fn(&Rc<Self>)| {
+            let (me, was) = (self.clone(), was.clone());
+            Entry::new(label, move || if me.picked() == *was { f(&me) } else { me.say("What you chose has changed, so nothing was done.") }).detail(key)
+        };
+        let v = self.view.borrow();
+        let mut m = vec![];
+        match z {
+            Some(Zone::Side(i)) => {
+                let Some(Line { to: Some(Place::Dir(p)), own, .. }) = v.side.get(i).cloned() else { return };
+                let (q, me) = (p.clone(), self.clone());
+                m.push(Entry::new("Open in New Window", move || window(Some(&q))));
+                if own {
+                    m.push(Entry::new("Remove from Sidebar", move || me.favourite(&p, false)));
+                }
+            }
+            Some(Zone::Item(_)) if v.dir().is_none() => m.push(e("Open", "Enter", |me| me.open())),
+            Some(Zone::Item(_)) => {
+                let one = v.chosen.of(&v.items).next().filter(|_| v.chosen.len() == 1);
+                m.push(e("Open", "Enter", |me| me.open()));
+                if one.is_some_and(|i| i.dir) {
+                    m.push(e("Open in New Window", "", |me| if let Some(t) = me.picked().first() { window(Some(&t.path)) }));
+                    m.push(e("Add to Sidebar", "", |me| if let Some(t) = me.picked().first() { me.favourite(&t.path, true) }));
+                }
+                m.push(Entry::line());
+                m.push(e("Move to Trash", "Del", |me| me.act_on_picked(What::Bin)));
+                m.push(Entry::line());
+                if one.is_some() {
+                    m.push(e("Rename", "F2", |me| me.rename()));
+                }
+                m.push(e("Duplicate", "Ctrl+D", |me| me.duplicate()));
+                m.push(e("Cut", "Ctrl+X", |me| me.copy(true)));
+                m.push(e("Copy", "Ctrl+C", |me| me.copy(false)));
+                m.push(e("Copy as Path", "", |me| {
+                    let all: Vec<String> = me.picked().iter().map(|t| t.path.display().to_string()).collect();
+                    deeds::text_clip(me.hwnd(), &all.join("\r\n"));
+                }));
+                m.push(Entry::line());
+                if one.is_some() {
+                    m.push(e("Show in File Explorer", "", |me| if let Some(t) = me.picked().first() { deeds::reveal(&t.path) }));
+                    m.push(e("Properties", "", |me| if let Some(t) = me.picked().first() { deeds::properties(me.hwnd(), &t.path) }));
+                }
+            }
+            Some(Zone::Blank) if v.dir().is_some() => {
+                m.push(e("New Folder", "Ctrl+Shift+N", |me| me.new_folder()));
+                if deeds::has_clip() {
+                    m.push(e("Paste", "Ctrl+V", |me| me.paste()));
+                }
+                if let Some(u) = self.undo.borrow().last() {
+                    m.push(e(&format!("Undo {}", u.name), "Ctrl+Z", |me| me.take_back()));
+                }
+                m.push(Entry::line());
+                m.push(e("Show Hidden Files", "Ctrl+H", |me| me.toggle_hidden()).check(v.hidden));
+                m.push(Entry::line());
+                m.push(e("Open in File Explorer", "", |me| if let Some(d) = me.dir() { deeds::open(vec![d]) }));
+                m.push(e("Properties", "", |me| if let Some(d) = me.dir() { deeds::properties(me.hwnd(), &d) }));
+            }
+            _ => return,
+        }
+        drop(v);
+        let _ = app().menu().show(at, m);
+    }
+
+    fn duplicate(&self) {
+        if let Some(d) = self.dir() {
+            // Something that was found lies in a folder of its own, and its copy belongs there.
+            let mut all = self.picked();
+            let to = all.first().and_then(|t| t.path.parent()).map_or(d, Into::into);
+            all.retain(|t| t.path.parent().is_some_and(|p| same(p, &to)));
+            self.act(move || Plan { what: What::Copy(to), things: all }, false);
+        }
+    }
+
     /// Where on the screen the lower left corner of a button is.
     fn below(&self, z: Zone) -> At {
         let (s, p) = (app().scale, self.frame.corner());
@@ -568,6 +814,9 @@ impl Finder {
 
     fn key(self: &Rc<Self>, k: VIRTUAL_KEY) -> bool {
         let (ctrl, shift, alt) = (down(VK_CONTROL), down(VK_SHIFT), down(VK_MENU));
+        if self.view.borrow().edit.is_some() {
+            return !alt && self.key_in_name(k, ctrl, shift);
+        }
         if self.view.borrow().finding && self.key_in_search(k, ctrl, shift) {
             return true;
         }
@@ -603,9 +852,24 @@ impl Finder {
             }
             VK_F5 => self.read(true),
             VK_A if ctrl => {
-                let v = &mut *self.view.borrow_mut();
-                v.chosen.all(&v.items);
-                unsafe { let _ = PostMessageW(Some(self.hwnd()), TICK, WPARAM(0), LPARAM(0)); }
+                {
+                    let v = &mut *self.view.borrow_mut();
+                    v.chosen.all(&v.items);
+                }
+                let _ = self.render();
+            }
+            VK_F2 => self.rename(),
+            VK_DELETE if !shift => self.act_on_picked(What::Bin),
+            VK_DELETE => self.say("Nothing is deleted for good here. Without Shift it goes to the Recycle Bin."),
+            VK_N if ctrl && shift => self.new_folder(),
+            VK_C if ctrl => self.copy(false),
+            VK_X if ctrl => self.copy(true),
+            VK_V if ctrl => self.paste(),
+            VK_D if ctrl => self.duplicate(),
+            VK_Z if ctrl => self.take_back(),
+            VK_APPS => {
+                let (z, at) = self.menu_place();
+                self.menu(Some(z), at);
             }
             VK_F if ctrl => self.search(true),
             VK_H if ctrl => self.toggle_hidden(),
@@ -615,6 +879,38 @@ impl Finder {
             VK_2 if ctrl => self.set_mode(Mode::List),
             _ => return false,
         }
+        true
+    }
+
+    /// Where the menu opens when it is asked for with a key: at what is chosen.
+    fn menu_place(&self) -> (Zone, At) {
+        let v = self.view.borrow();
+        let z = v.chosen.at(&v.items).filter(|_| v.chosen.len() > 0).map_or(Zone::Blank, Zone::Item);
+        let (s, p, r) = (app().scale, self.frame.corner(), v.place_of(z).unwrap_or_default());
+        (z, At::Below(p.0 + ((r.left + 60.0) * s) as i32, p.1 + ((r.top + 30.0).max(60.0) * s) as i32))
+    }
+
+    /// While a name is written, no key does anything to files.
+    fn key_in_name(&self, k: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
+        match k {
+            VK_ESCAPE => self.view.borrow_mut().edit = None,
+            VK_RETURN | VK_TAB => return { self.renamed(true); true },
+            _ => {
+                let mut v = self.view.borrow_mut();
+                let Some(e) = &mut v.edit else { return true };
+                match k {
+                    VK_C | VK_X if ctrl => {
+                        deeds::text_clip(self.hwnd(), &e.field.cut_out());
+                        if k == VK_X {
+                            e.field.put("");
+                        }
+                    }
+                    VK_V if ctrl => e.field.put(&deeds::clip_text(self.hwnd()).unwrap_or_default()),
+                    _ => drop(e.field.key(k, ctrl, shift)),
+                }
+            }
+        }
+        let _ = self.render();
         true
     }
 
@@ -646,8 +942,12 @@ impl Finder {
     }
 
     fn char(&self, unit: u16) {
-        let finding = self.view.borrow().finding;
-        if finding {
+        let (finding, naming) = (self.view.borrow().finding, self.view.borrow().edit.is_some());
+        if naming {
+            if self.view.borrow_mut().edit.as_mut().is_some_and(|e| e.field.typed(unit)) {
+                let _ = self.render();
+            }
+        } else if finding {
             if self.view.borrow_mut().find.typed(unit) {
                 self.searched();
             }
@@ -657,8 +957,21 @@ impl Finder {
     }
 
     fn press(self: &Rc<Self>, x: f32, y: f32) {
-        let z = self.view.borrow().zone_at(x, y);
         let (ctrl, shift) = (down(VK_CONTROL), down(VK_SHIFT));
+        let name = edit_text(&app().gfx, &self.view.borrow()).filter(|r| x >= r.left - 4.0 && x < r.right + 4.0 && y >= r.top && y < r.bottom);
+        if let Some(r) = name {
+            {
+                let mut v = self.view.borrow_mut();
+                if let Some(e) = &mut v.edit {
+                    let to = spot(&app().gfx, 12.0, &e.field, r, x);
+                    e.field.go(to, shift);
+                }
+            }
+            let _ = self.render();
+            return;
+        }
+        self.renamed(false);
+        let z = self.view.borrow().zone_at(x, y);
         if self.view.borrow().finding && z != Some(Zone::Find) {
             self.view.borrow_mut().finding = false;
         }
@@ -670,7 +983,7 @@ impl Finder {
                 Some(Zone::Item(i)) => {
                     let blank = v.mode == Mode::List && !v.on_item(i, x, y);
                     if v.items.get(i).is_some_and(|it| v.chosen.has(it)) && !ctrl && !shift {
-                        p.item = Some(i);
+                        p.item = v.items.get(i).map(|i| i.rel.clone());
                     } else {
                         v.chosen.click(&v.items, i, ctrl, shift);
                     }
@@ -745,7 +1058,7 @@ impl Finder {
             let v = &mut *self.view.borrow_mut();
             let pressed = v.pressed.take();
             if v.band.take().is_none() {
-                if let Some(i) = p.item.filter(|_| pressed == v.zone_at(x, y)) {
+                if let Some(i) = p.item.filter(|_| pressed == v.zone_at(x, y)).and_then(|n| v.items.iter().position(|i| i.rel == n)) {
                     v.chosen.click(&v.items, i, false, false);
                 }
             }
@@ -830,12 +1143,13 @@ impl Win for Shell {
                 CHANGED => me.again(),
                 IMAGE => {
                     me.pics.image(l);
-                    let _ = me.render();
+                    me.soon();
                 }
                 icons::LOADED => {
                     me.pics.icon(l);
-                    let _ = me.render();
+                    me.soon();
                 }
+                DONE => me.done(*Box::from_raw(l.0 as *mut Done)),
                 DRIVES => {
                     me.sidebar(&Box::from_raw(l.0 as *mut Vec<Drive>));
                     let _ = me.render();
@@ -849,6 +1163,11 @@ impl Win for Shell {
                             let _ = me.render();
                         }
                         AGAIN => me.again(),
+                        STICKS => me.look_at_drives(),
+                        DRAW => {
+                            me.due.set(false);
+                            let _ = me.render();
+                        }
                         SEARCH => me.find_now(),
                         BAND => {
                             let (x, y) = at(LPARAM(me.mouse.get()));
@@ -894,6 +1213,28 @@ impl Win for Shell {
                     let (x, y) = at(l);
                     me.release(x, y);
                 }
+                WM_RBUTTONDOWN => {
+                    me.renamed(false);
+                    let (x, y) = at(l);
+                    {
+                        let v = &mut *me.view.borrow_mut();
+                        match v.zone_at(x, y) {
+                            Some(Zone::Item(i)) if !v.items.get(i).is_some_and(|it| v.chosen.has(it)) => v.chosen.click(&v.items, i, false, false),
+                            Some(Zone::Blank) => v.chosen.clear(),
+                            _ => {}
+                        }
+                    }
+                    let _ = me.render();
+                }
+                WM_RBUTTONUP => {
+                    let ((x, y), p) = (at(l), me.frame.corner());
+                    // The menu is for what is chosen, so the mouse must still be on it.
+                    let z = {
+                        let v = me.view.borrow();
+                        v.zone_at(x, y).filter(|z| !matches!(z, Zone::Item(i) if !v.chosen.has(&v.items[*i])))
+                    };
+                    me.menu(z, At::Below(p.0 + lo(l), p.1 + hi(l)));
+                }
                 WM_CAPTURECHANGED => {
                     if me.press.borrow_mut().take().is_some() {
                         let mut v = me.view.borrow_mut();
@@ -911,7 +1252,7 @@ impl Win for Shell {
                 WM_SYSKEYDOWN => return me.key(VIRTUAL_KEY(w.0 as u16)).then_some(LRESULT(0)),
                 WM_CHAR => me.char(w.0 as u16),
                 WM_DEVICECHANGE => {
-                    me.look_at_drives(); // a stick came or went
+                    me.timer(STICKS, 700); // a stick came or went, which Windows says several times
                     return None;
                 }
                 WM_SETTINGCHANGE | WM_THEMECHANGED => {
@@ -920,7 +1261,14 @@ impl Win for Shell {
                 }
                 WM_CLOSE => {
                     me.keep_look();
-                    PostQuitMessage(0);
+                    if me.work.get() == 0 {
+                        PostQuitMessage(0);
+                    } else {
+                        // Files are still being copied. The program stays without a window until that is done.
+                        me.closing.set(true);
+                        me.frame.glass.show(false);
+                        let _ = ShowWindow(h, SW_HIDE);
+                    }
                 }
                 crate::COMMAND if w.0 == 0 => drop(std::fs::write(cfg::dir().join("finder-list.txt"), me.describe())),
                 crate::COMMAND => {}
@@ -946,6 +1294,11 @@ pub fn run(what: Option<PathBuf>) -> Result<()> {
         watch: Default::default(),
         history: Default::default(),
         then: Default::default(),
+        undo: Default::default(),
+        work: Default::default(),
+        closing: Default::default(),
+        clip: Default::default(),
+        due: Default::default(),
         asked: Default::default(),
         stale: Default::default(),
         read: Cell::new(Instant::now()),
@@ -970,4 +1323,19 @@ pub fn run(what: Option<PathBuf>) -> Result<()> {
     attach(h, Rc::new(Shell(me.clone())));
     me.frame.run();
     std::process::exit(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_look_is_remembered() {
+        let p = Past { mode: Mode::List, sort: Sort { by: By::Size, down: true }, hidden: true, size: (900.0, 500.0) };
+        let q = Past::read(&p.write());
+        assert_eq!((q.mode, q.sort, q.hidden, q.size), (p.mode, p.sort, p.hidden, p.size));
+        let n = Past::read("");
+        assert_eq!((n.mode, n.sort, n.hidden, n.size), (Mode::Icons, Sort::default(), false, (W, H)));
+        assert_eq!(Past::read("[window]\nwidth = 3\nheight = \"x\"\nview = \"?\"").size, (LEAST.0, H));
+    }
 }
