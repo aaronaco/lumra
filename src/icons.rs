@@ -344,28 +344,62 @@ fn preview(rt: &ID2D1RenderTarget, shape: &ID2D1PathGeometry, s: f32) -> Result<
     Ok(())
 }
 
-/// A white folder on blue, half open, with two sheets in it.
+/// A friendly face in two blues that meet in a wave: white eyes and mouth on the dark side, dark ones on the light side.
+/// Our own drawing, only in the spirit of the one on a Mac.
 fn finder(rt: &ID2D1RenderTarget, shape: &ID2D1PathGeometry, s: f32, light: bool) -> Result<()> {
     let at = |x: f32, y: f32| Vector2 { X: x * s, Y: y * s };
-    let white = |a: f32| brush(rt, rgba(1.0, 1.0, 1.0, a));
-    let round = |l: f32, t: f32, r: f32, b: f32, k: f32| D2D1_ROUNDED_RECT { rect: rect(l * s, t * s, r * s, b * s), radiusX: k * s, radiusY: k * s };
     use signs::To::*;
+    let wave = [Curve([0.50, 0.17, 0.38, 0.33, 0.47, 0.50]), Curve([0.56, 0.67, 0.55, 0.83, 0.42, 1.0])];
     unsafe {
-        rt.FillGeometry(shape, &vertical(rt, s, [0.36, 0.76, 1.0], [0.04, 0.40, 0.93])?, None);
-        let back = signs::path(rt, (0.18, 0.72), &[Line(0.18, 0.30), Curve([0.18, 0.265, 0.205, 0.24, 0.24, 0.24]), Line(0.40, 0.24), Curve([0.44, 0.24, 0.45, 0.31, 0.49, 0.31]), Line(0.76, 0.31), Curve([0.795, 0.31, 0.82, 0.335, 0.82, 0.37]), Line(0.82, 0.72)], true, at)?;
-        rt.FillGeometry(&back, &white(0.62)?, None);
-        rt.FillRoundedRectangle(&round(0.27, 0.36, 0.73, 0.70, 0.03), &brush(rt, rgba(0.90, 0.95, 1.0, 1.0))?);
-        rt.FillRoundedRectangle(&round(0.24, 0.41, 0.76, 0.70, 0.03), &white(1.0)?);
-        // The front, with the light of the sheets coming through at its top.
-        let front = signs::path(rt, (0.14, 0.52), &[Curve([0.135, 0.485, 0.16, 0.46, 0.195, 0.46]), Line(0.805, 0.46), Curve([0.84, 0.46, 0.865, 0.485, 0.86, 0.52]), Line(0.825, 0.72), Curve([0.82, 0.755, 0.79, 0.78, 0.755, 0.78]), Line(0.245, 0.78), Curve([0.21, 0.78, 0.18, 0.755, 0.175, 0.72])], true, at)?;
-        let down = signs::path(rt, (0.14, 0.535), &[Line(0.86, 0.535), Line(0.825, 0.735), Curve([0.82, 0.77, 0.79, 0.795, 0.755, 0.795]), Line(0.245, 0.795), Curve([0.21, 0.795, 0.18, 0.77, 0.175, 0.735])], true, at)?;
-        rt.FillGeometry(&down, &brush(rt, rgba(0.0, 0.10, 0.35, 0.16))?, None);
-        let stop = |p: f32, c: [f32; 3]| D2D1_GRADIENT_STOP { position: p, color: rgba(c[0], c[1], c[2], 1.0) };
-        rt.FillGeometry(&front, &gradient(rt, &[stop(0.0, [1.0, 1.0, 1.0]), stop(1.0, [0.84, 0.92, 1.0])], (0.0, 0.46 * s), (0.0, 0.78 * s))?, None);
-        let lines = brush(rt, rgba(0.10, 0.47, 0.95, 1.0))?;
-        rt.FillRoundedRectangle(&round(0.36, 0.60, 0.64, 0.645, 0.0225), &lines);
+        let round = rt.GetFactory()?.CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, ..Default::default() }, None)?;
+        let mouth = signs::path(rt, (0.245, 0.62), &[Curve([0.36, 0.80, 0.64, 0.80, 0.755, 0.62])], false, at)?;
+        let face = |b: &ID2D1SolidColorBrush| {
+            for x in [0.315, 0.685] {
+                rt.FillEllipse(&D2D1_ELLIPSE { point: at(x, 0.385), radiusX: 0.052 * s, radiusY: 0.068 * s }, b);
+            }
+            rt.DrawGeometry(&mouth, b, 0.058 * s, &round);
+        };
+        rt.FillGeometry(shape, &vertical(rt, s, [0.93, 0.97, 1.0], [0.66, 0.84, 1.0])?, None);
+        face(&brush(rt, rgba(0.04, 0.20, 0.50, 1.0))?);
+        // A soft shadow of the dark side on the light one, then the dark side itself.
+        let line = signs::path(rt, (0.56, 0.0), &wave, false, at)?;
+        let dark = [(0.055, 0.05), (0.030, 0.07), (0.012, 0.10)].map(|(w, a)| (w, brush(rt, rgba(0.0, 0.12, 0.40, a))));
+        within(rt, shape, s, || {
+            for (w, b) in &dark {
+                if let Ok(b) = b {
+                    rt.DrawGeometry(&line, b, w * s, None);
+                }
+            }
+        })?;
+        let mut side = wave.to_vec();
+        side.extend([Line(0.0, 1.0), Line(0.0, 0.0)]);
+        let side = signs::path(rt, (0.56, 0.0), &side, true, at)?;
+        let (fill, white) = (vertical(rt, s, [0.24, 0.66, 1.0], [0.03, 0.34, 0.90])?, brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?);
+        within(rt, &side, s, || {
+            rt.FillGeometry(shape, &fill, None);
+            face(&white);
+        })?;
     }
     edge(rt, s, light)
+}
+
+/// Draws only inside this shape.
+fn within(rt: &ID2D1RenderTarget, shape: &ID2D1PathGeometry, s: f32, draw: impl FnOnce()) -> Result<()> {
+    let mut p = D2D1_LAYER_PARAMETERS {
+        contentBounds: rect(0.0, 0.0, s, s),
+        geometricMask: std::mem::ManuallyDrop::new(Some(shape.cast()?)),
+        maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+        maskTransform: Matrix3x2::identity(),
+        opacity: 1.0,
+        ..Default::default()
+    };
+    unsafe {
+        rt.PushLayer(&p, None);
+        draw();
+        rt.PopLayer();
+        std::mem::ManuallyDrop::drop(&mut p.geometricMask); // Direct2D holds on to it by itself
+    }
+    Ok(())
 }
 
 /// The outline of an icon in macOS 27: the corners take a quarter of the width and bend softly into the sides.
@@ -482,17 +516,22 @@ mod tests {
         assert_eq!(shrink(p, 60).size, 64); // already small enough
     }
 
-    /// With MAC_SHELL_ICONS set, the icon of Preview is written there as a picture (PPM), large and as in the dock.
+    /// With MAC_SHELL_ICONS set, the icons of Preview and Finder are written into that folder as pictures (PPM), large and as
+    /// in the dock.
     #[test]
-    fn preview_has_an_icon() {
+    fn our_programs_have_icons() {
+        drawn("preview", |rt, s| preview(rt, &squircle(rt, s, 0.5)?, s).and_then(|_| edge(rt, s, true)));
+        drawn("finder", |rt, s| finder(rt, &squircle(rt, s, 0.5)?, s, true));
+    }
+
+    fn drawn(name: &str, draw: impl Fn(&ID2D1RenderTarget, f32) -> Result<()>) {
         let g = Gfx::new().unwrap();
         let pic = g
             .sprite(700, 440, |rt| unsafe {
                 rt.Clear(Some(&rgba(0.30, 0.36, 0.48, 1.0)));
                 for (x, s) in [(20.0, 400.0), (440.0, 128.0), (590.0, 64.0), (660.0, 32.0)] {
                     rt.SetTransform(&Matrix3x2::translation(x, 20.0));
-                    preview(rt, &squircle(rt, s, 0.5)?, s)?;
-                    edge(rt, s, true)?;
+                    draw(rt, s)?;
                 }
                 Ok(())
             })
@@ -501,7 +540,7 @@ mod tests {
         if let Some(p) = std::env::var_os("MAC_SHELL_ICONS") {
             let mut out = format!("P6 {} {} 255\n", pic.width() as i32 + 2, pic.height() as i32 + 2).into_bytes();
             out.extend(pic.pixels().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
-            std::fs::write(p, out).unwrap();
+            std::fs::write(std::path::Path::new(&p).join(format!("{name}.ppm")), out).unwrap();
         }
     }
 }

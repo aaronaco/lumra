@@ -96,6 +96,7 @@ pub fn round_ends(rt: &ID2D1RenderTarget) -> Result<ID2D1StrokeStyle> {
 }
 
 /// A closed shape or a line from a list of points, each reached straight or on a curve.
+#[derive(Clone, Copy)]
 pub enum To {
     Line(f32, f32),
     Curve([f32; 6]),
