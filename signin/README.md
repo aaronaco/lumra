@@ -4,12 +4,16 @@ A page for signing in to Windows 11 and unlocking it that looks like the lock sc
 picture, your name and a field for the PIN or the password.
 
 It is a Windows "credential provider", which means it runs inside Windows' own sign-in screen. It is tested in a virtual
-machine, and in use on one real PC since 26 December 2026, with a Microsoft account and a PIN kept in the PC's security
-chip. `signin.exe install` refuses to run outside of the virtual machine without `--on-this-pc`.
+machine, and in use on one real PC since 26 December 2026. `signin.exe install` refuses to run outside of the virtual
+machine without `--on-this-pc`.
+
+**Before you put it on a real PC:** read [when you cannot get in](#when-you-cannot-get-in) and keep it open on your phone. Know
+your password, not only your PIN. There is no warranty.
 
 ## Putting it in, switching it off, taking it out
 
-`bash pack.sh` builds everything into `target/pack`. In there:
+Download `mac-signin-<version>-x64.zip` from [Releases](https://github.com/nylla8444/mac-shell/releases/latest) and extract it, or
+build it with `bash pack.sh`, which puts everything into `target/pack`. In that folder, in a terminal:
 
     signin install [pin | password] [--straight]
     signin off
