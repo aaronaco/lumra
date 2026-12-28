@@ -1,7 +1,7 @@
 //! The search window: a dark glass pill that grows into a result list, or a grid of all apps.
 use crate::{
     app::{App, app},
-    apps,
+    apps, clips, dates,
     disk::{self, Job},
     find,
     gfx::*,
@@ -29,12 +29,17 @@ use windows_numerics::Matrix3x2;
 
 const FILES: u32 = WM_APP + 2;
 const COLS: usize = 7;
+const ROWS: usize = 11; // of a list
+const PASTE: usize = 1; // a timer
+const BUTTON: usize = usize::MAX; // the round one beside the empty pill
 const TOP: f32 = 0.122; // of the height of the screen, measured on Apple's picture of macOS 27
 
 #[derive(Clone, PartialEq, Debug)]
 enum Do {
     Open(String),
     Copy(String),
+    Clip(u32),
+    Forget, // everything that was copied
 }
 
 #[derive(Clone, Debug)]
@@ -57,7 +62,10 @@ pub struct Search {
     files: RefCell<Vec<Hit>>,
     sel: Cell<usize>,
     grid: Cell<bool>,
-    scroll: Cell<usize>, // first visible row of the grid
+    clips: Cell<bool>,   // the list shows what was copied lately
+    scroll: Cell<usize>, // first visible row
+    before: Cell<HWND>,  // the window that was in front
+    waits: Cell<u32>,    // how often it was looked at since something should be pasted into it
     pub open: Cell<bool>,
     turn: Cell<u32>,
     ask: RefCell<Option<Sender<Job>>>,
@@ -78,6 +86,9 @@ impl Search {
             files: Default::default(),
             sel: Default::default(),
             grid: Default::default(),
+            clips: Default::default(),
+            before: Default::default(),
+            waits: Default::default(),
             scroll: Default::default(),
             open: Default::default(),
             turn: Default::default(),
@@ -97,6 +108,11 @@ impl Search {
         }
         let a = app();
         a.menu().close();
+        let front = unsafe { GetForegroundWindow() };
+        if front != self.hwnd {
+            self.before.set(front); // or it is the same as before, when the grid turns into the list
+        }
+        self.clips.set(false);
         self.typed.borrow_mut().clear();
         self.caret.set(0);
         self.files.borrow_mut().clear();
@@ -129,6 +145,26 @@ impl Search {
         Ok(())
     }
 
+    /// Opens the box with what was copied lately, or closes it again.
+    pub fn toggle_clips(&self) -> Result<()> {
+        if self.open.get() && self.clips.get() {
+            self.close();
+            return Ok(());
+        }
+        if !self.open.get() || self.grid.get() {
+            self.toggle(false)?;
+        }
+        self.show_clips(true);
+        Ok(())
+    }
+
+    fn show_clips(&self, on: bool) {
+        self.clips.set(on && clips::on());
+        self.typed.borrow_mut().clear();
+        self.caret.set(0);
+        self.typed_changed();
+    }
+
     pub fn close(&self) {
         if self.open.replace(false) {
             self.glass.show(false);
@@ -154,7 +190,17 @@ impl Search {
         let cat = a.catalog.borrow().clone();
         let mut hits = vec![];
         let hit = |t: &str, d: &str, icon: &str| Hit { title: t.into(), detail: d.into(), icon: icon.into(), glyph: "", act: Do::Open(icon.into()) };
-        if self.grid.get() {
+        if self.clips.get() {
+            hits = clips::find(&q).into_iter().map(|c| {
+                let when = dates::ago(c.at.elapsed().as_secs() as i64);
+                let detail = if c.app.is_empty() { when } else { format!("{}, {when}", c.app) };
+                let icon = match &c.what { clips::What::Files(v) => v[0].display().to_string(), _ => c.icon };
+                Hit { title: c.what.title(), detail, icon, glyph: "\u{E8C8}", act: Do::Clip(c.n) }
+            }).collect();
+            if !hits.is_empty() && q.is_empty() {
+                hits.push(Hit { title: "Clear Clipboard History".into(), detail: String::new(), icon: String::new(), glyph: "\u{E74D}", act: Do::Forget });
+            }
+        } else if self.grid.get() {
             hits = cat.list.iter().filter(|e| q.trim().is_empty() || find::score(&e.name, &q) > 0).map(|e| hit(&e.name, "", &e.id)).collect();
         } else if !q.trim().is_empty() {
             if let Some(v) = find::calc(&q) {
@@ -206,7 +252,7 @@ impl Search {
         // What still fits stays until the answer comes, so the list does not jump with every letter.
         let low = q.to_lowercase();
         self.files.borrow_mut().retain(|f| low.trim().len() >= 2 && low.split_whitespace().all(|w| f.title.to_lowercase().contains(w)));
-        if q.trim().chars().count() >= 2 && let Some(ask) = &*self.ask.borrow() {
+        if !self.clips.get() && q.trim().chars().count() >= 2 && let Some(ask) = &*self.ask.borrow() {
             let _ = ask.send(Job::Find(self.turn.get(), q));
         }
         let _ = self.update();
@@ -233,13 +279,27 @@ impl Search {
         } else if hits.is_empty() {
             bar
         } else {
-            bar + hits.len() as f32 * row + 14.0 * s
+            bar + hits.len().min(ROWS) as f32 * row + 14.0 * s
         };
         let left = (full - w) / 2.0;
         let radius = if !grid && h > bar { a.corner() * 1.6 } else if grid { a.corner() * 1.25 } else { bar / 2.0 };
-        self.glass.shape(left, 0.0, w, h, radius)?;
+        // A round button beside the empty pill, as on a Mac.
+        let ball = 60.0 * s;
+        let (bx, by) = (left + w + 14.0 * s, (bar - ball) / 2.0);
+        let button = clips::on() && !grid && !self.clips.get() && self.typed.borrow().is_empty();
+        let mut panes = vec![(rect(left, 0.0, left + w, h), radius)];
+        if button {
+            panes.push((rect(bx, by, bx + ball, by + ball), ball / 2.0));
+        }
+        self.glass.panes(&panes, false)?;
         let (mut boxes, mut pics) = (vec![], vec![]);
         surf.draw(|rt| unsafe {
+            if button {
+                rt.SetTransform(&Matrix3x2::translation(bx, by));
+                night_glass(rt, ball, ball, ball / 2.0, 0.34 + 0.34 * a.clear())?;
+                text(rt, &a.gfx.icon_font(20.0 * s)?, "\u{F0E3}", rect(0.0, 0.0, ball, ball), &brush(rt, App::ink_on(false, 0.8))?, Align::Center);
+                boxes.push((bx, by, bx + ball, by + ball, BUTTON));
+            }
             rt.SetTransform(&Matrix3x2::translation(left, 0.0));
             if grid {
                 rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(0.0, 0.0, w, h), radiusX: radius, radiusY: radius }, &brush(rt, rgba(0.5, 0.5, 0.5, 0.012))?);
@@ -253,12 +313,16 @@ impl Search {
             let big = a.gfx.font(23.0 * s, 400)?;
             let sym = a.gfx.icon_font(20.0 * s)?;
             let lens = if grid { rect(16.0 * s, 0.0, 48.0 * s, bar) } else { rect(w - 66.0 * s, 0.0, w - 34.0 * s, bar) };
-            sign(rt, Sign::Search, lens, 19.0 * s, &soft)?;
+            if self.clips.get() {
+                text(rt, &sym, "\u{F0E3}", lens, &soft, Align::Center);
+            } else {
+                sign(rt, Sign::Search, lens, 19.0 * s, &soft)?;
+            }
             let (tx, end) = if grid { (56.0 * s, w - 20.0 * s) } else { (38.0 * s, w - 76.0 * s) };
             let area = rect(tx, 0.0, end, bar);
             let q = self.text();
             if q.is_empty() {
-                let hint = if grid { "Applications" } else if a.cfg().b("search.web", true) { "Search or Ask" } else { "Search" };
+                let hint = if self.clips.get() { if hits.is_empty() { "Nothing copied yet" } else { "Clipboard" } } else if grid { "Applications" } else if a.cfg().b("search.web", true) { "Search or Ask" } else { "Search" };
                 text(rt, &big, hint, area, &tone(if grid { 0.38 } else { 0.62 })?, Align::Left);
             }
             text(rt, &big, &q, area, &ink, Align::Left);
@@ -296,8 +360,9 @@ impl Search {
             }
             let (f, d) = (a.gfx.font(15.0 * s, 500)?, a.gfx.font(12.5 * s, 400)?);
             let ic = 28.0 * s;
-            for (n, i) in hits.iter().enumerate() {
-                let y = bar + 7.0 * s + n as f32 * row;
+            let from = if self.clips.get() { self.scroll.get() } else { 0 };
+            for (n, i) in hits.iter().enumerate().skip(from).take(ROWS) {
+                let y = bar + 7.0 * s + (n - from) as f32 * row;
                 if n == self.sel.get() {
                     rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(12.0 * s, y, w - 12.0 * s, y + row), radiusX: 14.0 * s, radiusY: 14.0 * s }, &hot);
                 }
@@ -337,17 +402,78 @@ impl Search {
         let row = self.sel.get() / COLS;
         if self.grid.get() {
             self.scroll.set(self.scroll.get().clamp((row + 1).saturating_sub(self.rows_visible()), row));
+        } else {
+            let row = self.sel.get();
+            self.scroll.set(self.scroll.get().clamp((row + 1).saturating_sub(ROWS), row));
         }
         let _ = self.render();
     }
 
-    fn run(&self, n: usize) {
+    /// With `only` something copied goes back on the clipboard, and is not pasted.
+    fn run(&self, n: usize, only: bool) {
+        if n == BUTTON {
+            return self.show_clips(true);
+        }
         let Some(act) = self.hits.borrow().get(n).map(|h| h.act.clone()) else { return };
-        self.close();
+        match &act {
+            Do::Forget => {
+                clips::forget(None);
+                return self.show_clips(true);
+            }
+            Do::Clip(n) => {
+                let ok = clips::put(*n) && !only;
+                let to = self.before.get();
+                if ok && apps::is_app_window(to) {
+                    self.waits.set(0);
+                    unsafe {
+                        let _ = SetForegroundWindow(to);
+                        SetTimer(Some(self.hwnd), PASTE, 80, None);
+                    }
+                }
+                return self.close();
+            }
+            _ => self.close(),
+        }
         match act {
+            Do::Clip(_) | Do::Forget => {}
             Do::Open(w) => apps::open(&w),
             Do::Copy(t) => copy(&t),
         }
+    }
+
+    /// Presses Ctrl+V for the user, but only in the window where they were, and not in a game.
+    fn paste(&self) {
+        let held = [VK_MENU, VK_SHIFT, VK_CONTROL, VK_LWIN, VK_RWIN, VK_RETURN].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0);
+        let there = unsafe { GetForegroundWindow() } == self.before.get();
+        if held || !there {
+            self.waits.set(self.waits.get() + 1);
+            if self.waits.get() < 12 {
+                return; // the timer comes again
+            }
+        }
+        let _ = unsafe { KillTimer(Some(self.hwnd), PASTE) };
+        if held || !there || crate::full::on() {
+            return;
+        }
+        let key = |k: VIRTUAL_KEY, f| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: k, dwFlags: f, ..Default::default() } } };
+        let all = [key(VK_CONTROL, Default::default()), key(VK_V, Default::default()), key(VK_V, KEYEVENTF_KEYUP), key(VK_CONTROL, KEYEVENTF_KEYUP)];
+        unsafe { SendInput(&all, size_of::<INPUT>() as i32) };
+    }
+
+    /// Forgets the chosen one of the things that were copied.
+    fn forget(&self) {
+        let i = self.sel.get();
+        if let Some(Do::Clip(n)) = self.hits.borrow().get(i).map(|h| h.act.clone()) {
+            clips::forget(Some(n));
+        } else {
+            return;
+        }
+        let top = self.scroll.get();
+        let _ = self.update();
+        let n = self.hits.borrow().len();
+        self.sel.set(i.min(n.saturating_sub(1)));
+        self.scroll.set(top.min(n.saturating_sub(ROWS)));
+        let _ = self.render();
     }
 
     fn insert(&self, s: &str) {
@@ -371,7 +497,12 @@ impl Search {
                 self.typed_changed();
             }
             VK_ESCAPE => self.close(),
-            VK_RETURN => self.run(self.sel.get()),
+            VK_RETURN => self.run(self.sel.get(), ctrl),
+            VK_C if ctrl && self.clips.get() => self.run(self.sel.get(), true),
+            VK_4 if ctrl && !grid && clips::on() => self.show_clips(!self.clips.get()),
+            VK_RIGHT if n == 0 && !grid && !self.clips.get() && clips::on() => self.show_clips(true),
+            VK_BACK if n == 0 && self.clips.get() => self.show_clips(false),
+            VK_DELETE if at == n && self.clips.get() => self.forget(),
             VK_DOWN => self.step(if grid { COLS as i32 } else { 1 }),
             VK_UP => self.step(if grid { -(COLS as i32) } else { -1 }),
             VK_TAB => self.step(1),
@@ -404,8 +535,10 @@ impl Search {
 
     pub fn describe(&self) -> String {
         let h = self.hits.borrow();
-        format!("open={} grid={} typed={:?} results={}\n", self.open.get(), self.grid.get(), self.text(), h.len())
-            + &h.iter().take(12).map(|h| format!("{} | {} | {:?}", h.title, h.detail, h.act)).collect::<Vec<_>>().join("\n")
+        // What was copied never goes to the disk, except in a test.
+        let most = if self.clips.get() && std::env::var_os("MAC_SHELL_CONFIG").is_none() { 0 } else { 12 };
+        format!("open={} grid={} typed={:?} results={} clips={}\n", self.open.get(), self.grid.get(), self.text(), h.len(), self.clips.get())
+            + &h.iter().take(most).map(|h| format!("{} | {} | {:?}", h.title, h.detail, h.act)).collect::<Vec<_>>().join("\n")
     }
 }
 
@@ -481,14 +614,14 @@ impl Win for Search {
                 }
             }
             WM_MOUSEMOVE => {
-                if let Some(n) = self.at(l).filter(|n| *n != self.sel.get()) {
+                if let Some(n) = self.at(l).filter(|n| *n != self.sel.get() && *n != BUTTON) {
                     self.sel.set(n);
                     let _ = self.render();
                 }
             }
             WM_LBUTTONUP => {
                 if let Some(n) = self.at(l) {
-                    self.run(n);
+                    self.run(n, false);
                 }
             }
             WM_MOUSEWHEEL if self.grid.get() => {
@@ -498,13 +631,20 @@ impl Win for Search {
                 self.scroll.set(if up { self.scroll.get().saturating_sub(1) } else { (self.scroll.get() + 1).min(max) });
                 let _ = self.render();
             }
+            WM_MOUSEWHEEL if self.clips.get() => {
+                let max = self.hits.borrow().len().saturating_sub(ROWS);
+                let up = (w.0 >> 16) as i16 > 0;
+                self.scroll.set(if up { self.scroll.get().saturating_sub(1) } else { (self.scroll.get() + 1).min(max) });
+                let _ = self.render();
+            }
+            WM_TIMER if w.0 == PASTE => self.paste(),
             icons::LOADED => {
                 self.icons.loaded(l);
                 let _ = self.render();
             }
             FILES => {
                 let (turn, found) = *unsafe { Box::from_raw(l.0 as *mut disk::Found) };
-                if self.open.get() && turn == self.turn.get() {
+                if self.open.get() && !self.clips.get() && turn == self.turn.get() {
                     *self.files.borrow_mut() = found
                         .into_iter()
                         .map(|f| Hit { title: f.name, detail: f.path.rsplit_once('\\').map_or(String::new(), |d| d.0.into()), icon: f.path.clone(), glyph: "", act: Do::Open(f.path) })

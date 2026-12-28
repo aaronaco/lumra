@@ -58,7 +58,7 @@ pub enum At {
 impl At {
     /// The corner of a menu of this size. It stays on the screen, with `m` pixels between them, and one beside something
     /// also below the menu bar, which ends at `bar`.
-    fn corner(self, (w, h): (i32, i32), (sw, sh): (i32, i32), m: i32, bar: i32) -> (i32, i32) {
+    pub fn corner(self, (w, h): (i32, i32), (sw, sh): (i32, i32), m: i32, bar: i32) -> (i32, i32) {
         let (x, y) = match self {
             At::Below(x, y) => (x, y),
             At::Above(x, y) => (x - w / 2, y - h),

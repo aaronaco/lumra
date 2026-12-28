@@ -7,9 +7,11 @@ mod apps;
 mod ask;
 mod banner;
 mod bar;
+mod behind;
 mod card;
 mod center;
 mod cfg;
+mod clips;
 mod control;
 mod dates;
 mod deeds;
@@ -52,6 +54,7 @@ mod settings;
 mod sheets;
 mod side;
 mod signs;
+mod stack;
 mod switcher;
 mod sys;
 mod taskbar;
@@ -75,6 +78,7 @@ use windows::{
 const TICK: usize = 1;
 const SETTLE: usize = 2;
 const RESIZE: usize = 3;
+const CLIP: usize = 4;
 const CATALOG: u32 = WM_APP + 1;
 pub const REFRESH: u32 = WM_APP + 3;
 pub const RADIOS: u32 = WM_APP + 4;
@@ -99,6 +103,11 @@ pub fn toggle_search() {
         let _ = s.toggle(false);
     }
 }
+pub fn show_clips() {
+    if let Some(s) = app().search.get().filter(|_| clips::on()) {
+        let _ = s.toggle_clips();
+    }
+}
 pub fn show_apps() {
     if let Some(s) = app().search.get() {
         let _ = s.toggle(true);
@@ -116,9 +125,10 @@ fn bind_hotkeys(main: HWND) {
     let c = app().cfg();
     let mut note = String::new();
     let find = c.b("search.enabled", true);
-    for (n, key, normal, on) in [(1, "search.hotkey", "alt+space", find), (2, "search.apps_hotkey", "alt+a", find), (3, "lock.hotkey", "ctrl+alt+q", true)] {
+    for (n, key, normal, on) in [(1, "search.hotkey", "alt+space", find), (2, "search.apps_hotkey", "alt+a", find), (3, "lock.hotkey", "ctrl+alt+q", true), (4, "search.clipboard_hotkey", "alt+shift+v", clips::on())] {
         let want = c.s(key, normal);
         if !on || want.trim().is_empty() {
+            let _ = unsafe { UnregisterHotKey(Some(main), n) };
             continue;
         }
         let ok = unsafe {
@@ -182,6 +192,12 @@ impl Main {
             relayout(); // Windows may have moved the bar and the dock
         }
     }
+
+    fn copied(&self, h: HWND) {
+        if !clips::heard(h) {
+            unsafe { SetTimer(Some(h), CLIP, 60, None) };
+        }
+    }
 }
 
 fn refresh() {
@@ -205,6 +221,7 @@ fn relayout() {
 pub fn apply_settings() {
     *app().cfg.borrow_mut() = Rc::new(cfg::Cfg::load());
     app().gfx.use_font(&app().cfg().s("look.font", "Inter"));
+    clips::apply(app().main);
     bind_hotkeys(app().main);
     switcher::apply();
     banner::apply();
@@ -223,6 +240,11 @@ impl win::Win for Main {
             _ => "other",
         });
         match m {
+            WM_CLIPBOARDUPDATE => self.copied(h),
+            WM_TIMER if w.0 == CLIP => {
+                let _ = unsafe { KillTimer(Some(h), CLIP) };
+                self.copied(h);
+            }
             // The dock is moving: look again as soon as it rests.
             WM_TIMER if a.dock.get().is_some_and(|d| d.moving()) => unsafe {
                 SetTimer(Some(h), SETTLE, 120, None);
@@ -239,8 +261,10 @@ impl win::Win for Main {
                 refresh();
                 if let Some(d) = a.dock.get() {
                     d.look_at_bin();
+                    d.look_behind();
                 }
                 widgets::tick();
+                clips::tidy();
                 if let Some(c) = a.control.get() {
                     c.refresh();
                 }
@@ -341,6 +365,7 @@ impl win::Win for Main {
             WM_COPYDATA => settings::heard(l),
             WM_HOTKEY if w.0 == 2 => show_apps(),
             WM_HOTKEY if w.0 == 3 => lock::lock(),
+            WM_HOTKEY if w.0 == 4 => show_clips(),
             WM_HOTKEY => toggle_search(),
             switcher::KEY => switcher::key(w, l),
             WM_POWERBROADCAST => {
@@ -414,6 +439,10 @@ impl win::Win for Main {
                 40 => { let _ = std::fs::write(cfg::dir().join("tray.txt"), a.bar.get().map_or(String::new(), |b| b.extras.describe(b.top(), b.bottom()))); }
                 15 => { let _ = bar::ask(l.0 == 0); }
                 16 => { let _ = std::fs::write(cfg::dir().join("ask.txt"), a.ask.get().map_or("open=false\n".into(), |q| q.describe())); }
+                stack::FOLDERS => stack::changed(),
+                63 => { let _ = std::fs::write(cfg::dir().join("folder.txt"), a.dock.get().and_then(|d| d.stack.get()).map_or("open=false\n".into(), |s| s.describe())); }
+                64 => show_clips(),
+                65 => { let _ = std::fs::write(cfg::dir().join("clips.txt"), clips::describe()); }
                 60 => widgets::edit(),
                 61 => { let _ = std::fs::write(cfg::dir().join("widgets.txt"), widgets::describe()); }
                 8 => if let Some(s) = a.search.get() { let _ = std::fs::write(cfg::dir().join("search.txt"), s.describe()); },
@@ -514,6 +543,7 @@ fn run() -> Result<i32> {
                 });
             }
         }
+        clips::apply(main);
         bind_hotkeys(main);
         a.look.set((a.light(), sys::transparency()));
         relayout();
@@ -591,6 +621,7 @@ fn main() -> Result<()> {
         }
         match args.first().map(|a| a.as_str()) {
             Some("lock-picture") => return lock::set(), // the same, see lock.rs
+            Some("folder-ask") => return stack::choose(), // the same, see stack.rs
             Some("lock-restore") => return lock::restore(),
             Some("activity") => return activity::run(args.get(1).and_then(|p| p.parse().ok()).unwrap_or(0)),
             Some("preview") => return preview::run(args.get(1).map(String::as_str)),
@@ -634,6 +665,9 @@ fn main() -> Result<()> {
                 "island-power" => 23,
                 "widgets" => 60, // opens Edit Widgets
                 "widgets-list" => 61,
+                "folder-list" => 63,
+                "clipboard" => 64, // what was copied lately
+                "clipboard-list" => 65,
                 "timer" => 24, // with a number of seconds, 0 stops it
                 "tray-list" => 40,
                 "settings-list" | "activity-list" | "preview-list" | "finder-list" => 0, // these go to the window itself, see below

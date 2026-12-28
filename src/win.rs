@@ -20,6 +20,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 return r;
             }
         }
+        if m == WM_CLOSE {
+            return LRESULT(0); // no window of ours goes away by itself, it would leave the program behind without it
+        }
         DefWindowProcW(h, m, w, l)
     }
 }

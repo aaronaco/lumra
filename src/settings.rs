@@ -131,6 +131,7 @@ static PAGES: [Page; 8] = [
                 Row { key: "dock.autohide_delay", label: "Wait before showing", note: "", kind: slide(0.0, 1000.0, 50.0, 100.0, ("At once", "1 second"), wait), needs: "dock.autohide" },
             ],
             &[
+                row("dock.background", "Grey dot for apps that run without a window", Switch(true)),
                 row("dock.icon_plates", "Same tile behind every icon", Switch(true)),
                 row("dock.hide_windows_taskbar", "Hide the Windows taskbar", Switch(true)),
             ],
@@ -197,6 +198,10 @@ static PAGES: [Page; 8] = [
                 Row { key: "search.files", label: "Find files", note: "By name, on all drives of this PC", kind: Switch(true), needs: "" },
                 Row { key: "search.web", label: "Ask the web", note: "Nothing is sent until you choose it", kind: Switch(true), needs: "" },
             ],
+            &[
+                Row { key: "search.clipboard", label: "Remember what I copied", note: "In memory only, for 8 hours. Not what password managers mark as private", kind: Switch(false), needs: "" },
+                Row { key: "search.clipboard_hotkey", label: "Show what I copied", note: "", kind: Pick("alt+shift+v", &[("alt+shift+v", "Alt + Shift + V"), ("ctrl+alt+v", "Ctrl + Alt + V"), ("", "None")]), needs: "search.clipboard" },
+            ],
         ],
     },
     Page {
@@ -234,7 +239,7 @@ static PAGES: [Page; 8] = [
 ];
 
 const W: f32 = 690.0;
-const H: f32 = 530.0;
+const H: f32 = 570.0;
 const SIDE: f32 = 196.0;
 const M: f32 = 20.0;
 const TOP: f32 = 52.0;

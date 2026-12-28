@@ -12,6 +12,7 @@ use windows::{
         Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW},
         System::{
             ProcessStatus::{K32GetPerformanceInfo, PERFORMANCE_INFORMATION},
+            RemoteDesktop::ProcessIdToSessionId,
             Threading::*,
         },
         UI::WindowsAndMessaging::*,
@@ -265,6 +266,78 @@ pub fn force(g: &Group) -> (u32, u32) {
     (ended, kept)
 }
 
+fn session(pid: u32) -> Option<u32> {
+    let mut s = 0;
+    unsafe { ProcessIdToSessionId(pid, &mut s) }.ok().map(|_| s)
+}
+
+/// The path of the program a window belongs to, in small letters.
+pub fn path_of(h: HWND) -> Option<String> {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    Some(Open::new(pid, Default::default()).ok()?.path()?.to_lowercase())
+}
+
+/// The paths of the running programs that have one of these file names. Both are in small letters. Only those of the person who
+/// sits here count, when several are signed in.
+pub fn paths(files: &HashSet<&str>) -> Vec<String> {
+    let me = session(std::process::id());
+    let mine = read().into_iter().filter(|p| files.contains(p.name.to_lowercase().as_str()) && session(p.pid) == me);
+    let mut v: Vec<String> = mine.filter_map(|p| Some(Open::new(p.pid, Default::default()).ok()?.path()?.to_lowercase())).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// Whether a program is the one that is meant: its path, or "folder\\*\\file.exe" for one in any folder inside that one.
+pub fn fits(want: &str, path: &str) -> bool {
+    match want.split_once('*') {
+        Some((dir, file)) => path.len() >= want.len() && path.starts_with(dir) && path.ends_with(file),
+        None => want == path,
+    }
+}
+
+/// Ends the programs with these paths: they are asked in the way Windows asks when one signs out, and those that are still there
+/// after two seconds are ended. It waits for them, so call it from a thread of its own.
+pub fn end(paths: &HashSet<String>) {
+    let me = session(std::process::id());
+    let mut all: Vec<(u32, Open)> = vec![];
+    for p in read() {
+        if !paths.iter().any(|f| f.ends_with(&format!("\\{}", p.name.to_lowercase()))) || session(p.pid) != me {
+            continue;
+        }
+        let Ok(o) = Open::new(p.pid, PROCESS_TERMINATE | PROCESS_SYNCHRONIZE) else { continue };
+        if o.path().is_some_and(|f| paths.iter().any(|p| fits(p, &f.to_lowercase()))) && !o.critical() {
+            all.push((p.pid, o));
+        }
+    }
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
+        true.into()
+    }
+    let mut wins: Vec<HWND> = vec![];
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut wins as *mut _ as isize)) };
+    wins.retain(|h| {
+        let mut p = 0;
+        unsafe { GetWindowThreadProcessId(*h, Some(&mut p)) };
+        all.iter().any(|a| a.0 == p)
+    });
+    const CLOSE: LPARAM = LPARAM(1); // ENDSESSION_CLOSEAPP: only this program ends, not the whole session
+    let until = Instant::now() + std::time::Duration::from_secs(2);
+    for h in wins {
+        let mut yes = 0;
+        if Instant::now() < until && unsafe { SendMessageTimeoutW(h, WM_QUERYENDSESSION, WPARAM(0), CLOSE, SMTO_ABORTIFHUNG, 400, Some(&mut yes)) }.0 != 0 && yes != 0 {
+            unsafe { SendMessageTimeoutW(h, WM_ENDSESSION, WPARAM(1), CLOSE, SMTO_ABORTIFHUNG, 400, None) };
+        }
+    }
+    for (_, o) in &all {
+        let left = until.saturating_duration_since(Instant::now()).as_millis() as u32;
+        if unsafe { WaitForSingleObject(o.0, left) } != WAIT_OBJECT_0 {
+            let _ = unsafe { TerminateProcess(o.0, 1) };
+        }
+    }
+}
+
 /// The memory of the whole PC, in bytes.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Ram {
@@ -337,6 +410,16 @@ mod tests {
         assert!(!needed(&g) && windows(&g).is_empty());
         assert_eq!(force(&g), (2, 0));
         assert!(two.iter_mut().all(|c| c.wait().unwrap().code() == Some(1)));
+        // The way of the dock, by the whole path.
+        let path = exe.to_string_lossy().to_lowercase();
+        let mut one = std::process::Command::new(&exe).args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let t = Instant::now();
+        while paths(&HashSet::from([key.as_str()])).is_empty() && t.elapsed().as_secs() < 3 {}
+        assert_eq!(paths(&HashSet::from([key.as_str()])), [path.clone()]);
+        end(&HashSet::from([format!("c:\\elsewhere\\{key}")]));
+        assert!(one.try_wait().unwrap().is_none(), "another program with the same name is left alone");
+        end(&HashSet::from([path]));
+        assert!(one.wait().unwrap().code().is_some() && paths(&HashSet::from([key.as_str()])).is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

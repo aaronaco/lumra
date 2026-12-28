@@ -3,22 +3,26 @@ use crate::{
     app::{App, app},
     appbar,
     apps::{self, Entry},
+    behind::Behind,
     cfg,
     edge::Edge,
+    explorer::{self, Drops, Goal, How},
     gfx::*,
     glass::Glass,
     icons::{self, APPS, BIN, Icons},
     menu::{At, Item},
     pace::Pace,
     side::{Floor, SIDES, Side, whole},
+    stack::{self, Stack},
     sys, taskbar, trace,
     win::*,
 };
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
     f32::consts::PI,
     fs,
+    path::PathBuf,
     rc::Rc,
     time::Instant,
 };
@@ -35,6 +39,7 @@ use windows_numerics::Vector2;
 
 const STEP: u32 = WM_APP + 2; // the next screen refresh, see pace.rs
 const LINGER: usize = 1;
+const LOOK: usize = 2;
 const ESCAPE: i32 = 1; // the Escape key, ours only while an icon is dragged
 
 #[derive(Clone)]
@@ -77,6 +82,8 @@ pub struct Dock {
     spent: Cell<bool>,              // the button is still down after a cancelled drag, so its release is no click
     ghost: HWND,                    // shows the lifted icon, because the window of the dock is not high enough
     lift: RefCell<Option<Surface>>, // its pixels, only there during a drag
+    behind: Behind,
+    pub stack: OnceCell<Rc<Stack>>, // made when a folder is first opened
 }
 
 /// An icon the mouse button went down on. All places are along the edge and up from it.
@@ -139,6 +146,7 @@ struct Art {
     plate: Sprite,
     dot: Sprite,
     front: Sprite, // dot of the active app
+    behind: Sprite, // dot of one that runs without a window
     radius: f32,
     scale: f32,
     light: bool,
@@ -156,15 +164,15 @@ impl Art {
     /// For a dock whose glass is this long now.
     fn new(g: &Gfx, z: &Size, long: f32, upright: bool, corner: f32, scale: f32, light: bool) -> Result<Self> {
         let radius = (z.icon * 0.225 + z.pad).max(corner).min(z.plate() / 2.0);
-        let dot = |q: f32| {
+        let dot = |q: f32, k: f32| {
             let n = (q * 2.0).ceil() + 2.0;
             g.sprite(n as i32, n as i32, |rt| unsafe {
-                rt.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: n / 2.0, Y: n / 2.0 }, radiusX: q, radiusY: q }, &brush(rt, App::ink_on(light, 0.75))?);
+                rt.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: n / 2.0, Y: n / 2.0 }, radiusX: q, radiusY: q }, &brush(rt, App::ink_on(light, k))?);
                 Ok(())
             })
         };
         let (w, h) = if upright { (z.plate(), long.ceil()) } else { (long.ceil(), z.plate()) };
-        Ok(Self { plate: g.sprite(w as i32, h as i32, |rt| panel_edge(rt, w, h, radius, light))?, dot: dot(1.9 * scale)?, front: dot(2.4 * scale)?, radius, scale, light, labels: HashMap::new() })
+        Ok(Self { plate: g.sprite(w as i32, h as i32, |rt| panel_edge(rt, w, h, radius, light))?, dot: dot(1.9 * scale, 0.75)?, front: dot(2.4 * scale, 0.75)?, behind: dot(1.9 * scale, 0.32)?, radius, scale, light, labels: HashMap::new() })
     }
 
     /// A name on a small plate. Drawn when it is first needed, then kept.
@@ -207,8 +215,8 @@ impl Art {
         for s in all {
             let q = v.icon(s.at, s.hop);
             icon(s.i, q.left, q.top, s.at.1);
-            if let Some(front) = s.dot {
-                let d = if front { &self.front } else { &self.dot };
+            if let Some(dot) = s.dot {
+                let d = match dot { Dot::Front => &self.front, Dot::Open => &self.dot, Dot::Behind => &self.behind };
                 let q = v.dot(s.at, d.width());
                 to.put(d, q.left, q.top, d.width(), d.height());
             }
@@ -221,13 +229,56 @@ impl Art {
     }
 }
 
-/// What there is to see of icon `i`: where it starts and how large it is, how high it hops, and its dot, which is
-/// larger for the app in front.
+/// Folders can be dragged into the dock, to stay there.
+struct Landing(Rc<Dock>);
+
+impl Drops for Landing {
+    fn over(&self, files: &[PathBuf], x: i32, y: i32) -> Option<Goal> {
+        let d = &self.0;
+        let (x, up) = d.floor.get().back(x as f32, y as f32);
+        if up > d.reach() || !files.iter().all(|f| f.is_dir()) {
+            return None;
+        }
+        d.real.set(false); // Windows does not send the mouse here while something is dragged
+        d.moved(x);
+        Some(Goal::Sidebar)
+    }
+    fn left(&self) {
+        self.0.left_alone();
+    }
+    fn dropped(&self, files: Vec<PathBuf>, _: Goal, _: How, _: Option<(i32, i32, bool)>) {
+        files.iter().for_each(|f| stack::add(f));
+        self.0.left_alone();
+    }
+}
+
+/// Something is dragged to the edge of the screen, so a hidden dock comes out for it.
+struct Wake(Rc<Dock>);
+
+impl Drops for Wake {
+    fn over(&self, _: &[PathBuf], _: i32, _: i32) -> Option<Goal> {
+        self.0.edge(true);
+        Some(Goal::Sidebar)
+    }
+    fn left(&self) {
+        self.0.edge(false);
+    }
+    fn dropped(&self, _: Vec<PathBuf>, _: Goal, _: How, _: Option<(i32, i32, bool)>) {}
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Dot {
+    Front, // a little larger
+    Open,
+    Behind, // grey: it runs, but has no window
+}
+
+/// What there is to see of icon `i`: where it starts and how large it is, how high it hops, and its dot.
 struct Shown {
     i: usize,
     at: (f32, f32),
     hop: f32,
-    dot: Option<bool>,
+    dot: Option<Dot>,
 }
 
 /// Where everything lies in one picture of the dock. The places given to it are those along the edge of the screen.
@@ -310,15 +361,16 @@ impl Size {
 const REACH: f32 = 2.9; // so many icons from the mouse the magnification ends
 
 /// The dock at rest: the middle of every icon, then both dividers and both ends of the glass.
-/// The first divider comes after `p` icons, the second before the last icon. Without anything in between they are one.
-fn rest(n: usize, p: usize, z: &Size, room: (f32, f32)) -> Vec<f32> {
+/// The first divider comes after `p` icons, the second before the last `q`: the folders and the bin. Without anything in
+/// between they are one.
+fn rest(n: usize, p: usize, q: usize, z: &Size, room: (f32, f32)) -> Vec<f32> {
     let (step, split) = (z.icon + z.space, z.space * 2.0); // `split` is the room for a divider
-    let two = p + 1 < n;
+    let two = p + q < n;
     let total = n as f32 * step - z.space + if two { 2.0 * split } else { split };
     let left = room.0 + (room.1 - room.0 - total) / 2.0;
-    let mid = |i: usize| left + i as f32 * step + z.icon / 2.0 + split * ((i >= p) as i32 + (two && i + 1 == n) as i32) as f32;
+    let mid = |i: usize| left + i as f32 * step + z.icon / 2.0 + split * ((i >= p) as i32 + (two && i + q >= n) as i32) as f32;
     let cut = |i: usize| mid(i) - (z.icon + z.space + split) / 2.0;
-    (0..n).map(mid).chain([cut(p), cut(n - 1), left - z.pad, left + total + z.pad]).collect()
+    (0..n).map(mid).chain([cut(p), cut(n - q), left - z.pad, left + total + z.pad]).collect()
 }
 
 /// The places of `rest` for the current mouse position, given as the position and how far the icons have grown (0 to 1).
@@ -338,9 +390,9 @@ fn spread(at: &[f32], z: &Size, mouse: Option<(f32, f32)>) -> (Vec<(f32, f32)>, 
 }
 
 /// The icon at this place along the edge. Icons share the gap between them, the space around a divider belongs to none.
-/// `p` icons come before the first divider.
-fn hit(m: f32, b: &[(f32, f32)], p: usize, space: f32) -> Option<usize> {
-    let cuts = [p, b.len().saturating_sub(1)];
+/// `p` icons come before the first divider and `q` after the second.
+fn hit(m: f32, b: &[(f32, f32)], p: usize, q: usize, space: f32) -> Option<usize> {
+    let cuts = [p, b.len().saturating_sub(q)];
     let sp = space / 2.0;
     (0..b.len()).find(|&i| {
         let l = if i == 0 || cuts.contains(&i) { b[i].0 - sp } else { (b[i - 1].0 + b[i - 1].1 + b[i].0) / 2.0 };
@@ -404,10 +456,10 @@ fn land(x: f32, far: bool, i: usize, was: Land, home: &[f32], p: usize, z: &Size
 }
 
 /// The new order of `n` icons when icon `i` lands, as their old numbers, and how many now come before the first divider.
-/// A removed icon is left out, or becomes the last of the open apps when its app is `open`. Apps and the bin never move.
-fn order(n: usize, p: usize, i: usize, to: Land, open: bool) -> (Vec<usize>, usize) {
+/// A removed icon is left out, or becomes the last of the open apps when its app is `open`. Apps and the last `q` never move.
+fn order(n: usize, p: usize, q: usize, i: usize, to: Land, open: bool) -> (Vec<usize>, usize) {
     let mut v: Vec<usize> = (0..n).collect();
-    if to == Land::Home || i == 0 || i + 1 >= n {
+    if to == Land::Home || i == 0 || i + q >= n {
         return (v, p);
     }
     v.remove(i);
@@ -416,15 +468,16 @@ fn order(n: usize, p: usize, i: usize, to: Land, open: bool) -> (Vec<usize>, usi
         v.insert((k + 1).min(p), i);
         p += 1;
     } else if open {
-        v.insert(n - 2, i);
+        v.insert(n - q - 1, i);
     }
     (v, p)
 }
 
 /// The places of `rest` while icon `i` is in the air: a gap is open where it would land. A removed one stays at `now`.
-fn parted(n: usize, p: usize, i: usize, to: Land, now: f32, z: &Size, room: (f32, f32)) -> Vec<f32> {
-    let (new, p) = order(n, p, i, to, false);
-    let r = rest(new.len(), p, z, room);
+#[allow(clippy::too_many_arguments)]
+fn parted(n: usize, p: usize, q: usize, i: usize, to: Land, now: f32, z: &Size, room: (f32, f32)) -> Vec<f32> {
+    let (new, p) = order(n, p, q, i, to, false);
+    let r = rest(new.len(), p, q, z, room);
     let mut v = vec![now; n];
     new.iter().zip(&r).for_each(|(&o, x)| v[o] = *x);
     v.extend(&r[new.len()..]);
@@ -469,8 +522,12 @@ impl Dock {
             spent: Default::default(),
             ghost,
             lift: Default::default(),
+            behind: Default::default(),
+            stack: Default::default(),
         });
         attach(hwnd, d.clone());
+        let _ = explorer::accept(hwnd, Rc::new(Landing(d.clone())));
+        let _ = explorer::accept(d.edge.hwnd, Rc::new(Wake(d.clone())));
         Ok(d)
     }
 
@@ -649,7 +706,9 @@ impl Dock {
     }
 
     pub fn menu_closed(&self) {
-        if self.held.replace(false) {
+        // It may have closed because another one opened.
+        let other = app().menu().open.get() || self.stack.get().is_some_and(|s| s.on());
+        if !other && self.held.replace(false) {
             self.stay();
             self.animate();
         }
@@ -716,6 +775,7 @@ impl Dock {
         if cat.list.is_empty() {
             return Ok(()); // still reading the app list
         }
+        let _t = trace::Span::new("reload");
         let known = |id: &str, name: &str| cat.by_id(id).cloned().unwrap_or(Entry { name: name.into(), id: id.into(), target: String::new() });
         let mut v = vec![Tile { entry: known(APPS, "Apps"), pinned: true, wins: vec![] }];
         for id in pins() {
@@ -734,6 +794,7 @@ impl Dock {
                 None => extra.push(Tile { entry: e, pinned: false, wins: vec![h] }),
             }
         }
+        self.learn(&v, &mut extra);
         for (id, b) in self.bounce.borrow_mut().iter_mut() {
             match v.iter().chain(&extra).find(|t| t.entry.id == *id) {
                 Some(t) if t.wins.is_empty() => {}
@@ -743,6 +804,7 @@ impl Dock {
         }
         extra.sort_by_key(|t| old.iter().position(|o| *o == t.entry.id).unwrap_or(usize::MAX));
         v.extend(extra);
+        v.extend(stack::folders().into_iter().map(|f| Tile { entry: Entry { name: f.name(), id: f.id(), target: String::new() }, pinned: false, wins: vec![] }));
         v.push(Tile { entry: known(BIN, "Recycle Bin"), pinned: true, wins: vec![] });
         let z = self.sized(v.len());
         let px = (z.icon * z.mag).ceil() as i32;
@@ -752,6 +814,31 @@ impl Dock {
         self.take(v);
         self.fit()?;
         self.render()
+    }
+
+    /// Finds the apps that run without a window. One that is not pinned stays in the dock then, as long as it was seen open.
+    fn learn(&self, pinned: &[Tile], extra: &mut Vec<Tile>) {
+        if !app().cfg().b("dock.background", true) {
+            return;
+        }
+        self.behind.learn(pinned.iter().chain(extra.iter()).map(|t| (t.entry.id.as_str(), &t.wins[..])));
+        let old = self.tiles.borrow();
+        let is = |t: &Tile, o: &Tile| t.entry.id == o.entry.id;
+        if old.iter().any(|o| !o.wins.is_empty() && !pinned.iter().chain(extra.iter()).any(|t| is(t, o) && !t.wins.is_empty())) {
+            self.behind.watch();
+            unsafe { SetTimer(Some(self.hwnd), LOOK, 900, None) };
+        }
+        let lost: Vec<Tile> = old.iter().filter(|o| self.behind.met(&o.entry.id) && !pinned.iter().chain(extra.iter()).any(|t| is(t, o))).map(|o| Tile { pinned: false, wins: vec![], ..o.clone() }).collect();
+        let open = pinned.iter().chain(extra.iter()).filter(|t| !t.wins.is_empty()).map(|t| &t.entry);
+        self.behind.look(pinned.iter().filter(|t| t.wins.is_empty()).chain(&lost).map(|t| &t.entry), open);
+        extra.extend(lost.into_iter().filter(|t| self.behind.has(&t.entry.id)));
+    }
+
+    /// Called every two seconds: an app without a window may have ended, or started.
+    pub fn look_behind(&self) {
+        if !self.covered.get() && self.drag.borrow().is_none() && self.behind.due() && app().cfg().b("dock.background", true) {
+            let _ = self.reload();
+        }
     }
 
     /// Shows this list of icons. During a drag they glide to their new places.
@@ -775,7 +862,7 @@ impl Dock {
     /// Keeps the drawing surface only as large as the dock can get, plus room for the names.
     fn fit(&self) -> Result<()> {
         let (a, z, room, side) = (app(), self.size(), self.room.get(), self.side());
-        let ends = rest(self.tiles.borrow().len(), self.kept(), &z, room);
+        let ends = rest(self.tiles.borrow().len(), self.kept(), self.tail(), &z, room);
         let mut name = 0f32;
         for t in self.tiles.borrow().iter().filter(|_| side.upright()) {
             name = name.max(label_width(&a.gfx, &t.entry.name, a.scale)?.min(self.longest()));
@@ -809,10 +896,10 @@ impl Dock {
 
     /// Where everything should rest now. A lifted icon leaves a gap where it would land.
     fn goal(&self, z: &Size) -> Vec<f32> {
-        let (n, p, room) = (self.tiles.borrow().len(), self.kept(), self.room.get());
+        let (n, p, q, room) = (self.tiles.borrow().len(), self.kept(), self.tail(), self.room.get());
         let to = self.drag.borrow().as_ref().filter(|d| d.phase == Phase::Held).map(|d| d.to);
-        let (Some(i), Some(to)) = (self.held_at(), to) else { return rest(n, p, z, room) };
-        parted(n, p, i, to, self.row.borrow().get(i).map_or(0.0, |s| s.x), z, room)
+        let (Some(i), Some(to)) = (self.held_at(), to) else { return rest(n, p, q, z, room) };
+        parted(n, p, q, i, to, self.row.borrow().get(i).map_or(0.0, |s| s.x), z, room)
     }
 
     /// Where everything is right now, see `spread`.
@@ -908,7 +995,7 @@ impl Dock {
             i,
             at: pos[i],
             hop: self.bounce.borrow().get(&t.entry.id).map_or(0.0, |b| b.height() * z.icon * 0.44),
-            dot: (!t.wins.is_empty()).then(|| t.wins.contains(&a.active.get())),
+            dot: if t.wins.contains(&a.active.get()) { Some(Dot::Front) } else if !t.wins.is_empty() { Some(Dot::Open) } else { self.behind.has(&t.entry.id).then_some(Dot::Behind) },
         });
         art.draw(&to, &view, ends, all, |i, x, y, s| self.icons.paint(&to, &tiles[i].entry.id, x, y, s));
         trace::note("last icon", t0, pos[pos.len() - 1].0);
@@ -927,7 +1014,7 @@ impl Dock {
 
     /// The icon at the mouse.
     fn hit(&self) -> Option<usize> {
-        hit(self.aim.get(), &self.boxes.borrow(), self.kept(), self.size().space)
+        hit(self.aim.get(), &self.boxes.borrow(), self.kept(), self.tail(), self.size().space)
     }
 
     fn animate(&self) {
@@ -999,9 +1086,14 @@ impl Dock {
         self.drag.borrow().as_ref().is_some_and(|d| d.phase != Phase::Down)
     }
 
-    /// Apps and the bin keep their places.
+    /// Apps, the folders and the bin keep their places.
     fn movable(&self, i: usize) -> bool {
-        i > 0 && i + 1 < self.tiles.borrow().len()
+        i > 0 && i + self.tail() < self.tiles.borrow().len()
+    }
+
+    /// How many icons come after the second divider: the folders and the bin.
+    fn tail(&self) -> usize {
+        1 + self.tiles.borrow().iter().filter(|t| stack::path(&t.entry.id).is_some()).count()
     }
 
     /// The button went down here. That becomes a click, or a drag when the mouse moves on.
@@ -1025,7 +1117,7 @@ impl Dock {
             phase: Phase::Down,
             down: (x, up),
             hold: (b.0 + b.1 / 2.0 - x, z.middle(b.1) - up),
-            off: rest(n, self.kept(), &z, self.room.get())[i] - x,
+            off: rest(n, self.kept(), self.tail(), &z, self.room.get())[i] - x,
             at: Default::default(),
             far: false,
             to: Land::Home,
@@ -1065,7 +1157,7 @@ impl Dock {
         let far = match self.drag.borrow_mut().as_mut().filter(|d| d.phase == Phase::Held) {
             Some(d) => {
                 d.far = far(self.high.get() + d.hold.1, d.far, &z);
-                d.to = land(x + d.off, d.far, i, d.to, &rest(n, p, &z, self.room.get()), p, &z);
+                d.to = land(x + d.off, d.far, i, d.to, &rest(n, p, self.tail(), &z, self.room.get()), p, &z);
                 d.far
             }
             None => return,
@@ -1099,7 +1191,7 @@ impl Dock {
         let (Some(i), n, p) = (self.held_at(), self.tiles.borrow().len(), self.kept()) else { return self.cancel() };
         let Some((id, to)) = self.drag.borrow().as_ref().map(|d| (d.id.clone(), d.to)) else { return };
         let old = self.tiles.borrow().clone();
-        let (new, q) = order(n, p, i, to, !old[i].wins.is_empty());
+        let (new, q) = order(n, p, self.tail(), i, to, !old[i].wins.is_empty());
         self.fly_home();
         if to != Land::Home && (i >= p || !new.iter().copied().eq(0..n)) {
             let v: Vec<Tile> = new.iter().enumerate().map(|(j, &o)| Tile { pinned: j < q || j + 1 == new.len(), ..old[o].clone() }).collect();
@@ -1179,6 +1271,9 @@ impl Dock {
             Some(t) => (t.entry.id.clone(), t.wins.clone()),
             None => return,
         };
+        if let Some(p) = stack::path(&id) {
+            return self.unfold(i, p);
+        }
         if let ([w], Some(g)) = (&wins[..], app().genie.get()) {
             if g.turn(*w) {
                 return; // it was still on its way
@@ -1197,13 +1292,27 @@ impl Dock {
         }
     }
 
+    /// Shows what is in a folder, above its icon.
+    fn unfold(&self, i: usize, p: PathBuf) {
+        let (a, z) = (app(), self.size());
+        let Some(s) = self.stack.get().cloned().or_else(|| {
+            let _ = self.stack.set(Stack::new(&a.compose).ok()?);
+            self.stack.get().cloned()
+        }) else { return };
+        let (x, n) = self.boxes.borrow()[i];
+        self.held.set(true); // a dock that hides waits until it is closed
+        if s.show(beside(self.floor.get(), x + n / 2.0, z.gap + z.pad + n + 10.0 * a.scale), p).is_err() {
+            self.menu_closed();
+        }
+    }
+
     /// The menu of the dock itself, for the empty space between icons.
     fn own_menu(&self) -> Result<()> {
         let (a, z) = (app(), self.size());
         self.held.set(true);
         let mut v = vec![Item::new(hiding_label(), toggle_hiding), Item::line(), Item::info("Position on Screen", "")];
         v.extend(SIDES.map(|(s, name)| Item::new(name, move || move_to(s)).check(Side::of(s) == self.side())));
-        v.extend([Item::line(), Item::new("Dock Settings...", edit_settings)]);
+        v.extend([Item::line(), Item::new("Add Folder...", stack::ask), Item::new("Dock Settings...", edit_settings)]);
         a.menu().show(beside(self.floor.get(), self.aim.get(), z.gap + z.plate() + 8.0 * a.scale), v)
     }
 
@@ -1229,6 +1338,8 @@ impl Dock {
             v.push(Item::new(if taskbar::is_hidden_by_us() { "Show Windows Taskbar" } else { "Hide Windows Taskbar" }, taskbar::toggle));
             v.push(Item::new(hiding_label(), toggle_hiding));
             v.push(Item::new("Dock Settings...", edit_settings));
+        } else if let Some(p) = stack::path(&id) {
+            v.extend(stack::menu(p));
         } else {
             let o = id.clone();
             v.push(Item::new(if t.wins.is_empty() { "Open" } else { "New Window" }, move || apps::open(&o)));
@@ -1249,6 +1360,14 @@ impl Dock {
                 v.push(Item::new("Quit", move || {
                     for h in &w {
                         unsafe { let _ = PostMessageW(Some(*h), WM_CLOSE, WPARAM(0), LPARAM(0)); }
+                    }
+                }));
+            } else if self.behind.has(&id) {
+                v.push(Item::line());
+                v.push(Item::new("Stop Running in Background", move || {
+                    if let Some(d) = app().dock.get() {
+                        d.behind.stop(&id);
+                        unsafe { SetTimer(Some(d.hwnd), LOOK, 900, None) };
                     }
                 }));
             }
@@ -1275,7 +1394,8 @@ impl Dock {
             let (x, y) = boxes.get(i).map_or((0.0, 0.0), |b| floor.xy(b.0 + b.1 / 2.0, z.middle(b.1)));
             let held = drag.as_ref().filter(|_| lifted == Some(i)).map_or(String::new(), |d| format!(" | lands at {:?}", d.to));
             let hop = self.bounce.borrow().get(&t.entry.id).map_or(String::new(), |b| format!(" | hops={:.2}", b.height()));
-            format!("{} | {} | pinned={} | x={x:.0} y={y:.0}{held}{hop} | windows={}", t.entry.name, t.entry.id, t.pinned, t.wins.len())
+            let behind = if t.wins.is_empty() && self.behind.has(&t.entry.id) { " | background" } else { "" };
+            format!("{} | {} | pinned={} | x={x:.0} y={y:.0}{held}{hop}{behind} | windows={}", t.entry.name, t.entry.id, t.pinned, t.wins.len())
         };
         tiles.iter().enumerate().map(line).collect::<Vec<_>>().join("\n")
     }
@@ -1422,6 +1542,8 @@ impl Win for Dock {
             }
             WM_MOUSELEAVE if self.holding() => {}
             WM_MOUSELEAVE => self.left_alone(),
+            // Or an open menu or folder would close already when the button goes down, and the click would open it again.
+            WM_MOUSEACTIVATE => return Some(LRESULT(MA_NOACTIVATE as isize)),
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 let (x, up) = self.spot(l);
                 if up <= self.reach() {
@@ -1437,6 +1559,12 @@ impl Win for Dock {
             STEP => {
                 self.step();
                 self.pace.done();
+            }
+            WM_TIMER if w.0 == LOOK => {
+                unsafe {
+                    let _ = KillTimer(Some(h), LOOK);
+                }
+                self.look_behind();
             }
             WM_TIMER if w.0 == LINGER => {
                 unsafe {
@@ -1468,11 +1596,16 @@ impl Win for Dock {
                 } else if app().menu().open.get() {
                     app().menu().close();
                 } else if let Some(i) = i {
-                    self.click(i);
+                    // A second click on a folder closes it again.
+                    let shown = self.stack.get().and_then(|s| s.close());
+                    if shown.is_none() || shown != stack::path(&self.tiles.borrow()[i].entry.id) {
+                        self.click(i);
+                    }
                 }
             }
             WM_RBUTTONUP => {
                 self.aim.set(self.spot(l).0);
+                self.stack.get().map(|s| s.close());
                 let _ = match self.hit() {
                     Some(i) => self.context(i),
                     None => self.own_menu(),
@@ -1504,7 +1637,7 @@ mod tests {
         let mut worst = (0.0f32, 0.0, 0);
         let mut turns = 0;
         for (n, p) in [(14, 11), (12, 11), (3, 2)] {
-            let row = rest(n, p, &z, SCREEN);
+            let row = rest(n, p, 1, &z, SCREEN);
             let at = |m: f32| {
                 let (t, ends) = spread(&row, &z, Some((m, 1.0)));
                 t.iter().map(|t| t.0 + t.1 / 2.0).chain(ends).collect::<Vec<_>>()
@@ -1525,7 +1658,7 @@ mod tests {
             }
         }
         // At rest the icons stand in line, and a grown icon stays centred under the mouse.
-        let row = rest(14, 11, &z, SCREEN);
+        let row = rest(14, 11, 1, &z, SCREEN);
         let (t, [_, _, l, r]) = spread(&row, &z, None);
         assert!((l + r - 1920.0).abs() < 0.01 && t.iter().all(|t| t.1 == 50.0) && (t[1].0 - t[0].0 - 62.5).abs() < 0.01 && (t[13].0 - t[12].0 - 87.5).abs() < 0.01);
         let (g, _) = spread(&row, &z, Some((t[13].0 + 25.0, 1.0)));
@@ -1564,7 +1697,7 @@ mod tests {
         ] {
             let c = sizes(size, mag, gap);
             let of = |n| Size::of(n, &c, s, room.1 - room.0, false);
-            let (z, row) = (of(n), rest(n, p, &of(n), room));
+            let (z, row) = (of(n), rest(n, p, 1, &of(n), room));
             let (w, h) = picture(Side::Bottom, &z, row[n + 3] - row[n + 2], of(0).height(), 0.0, room, s);
             assert_eq!((w, h), want);
             assert_eq!(corner(f, room, w, h), (left, (left, 1200 - h)));
@@ -1600,7 +1733,7 @@ mod tests {
                 let c = sizes(size, mag, gap);
                 let of = |n| Size::of(n, &c, s, room.1 - room.0, side.upright());
                 let (z, p) = (of(n), (n * 2 / 3).max(1));
-                let row = rest(n, p, &z, room);
+                let row = rest(n, p, 1, &z, room);
                 let long = row[n + 3] - row[n + 2];
                 let name = (200.0, 31.0);
                 let (w, h) = picture(side, &z, long, of(0).height(), name.0, room, s);
@@ -1643,7 +1776,7 @@ mod tests {
                         }, "{}", what(i, m));
                         for t in [0.02, 0.5, 0.98] {
                             let (x, y) = (r.left + (r.right - r.left) * t, r.top + (r.bottom - r.top) * t);
-                            assert_eq!(hit(f.back(x, y).0, &boxes, p, z.space), Some(i), "{}", what(i, m));
+                            assert_eq!(hit(f.back(x, y).0, &boxes, p, 1, z.space), Some(i), "{}", what(i, m));
                         }
                         // Its name is beside or above it.
                         let (x, y) = v.label(boxes[i], name, s);
@@ -1664,7 +1797,7 @@ mod tests {
                         let (q, _) = v.divider(cut)[0];
                         let (wide, high) = (q.right - q.left, q.bottom - q.top);
                         assert!(if side.upright() { high == 1 && wide > 5 } else { wide == 1 && high > 5 }, "{wide} {high}");
-                        assert_eq!(hit(cut, &boxes, p, z.space), None, "{}", what(i, m));
+                        assert_eq!(hit(cut, &boxes, p, 1, z.space), None, "{}", what(i, m));
                     }
                 }
             }
@@ -1688,7 +1821,7 @@ mod tests {
         assert_eq!(strips, [RECT { left: 0, top: 1199, right: 1920, bottom: 1200 }, RECT { left: 0, top: 35, right: 1, bottom: 1200 }, RECT { left: 1919, top: 35, right: 1920, bottom: 1200 }]);
         for (side, (f, room)) in ALL.map(|side| (side, stage(side))) {
             let z = Size::of(9, &sizes(40.0, 1.5, 6.0), 1.25, room.1 - room.0, side.upright());
-            let row = rest(9, 6, &z, room);
+            let row = rest(9, 6, 1, &z, room);
             let at = |shown: f32| View { floor: f, from: 0.0, base: base(&z, shown, 1.25), z: &z }.area((row[11], row[12]), (0.0, z.plate()));
             let out = |r: D2D_RECT_F| [r.top - 1200.0, -r.right, r.left - 1920.0][side as usize]; // how far it is beyond the edge
             assert_eq!(out(at(1.0)), -(z.gap + z.plate()), "{side:?}");
@@ -1716,7 +1849,7 @@ mod tests {
     #[test]
     fn icons_can_be_dragged_on_every_side() {
         for (side, (f, room)) in ALL.map(|side| (side, stage(side))) {
-            let home = rest(9, 6, &SIZE, room);
+            let home = rest(9, 6, 1, &SIZE, room);
             let drop = |(x, y): (f32, f32), i: usize, was: Land| {
                 let (along, up) = f.back(x, y);
                 land(along, far(up, was == Land::Gone, &SIZE), i, was, &home, 6, &SIZE)
@@ -1759,7 +1892,7 @@ mod tests {
                 let (f, room) = (Floor { side, w: sw as f32, h: sh as f32 }, if side.upright() { (bar, sh as f32) } else { (0.0, sw as f32) });
                 let of = |n| Size::of(n, &c, s, room.1 - room.0, side.upright());
                 let (n, z) = (names.len(), of(names.len()));
-                let row = rest(n, 6, &z, room);
+                let row = rest(n, 6, 1, &z, room);
                 let (boxes, ends) = spread(&row, &z, busy.then_some((row[5], 1.0)));
                 let mut art = Art::new(&g, &z, row[n + 3] - row[n + 2], side.upright(), 0.0, s, light).unwrap();
                 let most = if side.upright() { LONGEST * s } else { f32::INFINITY };
@@ -1769,7 +1902,7 @@ mod tests {
                 let v = View { floor: Floor { side, w: w as f32, h: h as f32 }, from: from as f32, base: base(&z, 1.0, s), z: &z };
                 let surf = Surface::new(&g, HWND::default(), w, h).unwrap();
                 let to = surf.canvas();
-                let shown = (0..n).map(|i| Shown { i, at: boxes[i], hop: if busy && i == 1 { z.icon * 0.44 } else { 0.0 }, dot: [None, Some(false), None, Some(true), None, None, Some(false), Some(false), None][i] });
+                let shown = (0..n).map(|i| Shown { i, at: boxes[i], hop: if busy && i == 1 { z.icon * 0.44 } else { 0.0 }, dot: [None, Some(Dot::Open), None, Some(Dot::Front), None, None, Some(Dot::Open), Some(Dot::Open), None][i] });
                 art.draw(&to, &v, ends, shown, |i, x, y, s| to.put(&icons[i], x, y, s, s));
                 if busy {
                     let t = art.label(&g, names[5], most).unwrap();
@@ -1817,7 +1950,25 @@ mod tests {
 
     /// A dock with Apps, five pinned icons, two open apps and the bin.
     fn nine() -> Vec<f32> {
-        rest(9, 6, &SIZE, SCREEN)
+        rest(9, 6, 1, &SIZE, SCREEN)
+    }
+
+    #[test]
+    fn folders_stay_beside_the_bin() {
+        for (n, p, q) in [(4, 1, 3), (9, 4, 3), (12, 6, 5), (10, 6, 4)] {
+            let r = rest(n, p, q, &SIZE, SCREEN);
+            let gaps: Vec<_> = r[..n].windows(2).map(|w| w[1] - w[0]).collect();
+            let wide: Vec<_> = (1..n).filter(|i| gaps[i - 1] > SIZE.icon + SIZE.space + 1.0).collect();
+            assert_eq!(wide, if p + q < n { vec![p, n - q] } else { vec![p] }, "the dividers of {n} {p} {q}");
+            assert!(r[n - q - 1] < r[n + 1] && r[n + 1] < r[n - q]);
+            for i in 0..n {
+                for (to, open) in [(Land::Pin(0), true), (Land::Pin(p.saturating_sub(1)), false), (Land::Gone, true), (Land::Gone, false)] {
+                    let (v, _) = order(n, p, q, i, to, open);
+                    assert_eq!(v[v.len() - q..], (n - q..n).collect::<Vec<_>>()[..], "{n} {p} {q} {i} {to:?}");
+                    assert_eq!(v[0], 0);
+                }
+            }
+        }
     }
 
     #[test]
@@ -1853,21 +2004,21 @@ mod tests {
             assert_eq!(at(home[1], i, Land::Pin(5)), Land::Pin(0));
             assert_eq!(land(home[2], true, i, Land::Pin(1), &home, 6, &SIZE), Land::Home, "nothing to remove");
         }
-        let bare = rest(3, 1, &SIZE, SCREEN); // no pinned icons yet
+        let bare = rest(3, 1, 1, &SIZE, SCREEN); // no pinned icons yet
         assert_eq!(land(bare[0], false, 1, Land::Home, &bare, 1, &SIZE), Land::Pin(0));
     }
 
     #[test]
     fn a_drop_gives_the_new_order() {
         // 0 Apps, 1 to 3 pinned, 4 and 5 open, 6 bin
-        assert_eq!(order(7, 4, 1, Land::Pin(2), false), (vec![0, 2, 3, 1, 4, 5, 6], 4));
-        assert_eq!(order(7, 4, 3, Land::Pin(0), true), (vec![0, 3, 1, 2, 4, 5, 6], 4));
-        assert_eq!(order(7, 4, 2, Land::Pin(1), false), ((0..7).collect(), 4));
-        assert_eq!(order(7, 4, 5, Land::Pin(1), true), (vec![0, 1, 5, 2, 3, 4, 6], 5)); // pins an open app
-        assert_eq!(order(7, 4, 4, Land::Pin(3), true), ((0..7).collect(), 5));
-        assert_eq!(order(7, 4, 2, Land::Gone, false), (vec![0, 1, 3, 4, 5, 6], 3));
-        assert_eq!(order(7, 4, 2, Land::Gone, true), (vec![0, 1, 3, 4, 5, 2, 6], 3)); // still open, so it stays visible
-        assert_eq!(order(3, 2, 1, Land::Gone, true), (vec![0, 1, 2], 1));
+        assert_eq!(order(7, 4, 1, 1, Land::Pin(2), false), (vec![0, 2, 3, 1, 4, 5, 6], 4));
+        assert_eq!(order(7, 4, 1, 3, Land::Pin(0), true), (vec![0, 3, 1, 2, 4, 5, 6], 4));
+        assert_eq!(order(7, 4, 1, 2, Land::Pin(1), false), ((0..7).collect(), 4));
+        assert_eq!(order(7, 4, 1, 5, Land::Pin(1), true), (vec![0, 1, 5, 2, 3, 4, 6], 5)); // pins an open app
+        assert_eq!(order(7, 4, 1, 4, Land::Pin(3), true), ((0..7).collect(), 5));
+        assert_eq!(order(7, 4, 1, 2, Land::Gone, false), (vec![0, 1, 3, 4, 5, 6], 3));
+        assert_eq!(order(7, 4, 1, 2, Land::Gone, true), (vec![0, 1, 3, 4, 5, 2, 6], 3)); // still open, so it stays visible
+        assert_eq!(order(3, 2, 1, 1, Land::Gone, true), (vec![0, 1, 2], 1));
     }
 
     #[test]
@@ -1875,7 +2026,7 @@ mod tests {
         for (n, open) in (2..10).flat_map(|n| [(n, true), (n, false)]) {
             for (p, i) in (1..n).flat_map(|p| (0..n).map(move |i| (p, i))) {
                 for to in (0..n + 2).map(Land::Pin).chain([Land::Home, Land::Gone]) {
-                    let (v, q) = order(n, p, i, to, open);
+                    let (v, q) = order(n, p, 1, i, to, open);
                     let mut all = v.clone();
                     all.sort();
                     let gone = to == Land::Gone && !open && i > 0 && i + 1 < n;
@@ -1886,7 +2037,7 @@ mod tests {
                     assert_eq!(others(&v), others(&(0..n).collect::<Vec<_>>()), "the others keep their order");
                     // The gap is exactly where the icon lands, so nothing moves after the drop.
                     if to != Land::Gone {
-                        let (gap, done) = (parted(n, p, i, to, 0.0, &SIZE, SCREEN), rest(n, q, &SIZE, SCREEN));
+                        let (gap, done) = (parted(n, p, 1, i, to, 0.0, &SIZE, SCREEN), rest(n, q, 1, &SIZE, SCREEN));
                         assert!(v.iter().enumerate().all(|(j, &o)| gap[o] == done[j]) && gap[n..] == done[n..]);
                     }
                 }
@@ -1940,7 +2091,7 @@ mod tests {
     fn a_drag_never_makes_icons_jump() {
         let z = SIZE;
         for (n, p, i) in [(9, 6, 1), (9, 6, 5), (9, 6, 7), (4, 2, 2), (3, 1, 1)] {
-            let home = rest(n, p, &z, SCREEN);
+            let home = rest(n, p, 1, &z, SCREEN);
             let mut row: Vec<Spot> = home.iter().map(|x| Spot { x: *x, v: 0.0 }).collect();
             let mut to = if i < p { Land::Pin(i - 1) } else { Land::Home };
             let (l, r) = (home[0] - 100.0, home[n - 1] + 100.0);
@@ -1950,7 +2101,7 @@ mod tests {
                 if seen.last() != Some(to) {
                     seen.push(*to);
                 }
-                let goal = parted(n, p, i, *to, row[i].x, &z, SCREEN);
+                let goal = parted(n, p, 1, i, *to, row[i].x, &z, SCREEN);
                 let mut calm = true;
                 for (k, (s, x)) in row.iter_mut().zip(&goal).enumerate() {
                     let old = s.x;

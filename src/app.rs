@@ -76,9 +76,9 @@ impl App {
     pub fn right(&self) -> i32 {
         self.sw - self.dock.get().map_or(0, |d| d.keeps_right())
     }
-    /// Something that belongs to the menu bar is open: a menu, Control Center or Notification Center.
+    /// Something that belongs to the menu bar is open: a menu, Control Center or Notification Center. So does a folder of the dock.
     pub fn bar_busy(&self) -> bool {
-        self.menu().open.get() || self.control.get().is_some_and(|c| c.open.get()) || self.center.get().is_some_and(|c| c.open.get())
+        self.menu().open.get() || self.dock.get().and_then(|d| d.stack.get()).is_some_and(|s| s.on()) || self.control.get().is_some_and(|c| c.open.get()) || self.center.get().is_some_and(|c| c.open.get())
     }
     pub fn light(&self) -> bool {
         sys::light(&self.cfg().s("look.theme", "auto"))

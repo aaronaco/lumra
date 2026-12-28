@@ -575,7 +575,7 @@ impl Look<'_> {
     }
 
     /// A name under a picture, in one or two lines. Gives back how wide it is.
-    fn label(&self, f: &IDWriteTextFormat, s: &str, r: D2D_RECT_F) -> Result<(IDWriteTextLayout, D2D_RECT_F)> {
+    pub fn label(&self, f: &IDWriteTextFormat, s: &str, r: D2D_RECT_F) -> Result<(IDWriteTextLayout, D2D_RECT_F)> {
         let t: Vec<u16> = s.encode_utf16().collect();
         let b = self.big(r);
         unsafe {

@@ -41,6 +41,7 @@ minimize = "genie"      # how windows go into the dock: genie (they bend, as on 
 icon_plates = true      # put every icon on a matching rounded tile
 autohide = false        # true = slide away when not used, back when the mouse rests at that edge
 autohide_delay = 100    # how long the mouse rests there first, in milliseconds
+background = true       # a grey dot under apps that go on running after their last window closed
 hide_windows_taskbar = true
 
 [widgets]
@@ -69,4 +70,5 @@ files = true            # also search files by name, on all drives of this PC
 skip = ""               # names of folders that the file search leaves out, such as "Games, Backup"
 web = true              # offer a web search as the last result
 web_address = "https://www.google.com/search?q="
-
+clipboard = false       # true = remember copied texts and files for 8 hours, only in memory. In the search box: Ctrl+4, or a click on the round button beside it
+clipboard_hotkey = "alt+shift+v" # shows them at once, "" for none

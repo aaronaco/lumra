@@ -5,7 +5,7 @@ use crate::{
     gfx::*,
     own,
     signs::{self, Sign, sign},
-    sys,
+    stack, sys,
 };
 use std::{
     cell::RefCell,
@@ -178,7 +178,7 @@ impl Icons {
         }
         let t = tiles.entry(id.into()).or_default();
         t.size = px;
-        if id.is_empty() || id == APPS || own::by_id(id).is_some() || id == BIN && app().cfg().b("dock.icon_plates", true) {
+        if id.is_empty() || id == APPS || own::by_id(id).is_some() || stack::path(id).is_some() || id == BIN && app().cfg().b("dock.icon_plates", true) {
             t.pic = self.draw(px, id, None).ok();
         } else {
             let _ = loader().send((self.owner.0 as isize, id.into(), px));
@@ -224,6 +224,9 @@ impl Icons {
         unsafe {
             if id == BIN && plates {
                 return signs::bin(rt, s, sys::bin_full(), light);
+            }
+            if let Some(p) = stack::path(id) {
+                return stack::icon(rt, &p, s);
             }
             if id == APPS {
                 // Our own drawing: a grid of coloured dots.

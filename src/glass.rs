@@ -114,6 +114,16 @@ impl Pane {
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
         WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
+        WM_CLOSE => {
+            // Task Manager and the like may take the glass for the window. The window that stands on it decides, and a
+            // panel of the desktop has none and stays.
+            if let Ok(top) = unsafe { GetWindow(h, GW_ENABLEDPOPUP) }
+                && top != h
+            {
+                let _ = unsafe { PostMessageW(Some(top), m, w, l) };
+            }
+            LRESULT(0)
+        }
         _ => unsafe { DefWindowProcW(h, m, w, l) },
     }
 }

@@ -274,7 +274,7 @@ pub fn drawing(g: &Gfx, d: Drawing, n: i32) -> Result<Pic> {
 }
 
 /// A blue folder: the back with its tab, a sheet that looks out, and a front of brighter glass.
-fn folder(rt: &ID2D1RenderTarget, n: f32) -> Result<()> {
+pub fn folder(rt: &ID2D1RenderTarget, n: f32) -> Result<()> {
     let k = n / 100.0;
     let at = |x: f32, y: f32| Vector2 { X: x * k, Y: y * k };
     let stop = |p: f32, c: [f32; 3]| D2D1_GRADIENT_STOP { position: p, color: rgba(c[0], c[1], c[2], 1.0) };
