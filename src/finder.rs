@@ -941,6 +941,12 @@ impl Finder {
         ((r.len() / v.grid().cols) as i32 - 2).max(1)
     }
 
+    /// A key that is held down moves on or writes on, but it does not open or change files again and again.
+    fn repeats(&self, k: VIRTUAL_KEY) -> bool {
+        let v = self.view.borrow();
+        v.finding || v.edit.is_some() || matches!(k, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT)
+    }
+
     fn key(self: &Rc<Self>, k: VIRTUAL_KEY) -> bool {
         let (ctrl, shift, alt) = (down(VK_CONTROL), down(VK_SHIFT), down(VK_MENU));
         if self.view.borrow().edit.is_some() {
@@ -1445,6 +1451,7 @@ impl Win for Shell {
                     return Some(LRESULT(1));
                 }
                 WM_MOUSEWHEEL => me.wheel((lo(l) - me.frame.corner().0) as f32 / s, (w.0 >> 16) as i16 as f32 / 120.0),
+                WM_KEYDOWN if l.0 >> 30 & 1 == 1 && !me.repeats(VIRTUAL_KEY(w.0 as u16)) => {}
                 WM_KEYDOWN => return me.key(VIRTUAL_KEY(w.0 as u16)).then_some(LRESULT(0)),
                 WM_SYSKEYDOWN => return me.key(VIRTUAL_KEY(w.0 as u16)).then_some(LRESULT(0)),
                 WM_CHAR => me.char(w.0 as u16),

@@ -399,16 +399,15 @@ fn perform(what: &What, acts: &[Act], owner: HWND, quiet: bool) -> Done {
             for a in acts {
                 let name = |n: &Option<OsString>| n.as_ref().map(HSTRING::from);
                 let ptr = |n: &Option<HSTRING>| n.as_ref().map_or(PCWSTR::null(), |n| PCWSTR(n.as_ptr()));
+                // Windows may write a path in its own way, and that is how it comes back.
+                let mut one = |p: &Path| item(p).inspect(|i| asked.extend(path_of(i)));
                 match a {
-                    Act::Copy { from, to, name: n } => op.CopyItem(&item(from)?, &item(to)?, ptr(&name(n)), None)?,
-                    Act::Move { from, to, name: n } => op.MoveItem(&item(from)?, &item(to)?, ptr(&name(n)), None)?,
-                    Act::Bin(from) => op.DeleteItem(&item(from)?, None)?,
-                    Act::Rename { from, name } => op.RenameItem(&item(from)?, &HSTRING::from(name.as_os_str()), None)?,
+                    Act::Copy { from, to, name: n } => op.CopyItem(&one(from)?, &item(to)?, ptr(&name(n)), None)?,
+                    Act::Move { from, to, name: n } => op.MoveItem(&one(from)?, &item(to)?, ptr(&name(n)), None)?,
+                    Act::Bin(from) => op.DeleteItem(&one(from)?, None)?,
+                    Act::Rename { from, name } => op.RenameItem(&one(from)?, &HSTRING::from(name.as_os_str()), None)?,
                     Act::Folder { to, name } => op.NewItem(&item(to)?, FILE_ATTRIBUTE_DIRECTORY.0, &HSTRING::from(name.as_os_str()), None, None)?,
                     Act::Restore(_) => {}
-                }
-                if let Act::Copy { from, .. } | Act::Move { from, .. } | Act::Bin(from) | Act::Rename { from, .. } = a {
-                    asked.insert(from.clone());
                 }
             }
             let sink: IFileOperationProgressSink = Sink { asked, bin, did: did.clone(), refused: refused.clone() }.into();
@@ -874,8 +873,9 @@ mod tests {
         // a new folder
         let d = really(What::Folder(t.0.clone()), &[]);
         assert_eq!((d.made.clone(), d.trouble.clone(), p("untitled folder").is_dir()), (vec![p("untitled folder")], None, true));
-        // names
-        let d = really(What::Rename("new name.txt".into()), &[&a]);
+        // names, also when a path is written in another way
+        let small = PathBuf::from(a.to_string_lossy().to_lowercase());
+        let d = really(What::Rename("new name.txt".into()), &[&small]);
         assert!(d.trouble.is_none() && d.made == [p("new name.txt")] && !a.exists(), "{d:?}");
         back(&d);
         assert!(a.exists() && !p("new name.txt").exists());

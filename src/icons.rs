@@ -426,4 +426,26 @@ mod tests {
         assert_eq!(p.data[..4], [10, 20, 30, 40]);
         assert_eq!(shrink(p, 60).size, 64); // already small enough
     }
+
+    /// With MAC_SHELL_ICONS set, the icon of Finder is written there as a picture (PPM), large and as in the dock.
+    #[test]
+    fn finder_has_an_icon() {
+        let g = Gfx::new().unwrap();
+        let pic = g
+            .sprite(700, 440, |rt| unsafe {
+                rt.Clear(Some(&rgba(0.30, 0.36, 0.48, 1.0)));
+                for (x, s) in [(20.0, 400.0), (440.0, 128.0), (590.0, 64.0), (660.0, 32.0)] {
+                    rt.SetTransform(&windows_numerics::Matrix3x2::translation(x, 20.0));
+                    finder(rt, &squircle(rt, s, 0.5)?, s, true)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert!(pic.pixels().iter().filter(|p| **p >> 24 == 255).count() > 600 * 400);
+        if let Some(p) = std::env::var_os("MAC_SHELL_ICONS") {
+            let mut out = format!("P6 {} {} 255\n", pic.width() as i32 + 2, pic.height() as i32 + 2).into_bytes();
+            out.extend(pic.pixels().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
+            std::fs::write(p, out).unwrap();
+        }
+    }
 }
