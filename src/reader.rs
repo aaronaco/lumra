@@ -34,7 +34,7 @@ use windows::{
 pub const READY: u32 = WM_APP + 31;
 
 /// The pictures that the arrows go to.
-pub const KINDS: [&str; 13] = ["png", "jpg", "jpeg", "jfif", "gif", "bmp", "dib", "tif", "tiff", "ico", "webp", "heic", "heif"];
+pub const KINDS: [&str; 14] = ["png", "jpg", "jpeg", "jfif", "gif", "bmp", "dib", "tif", "tiff", "ico", "webp", "heic", "heif", "avif"];
 
 /// Why a file cannot be shown.
 #[derive(Clone, Copy, PartialEq, Debug)]

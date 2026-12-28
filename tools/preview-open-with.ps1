@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"
 $Classes = 'HKCU:\Software\Classes'
 $Id = 'mac-shell.preview'
-$Kinds = 'png', 'jpg', 'jpeg', 'jfif', 'gif', 'bmp', 'dib', 'tif', 'tiff', 'ico', 'webp', 'heic', 'heif', 'pdf'
+$Kinds = 'png', 'jpg', 'jpeg', 'jfif', 'gif', 'bmp', 'dib', 'tif', 'tiff', 'ico', 'webp', 'heic', 'heif', 'avif', 'pdf'
 $made = @(Read-Value "$Classes\$Id" 'Made' | Where-Object { $_ }) # the keys that were not there before
 if ($Undo) {
     foreach ($k in $Kinds) { Remove-ItemProperty "$Classes\.$k\OpenWithProgids" $Id -ErrorAction SilentlyContinue }
