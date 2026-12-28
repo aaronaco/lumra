@@ -59,7 +59,8 @@ try {
     $s = Until { param($s) $s.quiet -eq 'true' }
     Check 'the old notifications get no banner' ($s.on -eq 'true' -and $s.known -eq '9' -and $s.banners -eq '0' -and $s.welcome -eq 'true') "known $($s.known), welcome $($s.welcome)"
     Check 'it would switch the banners of Windows off, but not for alarms' ((All-Are '0') -and (Test-Path "$dir\banners.before") -and -not @((Now-Is).Keys -like '*Alarms*').Count) "$((Now-Is).Count) apps"
-    $n = (Look).looks; Start-Sleep 5; $m = (Look).looks; Check 'it does not ask Windows again while nothing happens' ([int]$m - [int]$n -le 1) "$n, then $m"
+    $n = (Look).looks; Start-Sleep 5; $m = (Look).looks; # This test writes its answers into the same folder, so each of the two looks can count once.
+    Check 'it does not ask Windows again while nothing happens' ([int]$m - [int]$n -le 2) "$n, then $m"
     # one
     $w = [Diagnostics.Stopwatch]::StartNew(); [void](Arrive "$calc|Sample|One line."); $s = Until { param($s) $s.banners -eq '1' }; $came = $w.ElapsedMilliseconds; $s = Rests 1; Snap '1-one'; $c = $s.Card[0]
     Check 'a new one comes at the top right' ($c -and $c[2] -le $sw -and $c[2] -gt $sw - 30 -and $c[1] -gt 28 -and $c[1] -lt 70) "after $came ms, $($c -join ' ')"

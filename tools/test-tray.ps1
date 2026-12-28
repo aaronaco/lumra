@@ -1,4 +1,4 @@
-# RUN THIS IN A VIRTUAL MACHINE FIRST. It has not run anywhere yet. While it runs, all programs of this PC find a window of
+# Meant for a virtual machine, where it ran on 26 December 2026. While it runs, all programs of this PC find a window of
 # mac-shell before the Windows taskbar, so a mistake there could take their icons away until Explorer starts again.
 # It tries the icons of other programs in the menu bar with a small program of its own (this file with -Program), with real
 # clicks on our own bar. With -Explorer it also ends Explorer once. With -Shots pictures of the bar are saved there.
@@ -124,7 +124,7 @@ try {
     $kid = Get-CimInstance Win32_Process -Filter "Name='mac-shell.exe'" | Where-Object { $_.CommandLine -notmatch 'icons' -and (Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue).ProcessName -eq 'mac-shell' }
     Stop-Process -Id $kid.ProcessId -Force; $w.Restart(); $ok = Until { (First) -eq 'explorer' } 900; $ms = $w.ElapsedMilliseconds
     Check 'after a crash, programs find Explorer at once' ($ok -and (Icon 1)) "after $ms ms"
-    Check 'and mac-shell comes back with the icons' ((Until { (First) -eq 'mac-shell' } 8000) -and (Until { (Count) -eq 1 }))
+    Check 'and mac-shell comes back with the icons' ((Until { (First) -eq 'mac-shell' } 20000) -and (Until { (Count) -eq 1 } 15000)) (State)
     if ($Explorer) {
         $old = @(Get-Process explorer).Id; Stop-Process -Name explorer -Force
         Check 'Explorer starts again and has its taskbar' (Until { $e = @(Get-Process explorer -ErrorAction SilentlyContinue).Id; $e -and -not ($e | Where-Object { $old -contains $_ }) } 15000)

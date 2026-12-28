@@ -51,7 +51,7 @@ $sums = Sums
 
 function Win($name) { [GD.W]::FindWindow('MacShellWindow', $name) }
 function Until($what, $ms = 4000) { $t = [Diagnostics.Stopwatch]::StartNew(); while ($t.ElapsedMilliseconds -lt $ms) { if (& $what) { return $true }; Start-Sleep -Milliseconds 25 }; $false }
-function Told($cmd, $file) { Remove-Item "$dir\$file" -ErrorAction SilentlyContinue; & $exe $cmd; [void](Until { Test-Path "$dir\$file" } 1000); Start-Sleep -Milliseconds 25; @(Get-Content "$dir\$file" -ErrorAction SilentlyContinue) }
+function Told($cmd, $file) { Remove-Item "$dir\$file" -ErrorAction SilentlyContinue; & $exe $cmd; [void](Until { Test-Path "$dir\$file" } 1000); Start-Sleep -Milliseconds 25; @(Get-Content "$dir\$file" -Encoding utf8 -ErrorAction SilentlyContinue) }
 function List { Told 'preview-list' 'preview.txt' } # of the window in front
 function Says($words, $ms = 4000) { Until { (List) -match $words } $ms }
 function Fact($key) { if ((List) -join ' ' -match "\b$key=(\S+)") { $Matches[1] } }
@@ -59,7 +59,7 @@ function Place($what) { $l = @((List) -match "^$([regex]::Escape($what)) \| ")[0
 function Middle($what) { $r = Place $what; , @([int](($r[0] + $r[2]) / 2), [int](($r[1] + $r[3]) / 2)) }
 function Send($h, $m, $p, $held = 0) { $r = New-Object PV.W+R; [void][PV.W]::GetWindowRect($h, [ref]$r); [void][PV.W]::PostMessage($h, $m, [IntPtr]$held, [IntPtr]((($p[1] - $r.T) -shl 16) -bor (($p[0] - $r.L) -band 0xffff))); Start-Sleep -Milliseconds 40 }
 function Click($h, $p) { foreach ($m in 0x200, 0x201, 0x202) { Send $h $m $p }; Start-Sleep -Milliseconds 120 }
-function Wheel($h, $by, $p, $held = 0) { [void][PV.W]::PostMessage($h, 0x20A, [IntPtr]($by * 65536 + $held), [IntPtr](($p[1] -shl 16) -bor $p[0])); Start-Sleep -Milliseconds 250 }
+function Wheel($h, [int]$by, $p, $held = 0) { [void][PV.W]::PostMessage($h, 0x20A, [IntPtr]($by * 65536 + $held), [IntPtr](($p[1] -shl 16) -bor $p[0])); Start-Sleep -Milliseconds 250 }
 function Key($h, $k) { [void][PV.W]::PostMessage($h, 0x100, [IntPtr]$k, [IntPtr]0); Start-Sleep -Milliseconds 150 }
 function Ctrl($name, $k) { & $exe preview "$files\$name"; Start-Sleep -Milliseconds 600; Assert-OurKeys; # opening it again brings it to the front
     foreach ($e in @(0x11, 0), @($k, 0), @($k, 2), @(0x11, 2)) { [PV.W]::keybd_event($e[0], 0, $e[1], [UIntPtr]::Zero) }; Start-Sleep -Milliseconds 300 }

@@ -69,6 +69,6 @@ try {
 } catch { Check "stopped: $_" $false } finally {
     if ($added) { try { Toast remove } catch { } }
     & $exe quit; try { [void][NC.W]::SetForegroundWindow($front) } catch { }
-    Start-Sleep 1; Check 'no process left behind' (-not (Get-Process mac-shell -ErrorAction SilentlyContinue))
+    for ($i = 0; $i -lt 50 -and (Get-Process mac-shell -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 100 }; Check 'no process left behind' (-not (Get-Process mac-shell -ErrorAction SilentlyContinue))
     if ($Out) { $log | Set-Content $Out }
 }

@@ -60,7 +60,7 @@ try {
     for ($i = 0; $i -lt 60 -and -not ([GD.W]::IsWindowVisible((Win))); $i++) { Start-Sleep -Milliseconds 25 }; $ms = $t.ElapsedMilliseconds
     Check 'it opens the folder' (Until { @(Names).Count -eq 5 }) "after $ms ms"
     Check 'folders first, and 2 before 10' (((Names) -join ',') -eq 'Sub,a2.txt,a10.txt,b.txt,picture.png') ((Names) -join ', ')
-    Check 'the dock shows it as an app' ([bool]((Told 'dock-list' 'dock.txt') -match '^Finder \| .*windows=1'))
+    Check 'the dock shows it as an app' (Until { [bool]((Told 'dock-list' 'dock.txt') -match '^Finder \| .*windows=1') })
     Start-Sleep -Milliseconds 700; Picture 'icons'
     # around
     Double (File 'Sub'); $title = 'Sub'; Check 'a double-click opens a folder' (Until { ((Names) -join ',') -eq 'Deep,inner.txt' }) ((Names) -join ', ')

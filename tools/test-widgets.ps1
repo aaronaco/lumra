@@ -26,7 +26,7 @@ function Wait($what, $most = 2500) { $t = [Diagnostics.Stopwatch]::StartNew(); w
 function Wins($n) { $h = [IntPtr]::Zero; while (($h = [WG.W]::FindWindowEx([IntPtr]::Zero, $h, 'MacShellWindow', "mac-shell $n")) -ne [IntPtr]::Zero) { $h } }
 function Rect($h) { $r = New-Object WG.W+R; [void][WG.W]::GetWindowRect($h, [ref]$r); $r }
 function List { Remove-Item "$dir\widgets.txt" -ErrorAction SilentlyContinue; & $exe widgets-list; [void](Wait { (Test-Path "$dir\widgets.txt") -and (Get-Item "$dir\widgets.txt").Length }); Start-Sleep -Milliseconds 30; @(Get-Content "$dir\widgets.txt") }
-function Fact($n, $l = (List)) { if ($l[0] -match "\b$n=(\S+)") { $Matches[1] } }
+function Fact($n, $l = (List)) { if (@($l)[0] -match "\b$n=(\S+)") { $Matches[1] } }
 # One for each widget: what it is, its place and its edges on the screen.
 function Cards($l = (List)) { foreach ($x in @($l -match '^card ')) { $f = $x -split ' \| '; $a = $f[0].Split(' '); $r = [int[]]$f[1].Split(' '); [pscustomobject]@{ Name = "$($a[1]) $($a[2])"; At = $a[3].Substring(3); Seen = $x -match 'seen=true'; Beats = $x -match 'beats=true'; L = $r[0]; T = $r[1]; R = $r[2]; B = $r[3] } } }
 function Card($name) { @(Cards | Where-Object Name -eq $name)[0] }
@@ -59,7 +59,7 @@ try {
     $map = Start-Process "$env:WINDIR\System32\charmap.exe" -PassThru; [void](Wait { $map.Refresh(); $map.MainWindowHandle -ne 0 } 5000); $other = $map.MainWindowHandle
     Start-Process $exe; [void](Wait { @(Wins 'main').Count -and @(Get-Process mac-shell).Count -ge 2 } 30000); Start-Sleep 3; $p = Get-Process mac-shell | Sort-Object StartTime | Select-Object -Last 1
     [void](Wait { (Fact 'cards') -eq '0' } 10000)
-    Check 'without widgets there is nothing' ((Fact 'cards') -eq '0' -and -not @(Wins 'widget').Count -and -not @(Wins 'widgets').Count) "$((List)[0]), $(@(Wins 'widget').Count) and $(@(Wins 'widgets').Count) windows"
+    Check 'without widgets there is nothing' ((Fact 'cards') -eq '0' -and -not @(Wins 'widget').Count -and -not @(Wins 'widgets').Count) "$(@(List)[0]), $(@(Wins 'widget').Count) and $(@(Wins 'widgets').Count) windows"
     $m0 = Mem
 
     & $exe widgets; [void](Wait { (Fact 'editing') -eq 'true' }); $l = List

@@ -59,8 +59,9 @@ Set-Content "$dir\pins.txt" ('winver', 'msinfo32', 'dxdiag', 'mstsc' | ForEach-O
 try {
     if ($Shots) { $cover = Start-Cover "$root\assets\folds-dark.png" 90 }
     Start-Process $exe; [void](Wait { (Win main) -ne 0 } 5000); [void](Wait { @(Tiles | Where-Object Pinned).Count -ge 6 } 7000); Pause-Ms 1000; $first = Desk
+    $old = @((Tiles).Name)
     $form = New-Object Windows.Forms.Form; $form.Text = 'test window'; $form.StartPosition = 'Manual'; $form.AutoScaleMode = 'None'; $form.BackColor = [Drawing.Color]::FromArgb(255, 220, 40); $form.SetBounds(620, 220, 700, 500); $form.Show(); $form.Activate(); Pause-Ms 700
-    $bar = (Place bar).B; $start = @(Tiles); $free = Room
+    $bar = (Place bar).B; $start = @(Tiles); $free = Room; $own = @($start | Where-Object { $_.Name -notin $old })[0].Name
     Check 'it starts at the bottom' (@($start.Y | Sort-Object -Unique).Count -eq 1 -and $start[0].Y -gt $sh - 80 -and (Saved side) -eq '"bottom"') "windows have $(Say $free)"
     foreach ($side in 'left', 'right') {
         $left = $side -eq 'left'; Move-To $side; $t = @(Tiles); $d = Place dock; $r = Room; $x = $t[0].X
@@ -76,6 +77,7 @@ try {
         Check "${side}: its menu opens beside it" ($(if ($left) { $q.L -gt $m[3].X + 30 -and $q.L -lt $m[3].X + 90 } else { $q.Rr -lt $m[3].X - 30 -and $q.Rr -gt $m[3].X - 90 }) -and $q.T -lt $m[3].Y -and $q.B -gt $m[3].Y -and $q.T -ge $bar) (Say $q); Shot "$side-menu" $sx 0 520 $sh
         & $exe close; & $exe dock-hover -1; Pause-Ms 500
 
+        [void](Wait { $q = @(Tiles); $q[1].Y -eq $t[1].Y -and $q[3].Y -eq $t[3].Y } 4000) # at rest again
         $was = Pins; Drag $x $t[1].Y $x $t[3].Y; $to = @(Tiles)[1].To; $g = Seen 'lifted icon'; Drop $x $t[3].Y; $now = Pins
         Check "${side}: an icon can be dragged to another place" ($g -and $to -eq 'Pin(2)' -and $now -eq (($was -split ' ')[1, 2, 0, 3] -join ' ')) "$was, then $now"
         $far = $(if ($left) { $x + 260 } else { $x - 260 }); Drag $x $t[2].Y $far $t[2].Y; $to = @(Tiles)[2].To; Shot "$side-remove" $sx 0 520 $sh
@@ -84,7 +86,10 @@ try {
 
         $place = $form.Bounds; $form.WindowState = 'Minimized'; Pause-Ms 260; Shot "$side-genie" 0 0 $sw $sh; [void](Wait { $script:l = Ask genie; $l -contains 'last=in' -and $l -contains 'moving=false' } 5000)
         Check "${side}: a window goes into its icon like a genie" ($l -contains 'last=in' -and $l -contains 'moving=false') "$(($l -match '^(pictures|ms|longest)=') -join ' ')"
-        $form.WindowState = 'Normal'; [void](Wait { $script:l = Ask genie; $l -contains 'last=back' -and $form.Bounds -eq $place } 6000); Check "${side}: and comes back to where it was" ($l -contains 'last=back' -and $form.Bounds -eq $place) "$($form.Bounds)"
+        # a click on its icon, because a program that brings its own window back does it without us
+        [void](Wait { $q = @(Tiles); $q[1].Y -eq $t[1].Y } 4000); $icon = @(Tiles | Where-Object Name -eq $own)[0]; foreach ($m in 0x200, 0x201, 0x202) { Send dock $m $icon.X $icon.Y }
+        [void](Wait { $script:l = Ask genie; $l -contains 'last=back' -and $form.Bounds -eq $place } 6000); [void][DS.W]::PostMessage((Win dock), 0x2A3, [IntPtr]0, [IntPtr]0)
+        Check "${side}: a click on the icon brings it back to where it was" ($l -contains 'last=back' -and $form.Bounds -eq $place) "$($form.Bounds)"
 
         & $exe dock-hiding; [void](Wait { -not (Seen dock) }); Pause-Ms 400; $e = Place edge; $r = Room
         Check "${side}: it hides and gives its space back" (-not (Seen dock) -and $r.L -eq 0 -and $r.Rr -eq $sw) (Say $r)
