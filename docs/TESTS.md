@@ -32,3 +32,9 @@ The scripts in `tools` test the running program. Quit mac-shell before you run t
 - `test-start-menu.ps1` checks the Start menu entry (run it in a normal terminal), `test-install.ps1` checks that uninstalling restores every setting, and `measure.ps1` measures memory and CPU.
 
 The scripts that need a virtual machine use the one of the [sign-in page](../signin/README.md#testing), with the folders and names it had on the PC where this was written.
+
+## Measuring
+
+- `cargo test --release how_fast -- --ignored --nocapture` times mac-shell's file search on your drives.
+- `tools/compare-search.ps1` times Windows' own search with the same words. Both print only numbers, no names of files.
+- `tools/measure.ps1` measures memory and processor time of a fresh copy. Quit mac-shell first.
