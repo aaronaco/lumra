@@ -30,7 +30,8 @@ pub struct Person {
 
 pub struct User {
     pub people: Vec<Person>,
-    pub start: usize, // the one that is signed in
+    pub start: usize, // the one that is signed in, or was last
+    pub first: bool,  // nobody is signed in yet
     pub wall: Option<Vec<u8>>,
     pub clock: String,
 }
@@ -40,6 +41,11 @@ fn value(root: HKEY, key: &str, name: &str) -> Option<String> {
     let mut n = size_of_val(&b) as u32;
     unsafe { RegGetValueW(root, PCWSTR(wide(key).as_ptr()), PCWSTR(wide(name).as_ptr()), RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, None, Some(b.as_mut_ptr().cast()), Some(&mut n)) }.ok().ok()?;
     Some(String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0)?])).filter(|s| !s.is_empty())
+}
+
+/// Who signed in last.
+pub fn last() -> Option<String> {
+    value(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\LogonUI", "LastLoggedOnUserSID")
 }
 
 /// A picture that Windows itself can read.
@@ -65,14 +71,16 @@ fn read(path: &str) -> Option<Vec<u8>> {
 }
 
 impl User {
-    pub fn read(all: &[Account], start: usize) -> Self {
+    pub fn read(all: &[Account], start: usize, first: bool) -> Self {
         let face = |a: &Account| value(HKEY_LOCAL_MACHINE, &format!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AccountPicture\\Users\\{}", a.sid), "Image192").and_then(|p| read(&p));
         let people: Vec<_> = all.iter().map(|a| Person { me: Me { name: a.shown.clone(), face: face(a) }, pin: a.pin }).collect();
         let theirs = |key: &str, name: &str| value(HKEY_USERS, &format!("{}\\Control Panel\\{key}", all[start].sid), name);
-        let wall = theirs("Desktop", "WallPaper");
+        // Before somebody signs in, Windows has not opened their settings. The copy of the wallpaper is where it always is.
+        let copy = || value(HKEY_LOCAL_MACHINE, &format!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\{}", all[start].sid), "ProfileImagePath").map(|p| p + "\\AppData\\Roaming\\Microsoft\\Windows\\Themes\\TranscodedWallpaper");
+        let wall = theirs("Desktop", "WallPaper").or_else(copy);
         let w = wall.as_deref().and_then(read);
         log(format!("wallpaper {} of {}, pictures {} of {}", w.is_some(), wall.is_some(), people.iter().filter(|p| p.me.face.is_some()).count(), people.len()));
-        Self { people, start, wall: w, clock: time_format(&theirs("International", "sShortTime").unwrap_or_default()) }
+        Self { people, start, first, wall: w, clock: time_format(&crate::clock(theirs("International", "sShortTime"))) }
     }
 }
 

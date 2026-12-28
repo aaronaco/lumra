@@ -51,7 +51,8 @@ struct Inner {
 struct State {
     unlock: bool, // Windows says so itself
     accounts: Vec<Account>,
-    mine: String, // the id of who is signed in
+    mine: String, // the id of who is signed in, or was last
+    first: bool,  // nobody is signed in yet
     inner: Option<Inner>,
     cards: Vec<ICredentialProviderCredential>, // in the same order as on the page
 }
@@ -78,8 +79,15 @@ impl ICredentialProvider_Impl for Provider_Impl {
         let signed_in = someone_is_signed_in();
         short_log();
         log(format!("--- asked for {}, someone is signed in: {signed_in}, mode {}", why.0, mode()));
-        if !(why == CPUS_UNLOCK_WORKSTATION || why == CPUS_LOGON && signed_in) || mode().is_empty() || !may_try() {
+        if signed_in {
+            crate::not_stuck();
+        }
+        if !(why == CPUS_UNLOCK_WORKSTATION || why == CPUS_LOGON) || mode().is_empty() || !may_try() {
             return Err(E_NOTIMPL.into()); // Windows goes on without us
+        }
+        if !signed_in && !crate::may_come_first() {
+            crate::lived(); // that was no crash
+            return Err(E_NOTIMPL.into());
         }
         if mode() == "crash" {
             log("crashing on purpose");
@@ -115,6 +123,7 @@ impl ICredentialProvider_Impl for Provider_Impl {
 
     fn UnAdvise(&self) -> Result<()> {
         log("our provider is let go");
+        overlay::gone_well();
         crate::answered(); // no crash. For another account there may have been no other answer
         overlay::on_enter(Box::new(|| {}));
         if let Some(i) = &self.s.borrow().inner {
@@ -197,7 +206,7 @@ impl Provider {
         let mut all = s.accounts.clone();
         all.iter_mut().for_each(|a| a.pin = pins.iter().any(|(sid, _)| *sid == a.sid));
         let start = all.iter().position(|a| a.sid == s.mine).ok_or(E_UNEXPECTED)?;
-        log(format!("  with a PIN: {} of {}, who is signed in: number {start}", all.iter().filter(|a| a.pin).count(), all.len()));
+        log(format!("  with a PIN: {} of {}, in the middle: number {start}", all.iter().filter(|a| a.pin).count(), all.len()));
         // Without a PIN, a password does for an account of this PC. An online account may have none, so that is for Windows.
         if field.is_some() && !all[start].pin && online(&all[start].name) {
             return Err(E_UNEXPECTED.into());
@@ -205,7 +214,7 @@ impl Provider {
         let all: Rc<[Account]> = all.into();
         let one = |i: usize| -> ICredentialProviderCredential {
             let theirs = pins.iter().find(|(sid, _)| *sid == all[i].sid).map(|(_, c)| c.clone()).zip(field);
-            let c: ICredentialProviderCredential2 = Card { all: all.clone(), i, start, unlock: s.unlock, inner: theirs, listener: Default::default(), ear: Cell::new(0) }.into();
+            let c: ICredentialProviderCredential2 = Card { all: all.clone(), i, start, first: s.first, unlock: s.unlock, inner: theirs, listener: Default::default(), ear: Cell::new(0) }.into();
             c.into()
         };
         let cards = (0..all.len()).map(one).collect();
@@ -223,7 +232,9 @@ impl ICredentialProviderSetUserArray_Impl for Provider_Impl {
             let _ = self.did("  its users", r);
         }
         unsafe {
-            s.mine = who_is_signed_in().unwrap_or_default();
+            // When nobody is signed in, the one who was last, as Windows does it.
+            s.first = who_is_signed_in().is_none();
+            s.mine = who_is_signed_in().or_else(crate::user::last).unwrap_or_default();
             for i in 0..users.GetCount()? {
                 let u = users.GetAt(i)?;
                 let (sid, name) = (take(u.GetSid()?), take(u.GetStringValue(&NAME)?));
@@ -233,7 +244,10 @@ impl ICredentialProviderSetUserArray_Impl for Provider_Impl {
                     s.accounts.push(Account { sid, name, shown, pin: false }); // nobody else can unlock
                 }
             }
-            log(format!("accounts: {}, the one that is signed in: {:?}", users.GetCount()?, s.accounts.iter().position(|a| a.sid == s.mine)));
+            if s.first && !s.accounts.iter().any(|a| a.sid == s.mine) {
+                s.mine = s.accounts.first().map(|a| a.sid.clone()).unwrap_or_default();
+            }
+            log(format!("accounts: {}, the one in the middle: {:?}, signed in: {}", users.GetCount()?, s.accounts.iter().position(|a| a.sid == s.mine), !s.first));
         }
         Ok(())
     }
@@ -328,7 +342,8 @@ impl ICredentialProviderCredentialEvents2_Impl for Quiet_Impl {
 struct Card {
     all: Rc<[Account]>,
     i: usize,     // whose it is
-    start: usize, // who is signed in
+    start: usize, // who is signed in, or was last
+    first: bool,  // nobody is signed in yet
     unlock: bool,
     inner: Option<(ICredentialProviderCredential, u32)>, // with a PIN
     listener: RefCell<Option<ICredentialProviderCredentialEvents>>,
@@ -358,7 +373,7 @@ impl ICredentialProviderCredential_Impl for Card_Impl {
         }
         *self.listener.borrow_mut() = e;
         if !overlay::SEND.load(SeqCst) {
-            overlay::show(owner.and_then(|o| o.ok()).unwrap_or_default(), || User::read(&self.all, self.start));
+            overlay::show(owner.and_then(|o| o.ok()).unwrap_or_default(), || User::read(&self.all, self.start, self.first));
         }
         Ok(())
     }
@@ -468,6 +483,7 @@ impl ICredentialProviderCredential_Impl for Card_Impl {
         if r.is_err() || unsafe { *answer } != CPGSR_RETURN_CREDENTIAL_FINISHED {
             overlay::result(NTSTATUS(0xc000006d_u32 as i32), "Try again");
         }
+        overlay::SENT.store(r.is_ok(), SeqCst);
         log(format!("handed over: {:?}", r.as_ref().map_err(|e| e.code())));
         r
     }

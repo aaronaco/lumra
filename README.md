@@ -1,6 +1,6 @@
 # mac-signin
 
-A page for unlocking Windows 11 that looks like the lock screen of a Mac, with the wallpaper, a glass clock, your
+A page for signing in to Windows 11 and unlocking it that looks like the lock screen of a Mac, with the wallpaper, a glass clock, your
 picture, your name and a field for the PIN or the password.
 
 It is a Windows "credential provider", which means it runs inside Windows' own sign-in screen. It is tested in a virtual
@@ -35,16 +35,21 @@ layout with Windows+Space still works.
 
 1. **Esc**, or a click on the line at the bottom, brings Windows' own sign-in.
 2. **Wait ten seconds.** If the page is frozen, it is closed by itself, and stays away from then on.
-3. **Restart the PC**, with the power button if you have to. The page never comes when nobody is signed in yet. Then
-   switch it off in the Start menu.
+3. **Restart the PC**, with the power button if you have to. When nobody got in with the page, the next start shows
+   Windows' own sign-in. Then switch it off in the Start menu. (If the page was only there for unlocking, the restart
+   shows it once more, and a second restart does it.)
 4. If even that does not work: hold Shift while you click Restart on the sign-in screen, then Troubleshoot, Advanced
    options, Command Prompt, and `ren "C:\Program Files\mac-signin" off`. Without its folder the page does not exist for
    Windows. (The disk can have another letter there, and Windows may want the BitLocker key.)
 
 ## How it works
 
-- The page is only for unlocking. When nobody is signed in yet, such as after a start of the PC, it does nothing.
-- The account that is signed in stands in the middle, the others beside it. A click on one, or Left and Right, brings it
+- It is there for unlocking, after a start of the PC and after signing out. While nobody is signed in, the one who was
+  last stands in the middle.
+- When it comes with nobody signed in, it first writes a note to the disk, and takes it away when somebody gets in or
+  goes on with Windows' own screen. A note that is still there after a restart means that somebody was stuck. Then that
+  whole start is for Windows' own sign-in.
+- Else the account that is signed in stands in the middle, the others beside it. A click on one, or Left and Right, brings it
   to the middle, and then its PIN or password signs it in. The programs of the first account keep running, as always when
   you switch accounts in Windows. An account without a password only needs Enter.
 - What was typed for one account is wiped when another one comes to the middle, and is never handed over for another.
@@ -67,10 +72,11 @@ One part is not documented by Microsoft: the PIN part only works with a kind of 
 
 - `vm/all.sh`: right and wrong PIN and password, three wrong ones, Esc, clicks, and crashes on purpose.
 - `vm/tool.sh`: installing, protection of the files, off, on, a frozen page, a missing folder, and removing.
-- `vm/more.sh`: a long wait, another screen size, signing out, a restart.
+- `vm/more.sh`: a long wait, another screen size.
 - `vm/lockedout.sh`: the power button while the page is frozen, then off through the Start menu.
 - `vm/accounts.sh`: two accounts, and the page is for the one that is signed in.
 - `vm/others.sh`: going from account to account and back, with a PIN, a password, a wrong one and none at all.
+- `vm/first.sh`: a start of the PC and signing out, and the ways out there: Esc, the power button, crashes, a frozen page.
 - `vm/bar.sh`: the language bar goes and comes back. `vm/bar.ps1` makes the VM show one first.
 
 Not tested: another screen plugged in while locked, face or fingerprint, going to another account that is a Microsoft

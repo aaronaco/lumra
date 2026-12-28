@@ -2,7 +2,7 @@
 //! sign-in screen of Windows. `signin.exe` (main.rs) puts it in and takes it out.
 //!
 //! It runs inside LogonUI.exe, so four rules hold everywhere:
-//! - It does nothing when nobody is signed in yet, so starting the PC always shows Windows' own sign-in.
+//! - A restart helps: when nobody got in with our page, the next start shows Windows' own sign-in.
 //! - Windows' own ways to sign in stay. Esc takes our screen away and shows them.
 //! - Windows' own screen takes over when we crash or freeze.
 //! - What is typed goes straight to Windows and is wiped after that. It is never written down, not even its length.
@@ -47,11 +47,12 @@ use windows::{
         Security::{Authorization::ConvertSidToStringSidW, LookupAccountNameW, PSID, SECURITY_MAX_SID_SIZE, SID_NAME_USE},
         System::{
             Com::*,
+            Diagnostics::ToolHelp::*,
             LibraryLoader::*,
             RemoteDesktop::*,
             SystemInformation::GetLocalTime,
             SystemServices::DLL_PROCESS_ATTACH,
-            Threading::{GetCurrentProcess, TerminateProcess},
+            Threading::{GetCurrentProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, TerminateProcess},
         },
     },
     core::*,
@@ -108,6 +109,89 @@ pub fn may_try() -> bool {
 pub fn lived() {
     forget(STARTS);
 }
+
+/// Whether our page may come while nobody is signed in. A restart must always help somebody who cannot get in: when the
+/// last page of that kind did not end well, Windows' own sign-in is there until the next start.
+pub fn may_come_first() -> bool {
+    let Some(now) = this_session() else { return false };
+    let come = first(&setting(ALONE), &now);
+    log(format!("nobody is signed in, our page may come: {come}"));
+    if !come {
+        keep(ALONE, &format!("away {now}"));
+    }
+    come
+}
+
+/// Our page comes now, with nobody signed in. Without a note of that there is no way back, so then it must not.
+pub fn comes_first() -> bool {
+    this_session().is_some_and(|now| keep(ALONE, &format!("page {now}")))
+}
+
+/// Whether our page may come after this note from before.
+fn first(note: &str, now: &str) -> bool {
+    match note.split_once(' ') {
+        Some(("page", at)) => at == now,
+        Some(("away", at)) => at != now,
+        _ => note.is_empty(),
+    }
+}
+
+#[test]
+fn a_restart_helps() {
+    assert!(first("", "2"));
+    assert!(first("page 2", "2")); // the same screen, back after a while
+    assert!(!first("page 1", "2")); // nobody got in before the restart
+    assert!(!first("away 2", "2")); // and that holds for the whole start
+    assert!(first("away 1", "2")); // but not for the one after it
+    assert!(!first("nonsense", "2"));
+}
+
+/// Somebody is in, or has Windows' own screen in front.
+pub fn not_stuck() {
+    if setting(ALONE).starts_with("page") {
+        forget(ALONE);
+    }
+}
+
+/// Writes it to the disk right away, because the next thing may be the power button.
+fn keep(file: &str, text: &str) -> bool {
+    std::fs::File::create(home().join(file)).and_then(|mut f| f.write_all(text.as_bytes()).and_then(|_| f.sync_all())).is_ok()
+}
+
+/// The time format of who is signed in, for the next start.
+pub fn clock(theirs: Option<String>) -> String {
+    match theirs {
+        Some(t) => {
+            if t != setting(CLOCK) {
+                keep(CLOCK, &t);
+            }
+            t
+        }
+        None => setting(CLOCK),
+    }
+}
+
+/// When the program that started this sign-in screen began. Windows starts a new one with the PC, also when it was only
+/// asleep on the disk, and after signing out. Not when the screen comes back after a while.
+fn this_session() -> Option<String> {
+    unsafe {
+        let all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut p = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let (me, mut parent, mut more) = (std::process::id(), None, Process32FirstW(all, &mut p).is_ok());
+        while more && parent.is_none() {
+            parent = (p.th32ProcessID == me).then_some(p.th32ParentProcessID);
+            more = Process32NextW(all, &mut p).is_ok();
+        }
+        let _ = CloseHandle(all);
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, parent?).ok()?;
+        let (mut born, mut a, mut b, mut c) = Default::default();
+        let r = GetProcessTimes(h, &mut born, &mut a, &mut b, &mut c);
+        let _ = CloseHandle(h);
+        r.ok()?;
+        Some(format!("{}-{}", born.dwHighDateTime, born.dwLowDateTime))
+    }
+}
+
 pub fn sending() {
     one_more(SENDS);
 }

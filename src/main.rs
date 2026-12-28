@@ -227,7 +227,8 @@ fn put(to: &Path, data: &[u8]) -> Did {
 
 fn forget_crashes(home: &Path) -> Did {
     away(&home.join(STARTS))?;
-    away(&home.join(SENDS))
+    away(&home.join(SENDS))?;
+    away(&home.join(ALONE))
 }
 
 /// Writes down what a setting is now, once, so that it can be given back.

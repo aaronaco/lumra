@@ -14,4 +14,9 @@ pub const MODE: &str = "mode.txt";
 /// two that did not get that far, we stay away.
 pub const STARTS: &str = "tries.txt";
 pub const SENDS: &str = "sends.txt";
+/// Our page came while nobody was signed in, and in which sign-in session. It goes when somebody gets in, or goes on with
+/// Windows' own screen. If it is still there after a restart, somebody was stuck: then that whole start is for Windows.
+pub const ALONE: &str = "alone.txt";
+/// How the last one who was signed in writes the time. Windows cannot tell that before somebody signs in.
+pub const CLOCK: &str = "clock.txt";
 pub const ENOUGH: u32 = 2;

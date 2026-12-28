@@ -31,6 +31,8 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 static WRONG: AtomicU32 = AtomicU32::new(0);
 /// Enter was pressed and Windows has not asked for it yet.
 pub static SEND: AtomicBool = AtomicBool::new(false);
+/// Windows has it, and has not said no.
+pub static SENT: AtomicBool = AtomicBool::new(false);
 /// Whose PIN or password it is. Windows hands it only to the way to sign in of this account.
 pub static WHO: AtomicUsize = AtomicUsize::new(0);
 /// Until this sign-in screen ends, only Windows' own is there.
@@ -106,10 +108,22 @@ fn post(m: u32, w: usize) {
 /// What Windows says about the PIN or the password, with its words for it.
 pub fn result(status: NTSTATUS, words: &str) {
     *WORDS.lock().unwrap() = words.lines().next().unwrap_or_default().into();
+    if status.is_ok() {
+        crate::not_stuck();
+    } else {
+        SENT.store(false, SeqCst);
+    }
     let known = matches!(status.0 as u32, 0xc000006d | 0xc000006a); // wrong name or password, wrong password
     // After three wrong ones Windows' own screen goes on. It may want more than a field, such as a new PIN.
     let again = known && WRONG.fetch_add(!status.is_ok() as u32, SeqCst) < 2;
     post(RESULT, if status.is_ok() { 0 } else if again { 1 } else { 2 });
+}
+
+/// This sign-in screen ends. After something that Windows did not refuse, somebody is in.
+pub fn gone_well() {
+    if SENT.load(SeqCst) {
+        crate::not_stuck();
+    }
 }
 
 pub fn hide() {
@@ -122,6 +136,11 @@ pub fn show(owner: HWND, user: impl FnOnce() -> User) {
         return;
     }
     let user = user();
+    if user.first && !crate::comes_first() {
+        STARTED.store(false, SeqCst);
+        AWAY.store(true, SeqCst);
+        return;
+    }
     let owner = owner.0 as isize;
     watch();
     std::thread::spawn(move || {
@@ -414,6 +433,7 @@ fn step_aside(h: HWND, why: &str) {
     SEND.store(false, SeqCst);
     AWAY.store(true, SeqCst);
     crate::answered();
+    crate::not_stuck();
     ask();
     let _ = unsafe { DestroyWindow(h) };
 }
@@ -495,11 +515,13 @@ fn timer(h: HWND, id: usize, o: &mut Ours) -> Option<&'static str> {
                 if o.busy.is_none() || o.pressed {
                     let _ = KillTimer(Some(h), WATCH);
                 }
-                if o.who != o.user.start && o.busy.is_some_and(|at| at.elapsed() < PATIENCE) {
+                // The first one to sign in takes longer too.
+                let slow = o.who != o.user.start || o.user.first;
+                if slow && o.busy.is_some_and(|at| at.elapsed() < PATIENCE) {
                     return None;
                 }
                 if o.busy.is_some() {
-                    if o.pressed || o.who != o.user.start {
+                    if o.pressed || slow {
                         return Some("no answer");
                     }
                     o.pressed = true;
@@ -520,7 +542,7 @@ fn answer(h: HWND, what: usize, o: &mut Ours) -> Option<&'static str> {
             // The page stays until Windows takes the whole sign-in screen away, so nothing flashes up in between.
             0 => {
                 o.done = true;
-                SetTimer(Some(h), LEAVE, 6000, None);
+                SetTimer(Some(h), LEAVE, if o.user.first { 25000 } else { 6000 }, None); // Windows gets the desktop ready
             }
             1 => {
                 (o.busy, o.dots, o.shake) = (None, 0, Some(Instant::now()));
@@ -661,7 +683,7 @@ mod tests {
         let one = |sid: String, shown: &str, pin| crate::user::Account { sid, name: String::new(), shown: shown.into(), pin };
         let mut all = vec![one(std::env::var("SID").unwrap(), &std::env::var("SHOWN").unwrap_or("Test User".into()), true)];
         all.extend(std::env::var("OTHERS").iter().flat_map(|o| o.split(',')).map(|n| one("nobody".into(), n, false)));
-        User::read(&all, 0)
+        User::read(&all, 0, false)
     }
 
     /// How long the page takes on this PC, without showing it: SID=S-1-5-... cargo test --release speed -- --ignored --nocapture
