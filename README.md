@@ -6,7 +6,7 @@ A light desktop for Windows 11 that looks and works like macOS 27: menu bar, Doc
 
 ![The desktop in dark, with the menu, Control Center and the Dock, put together from three pictures](docs/dark.jpg)
 
-- **Light.** About 24 MB of memory, and next to no processor time while you do nothing.
+- **Light.** 24 to 30 MB of memory and a 5.7 MB download. See [the numbers](#the-numbers).
 - **Native.** No browser engine, and no graphics card needed.
 - **Careful.** Nothing is injected into other programs or into Windows. No administrator rights are needed.
 - **Yours.** A settings window, and one text file behind it.
@@ -43,6 +43,34 @@ A light desktop for Windows 11 that looks and works like macOS 27: menu bar, Doc
 <img src="docs/notifications.jpg" width="49%" alt="Notification Center in dark and light, with made-up notifications">
 <img src="docs/settings.jpg" width="49%" alt="Desktop Settings">
 </p>
+
+## The numbers
+
+Measured on 29 December 2026 on one laptop with Windows 11, an Intel Core i5-13500HX and 32 GB of memory. Yours will differ.
+
+**Finding a file by its name**, the first nine results, with six different searches:
+
+| | mac-shell | Windows' own index |
+|---|---|---|
+| the word is anywhere in the name | **9 to 20 ms** | 140 to 860 ms |
+| a word in the name starts with it | **9 to 20 ms** | 13 to 50 ms |
+| files it knew about | 150,000 on both drives | 147,000, none of them on the second drive |
+
+So it is about as fast as Windows' index at what that is best at, and many times faster at the rest. The first list of both drives takes about 3 seconds to make, and bringing it up to date less than a millisecond.
+
+**Next to similar programs.** Only mac-shell was measured here. The others are what their makers publish, on other PCs and with other features, so take it as a rough picture.
+
+| | Memory | Download |
+|---|---|---|
+| **mac-shell 0.1.0** | 24 MB after starting, 30 MB after six hours | 5.7 MB |
+| [WacOS](https://github.com/smartworldarafath/WacOS) | 350 to 500 MB, and about 100 MB for its Finder | not stated |
+| [Muelle 0.1.55](https://github.com/crafter-station/Muelle) | not stated | 8.3 MB |
+| [Seelen UI 2.9.0](https://github.com/eythaann/Seelen-UI) | not stated | 45.4 MB |
+| [Everything](https://www.voidtools.com/faq/) (only file search) | about 35 MB for 250,000 files | not stated |
+
+**Processor:** 0.1 to 0.2% of the whole processor (2 to 5% of one core) while the laptop was in use.
+
+[How to measure it yourself](docs/TESTS.md#measuring)
 
 ## Install
 
