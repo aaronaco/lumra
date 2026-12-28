@@ -7,14 +7,16 @@
 use crate::{
     app::app,
     cfg::{self, Cfg},
-    full,
+    full, lock,
     procs::{self, Open},
+    quiz,
 };
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
     ffi::c_void,
     path::PathBuf,
+    time::{Duration, Instant},
 };
 use windows::{
     Wdk::System::SystemInformation::{NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS},
@@ -24,11 +26,16 @@ use windows::{
 
 /// Programs that were started meanwhile are found after this many looks of two seconds.
 const AGAIN: u32 = 8;
+const CALM: Duration = Duration::from_millis(1500);
 
 thread_local! {
     static ON: Cell<bool> = const { Cell::new(false) };
     static LOOKS: Cell<u32> = const { Cell::new(0) };
-    static LAST: Cell<(u32, bool)> = const { Cell::new((0, false)) }; // the program in front, and whether it is a game
+    static LAST: Cell<(u32, Is)> = const { Cell::new((0, Is::Other)) }; // the program in front
+    static UNSURE: RefCell<Option<(String, Instant)>> = const { RefCell::new(None) }; // it has the screen since then, and nobody knows what it is
+    static QUESTION: RefCell<Option<String>> = const { RefCell::new(None) }; // to ask when nothing has the whole screen any more
+    static FREE: Cell<Option<Instant>> = const { Cell::new(None) }; // since when nothing has the whole screen
+    static ASKED: RefCell<HashSet<String>> = RefCell::default();
     static SLOWED: RefCell<Vec<Before>> = const { RefCell::new(vec![]) };
 }
 
@@ -53,13 +60,58 @@ fn path(pid: u32) -> Option<String> {
     (r.is_ok() && n > 0).then(|| String::from_utf16_lossy(&b[..n]).to_lowercase())
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Is {
+    Game,
+    Other,
+    Unsure,
+}
+
 /// Where the shops for games put them.
 const SHELVES: [&str; 5] = ["\\steamapps\\common\\", "\\riot games\\", "\\xboxgames\\", "\\epic games\\", "\\gog games\\"];
 
-/// `known` are the paths of the games that Windows knows, `more` the file names that the user added.
-fn is_game(path: &str, known: &[String], more: &[String]) -> bool {
+/// These often have the whole screen, and nobody needs to be asked about them: browsers, players, slides, calls and remote screens.
+const OTHERS: [&str; 34] = [
+    "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "arc.exe", "vlc.exe", "mpv.exe", "mpc-hc64.exe", "mpc-be64.exe", "potplayermini64.exe", "wmplayer.exe", "microsoft.media.player.exe", "video.ui.exe",
+    "photos.exe", "powerpnt.exe", "winword.exe", "excel.exe", "acrobat.exe", "acrord32.exe", "sumatrapdf.exe", "zoom.exe", "ms-teams.exe", "discord.exe", "spotify.exe", "obs64.exe", "code.exe", "windowsterminal.exe", "virtualboxvm.exe", "vmware.exe",
+    "mstsc.exe", "applicationframehost.exe", "mac-shell.exe",
+];
+
+/// Files that come with games: the engines Unity and Godot, the shops, players for videos in games, and guards against cheating.
+const BESIDE: [&str; 19] = [
+    "unityplayer.dll", "gameassembly.dll", "steam_api.dll", "steam_api64.dll", "steam_appid.txt", "galaxy.dll", "galaxy64.dll", "eossdk-win64-shipping.dll", "eossdk-win32-shipping.dll", "microsoftgame.config", "data.win", "bink2w64.dll", "bink2w32.dll", "binkw64.dll",
+    "binkw32.dll", "easyanticheat", "battleye", "start_protected_game.exe", "gameoverlayrenderer64.dll",
+];
+
+/// `beside` are the names in the folder of the program `file`. All in small letters.
+fn looks_like_a_game(file: &str, beside: &HashSet<String>) -> bool {
+    let stem = file.trim_end_matches(".exe");
+    let unreal = ["-win64-shipping", "-win32-shipping", "-wingdk-shipping"].iter().any(|e| stem.ends_with(e));
+    unreal || BESIDE.iter().any(|b| beside.contains(*b)) || [".pck", "_data"].iter().any(|e| beside.contains(&format!("{stem}{e}")))
+}
+
+/// The names of the files beside a program. No file is opened.
+fn neighbours(path: &str) -> HashSet<String> {
+    let Some((dir, _)) = path.rsplit_once('\\') else { return Default::default() };
+    // More than that is no folder of a game.
+    std::fs::read_dir(format!("\\\\?\\GLOBALROOT{dir}")).map_or_else(|_| Default::default(), |d| d.flatten().take(3000).map(|f| f.file_name().to_string_lossy().to_lowercase()).collect())
+}
+
+/// `known` are the paths of the games that Windows knows, `more` and `not` the file names of which the user said what they are.
+fn kind(path: &str, known: &[String], more: &[String], not: &[String], beside: impl FnOnce() -> HashSet<String>) -> Is {
     let file = path.rsplit('\\').next().unwrap_or_default();
-    SHELVES.iter().any(|s| path.contains(s)) || more.iter().any(|m| m == file) || known.iter().any(|k| k.split_once(':').is_some_and(|(_, k)| k.len() > 1 && path.ends_with(k)))
+    let has = |v: &[String]| v.iter().any(|m| m == file);
+    if has(more) {
+        return Is::Game;
+    }
+    let own = path.split('\\').nth(3) == Some("windows"); // after \Device\HarddiskVolume3
+    if has(not) || own || OTHERS.contains(&file) {
+        return Is::Other;
+    }
+    if SHELVES.iter().any(|s| path.contains(s)) || known.iter().any(|k| k.split_once(':').is_some_and(|(_, k)| k.len() > 1 && path.ends_with(k))) || looks_like_a_game(file, &beside()) {
+        return Is::Game;
+    }
+    Is::Unsure
 }
 
 /// The list that Windows keeps for its own game mode and Game Bar.
@@ -99,9 +151,45 @@ fn wanted(c: &Cfg) -> bool {
         return on(); // between two windows
     }
     if LAST.get().0 != pid {
-        LAST.set((pid, path(pid).is_some_and(|p| is_game(&p, &known(), &names(&c.s("game.games", ""))))));
+        wonder(c);
+        let p = path(pid).unwrap_or_default();
+        let is = if p.is_empty() { Is::Other } else { kind(&p, &known(), &names(&c.s("game.games", "")), &names(&c.s("game.not_games", "")), || neighbours(&p)) };
+        LAST.set((pid, is));
+        if is == Is::Unsure {
+            UNSURE.set(Some((p.rsplit('\\').next().unwrap_or_default().into(), Instant::now())));
+        }
     }
-    LAST.get().1
+    LAST.get().1 == Is::Game
+}
+
+// ---- the question ----
+
+/// The app that nobody knows has lost the screen. Was it there long enough to ask about it?
+fn wonder(c: &Cfg) {
+    let Some((file, since)) = UNSURE.take() else { return };
+    let long = since.elapsed() >= Duration::from_secs_f32(c.n("game.ask_after", 60.0, 0.0, 3600.0));
+    if long && c.b("game.ask", true) && ASKED.with_borrow_mut(|a| a.insert(file.clone())) {
+        QUESTION.set(Some(file));
+    }
+}
+
+/// Something covers the question that nobody has answered yet. It comes back after that.
+pub fn covered() {
+    if let Some(file) = quiz::close() {
+        QUESTION.set(Some(file));
+    }
+}
+
+/// The user said what it was.
+pub fn answer(file: &str, game: bool) {
+    let key = if game { "games" } else { "not_games" };
+    let mut v = names(&app().cfg().s(&format!("game.{key}"), ""));
+    if !v.iter().any(|n| n == file) {
+        v.push(file.into());
+    }
+    if cfg::set("game", key, &format!("\"{}\"", v.join(" / "))).is_ok() {
+        crate::apply_settings();
+    }
 }
 
 // ---- on and off ----
@@ -123,11 +211,28 @@ pub fn check() {
             slow(&names(&c.s("game.slow", "")));
         }
     }
+    if full::on() {
+        FREE.set(None);
+    } else {
+        let free = FREE.get().unwrap_or_else(Instant::now);
+        FREE.set(Some(free));
+        if LAST.get().1 == Is::Unsure {
+            wonder(&c);
+            LAST.set((0, Is::Other)); // it counts anew when it comes back
+        }
+        // Not at once: while a game ends, Windows may say for a moment that it is there again.
+        if free.elapsed() > CALM && QUESTION.with_borrow(|q| q.is_some()) && !full::busy() && !lock::locked()
+            && let Some(file) = QUESTION.take()
+        {
+            let _ = quiz::show(&file);
+        }
+    }
 }
 
 /// The settings have changed.
 pub fn apply() {
-    LAST.set((0, false));
+    LAST.set((0, Is::Other));
+    UNSURE.take();
     if on() {
         stop(); // the next look does it again, with the new list
         LOOKS.set(0);
@@ -289,7 +394,7 @@ pub fn choices(chosen: &[String]) -> Vec<(String, String)> {
 
 /// For the tests.
 pub fn describe() -> String {
-    format!("on={} slowed={}\n", on(), SLOWED.with_borrow(Vec::len))
+    format!("on={} slowed={} front={:?} question={}\n", on(), SLOWED.with_borrow(Vec::len), LAST.get().1, QUESTION.with_borrow(|q| q.is_some()))
 }
 
 #[cfg(test)]
@@ -300,11 +405,26 @@ mod tests {
     fn games_are_told_from_other_programs() {
         let known = vec!["d:\\riot\\game\\league.exe".to_string(), "x:".into(), "".into()];
         let vol = "\\device\\harddiskvolume3";
-        assert!(is_game(&format!("{vol}\\riot\\game\\league.exe"), &known, &[]));
-        assert!(!is_game(&format!("{vol}\\riot\\game\\other.exe"), &known, &[]));
-        assert!(is_game(&format!("{vol}\\steamapps\\common\\some game\\play.exe"), &[], &[]));
-        assert!(!is_game(&format!("{vol}\\program files\\google\\chrome\\application\\chrome.exe"), &known, &[]), "a video in full screen");
-        assert!(is_game(&format!("{vol}\\old\\chess.exe"), &[], &names("Chess.exe / go.exe")));
+        let is = |p: &str, k: &[String], more: &str, beside: &[&str]| kind(&format!("{vol}{p}"), k, &names(more), &names("notes.exe"), || beside.iter().map(|b| b.to_string()).collect());
+        assert_eq!(is("\\riot\\game\\league.exe", &known, "", &[]), Is::Game);
+        assert_eq!(is("\\riot\\game\\other.exe", &known, "", &[]), Is::Unsure);
+        assert_eq!(is("\\steamapps\\common\\some game\\play.exe", &[], "", &[]), Is::Game);
+        assert_eq!(is("\\program files\\google\\chrome\\application\\chrome.exe", &known, "", &[]), Is::Other, "a video in full screen");
+        assert_eq!(is("\\windows\\system32\\some.scr", &known, "", &[]), Is::Other);
+        assert_eq!(is("\\old\\chess.exe", &[], "Chess.exe / go.exe", &[]), Is::Game);
+        assert_eq!(is("\\old\\notes.exe", &[], "", &["steam_api64.dll"]), Is::Other, "the user said no");
+        for b in ["steam_api64.dll", "unityplayer.dll", "chess_data", "chess.pck"] {
+            assert_eq!(is("\\old\\chess.exe", &[], "", &["readme.txt", b]), Is::Game, "{b}");
+        }
+        assert_eq!(is("\\old\\chess.exe", &[], "", &["go_data", "data", "readme.txt"]), Is::Unsure);
+        assert_eq!(is("\\old\\chess-win64-shipping.exe", &[], "", &[]), Is::Game);
+    }
+
+    #[test]
+    fn the_files_beside_a_program_are_found() {
+        let v = neighbours(&path(std::process::id()).unwrap());
+        assert!(v.contains(&std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().to_lowercase()));
+        assert!(neighbours("\\device\\harddiskvolume3\\no such folder\\a.exe").is_empty());
     }
 
     #[test]

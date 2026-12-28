@@ -54,8 +54,11 @@ fullscreen = false      # true = also in full-screen apps and games. Anti-cheat 
 
 [game]
 enabled = true          # game mode: while a game has the whole screen, the desktop stops what nobody can see then
-when = "games"          # games (the ones Windows knows, and those from Steam, Riot, Epic, GOG and Xbox) or fullscreen (any full-screen app)
-games = ""              # more games, such as "chess.exe / go.exe"
+when = "games"          # games (the ones Windows knows, those from Steam, Riot, Epic, GOG and Xbox, and those with files of a game beside them) or fullscreen (any full-screen app)
+ask = true              # ask once after a full-screen app that could be a game or not
+ask_after = 60          # but only when it had the screen this long, in seconds
+games = ""              # more games, such as "chess.exe / go.exe". Yes to that question adds one
+not_games = ""          # and these are none. No adds one
 slow = ""               # programs that run slower meanwhile, such as "msedge.exe / discord.exe". They stay open
 
 [overview]

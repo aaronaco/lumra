@@ -247,8 +247,13 @@ static PAGES: [Page; 9] = [
             &[
                 Row { key: "game.enabled", label: "Game mode", note: "The desktop keeps quiet while a game has the whole screen", kind: Switch(true), needs: "" },
                 Row { key: "game.when", label: "Turn it on for", note: "", kind: Pick("games", &[("games", "Games"), ("fullscreen", "Every full-screen app")]), needs: "game.enabled" },
+                Row { key: "game.ask", label: "Ask when it is not sure", note: "Once, after an app had the whole screen for a minute", kind: Switch(true), needs: "game.enabled" },
             ],
             &[Row { key: "game.slow", label: "Slow these apps meanwhile", note: "None. They stay open, and are as before after the game", kind: Programs, needs: "game.enabled" }],
+            &[
+                Row { key: "game.games", label: "Also games", note: "The ones you said yes to", kind: Programs, needs: "game.enabled" },
+                Row { key: "game.not_games", label: "Not games", note: "The ones you said no to", kind: Programs, needs: "game.enabled" },
+            ],
         ],
     },
 ];

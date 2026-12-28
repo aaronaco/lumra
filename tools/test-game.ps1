@@ -32,7 +32,7 @@ $all = @(); try {
     $a = Start-Process "$dir\$chosen" $dir, 'app' -PassThru; $b = Start-Process "$dir\$other" $dir, 'quiet' -PassThru; $g = Start-Process "$dir\$game" $dir, 'game' -PassThru; $all = $a, $b, $g
     $low = Start-Process "$dir\$chosen" $dir, 'quiet' -PassThru; $all += $low; $low.PriorityClass = 'Idle'
     Start-Process $exe; [void](Until { (Desk) -ne 0 } 8000); Start-Sleep 2
-    $was = How $a; Check 'nothing happens without a game' ((State) -eq 'on=False slowed=0' -or (State) -eq 'on=false slowed=0') "$was, $(State)"
+    $was = How $a; Check 'nothing happens without a game' ((State) -like 'on=false slowed=0*') "$was, $(State)"
     Mode false; Start-Sleep 2; Full; Start-Sleep 3; Check 'switched off it stays off, also for a game' ((State) -like 'on=false*' -and (How $a) -eq $was) (State)
     $off = Share; $costOff = Cost
     Mode true; Check 'a game is noticed' (Until { (State) -like 'on=true*' }) (State)

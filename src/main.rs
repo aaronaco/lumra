@@ -48,6 +48,7 @@ mod peek;
 mod pics;
 mod preview;
 mod procs;
+mod quiz;
 mod radio;
 mod reader;
 mod search;
@@ -146,6 +147,7 @@ fn fullscreen(on: bool) {
     switcher::covered(on);
     if on {
         banner::clear();
+        game::covered();
     }
     let z = if on { HWND_BOTTOM } else { HWND_TOPMOST };
     if let Some(b) = app().bar.get() {
@@ -465,6 +467,7 @@ impl win::Win for Main {
                 64 => show_clips(),
                 65 => { let _ = std::fs::write(cfg::dir().join("clips.txt"), clips::describe()); }
                 66 => { let _ = std::fs::write(cfg::dir().join("game.txt"), game::describe()); }
+                67 => { let _ = std::fs::write(cfg::dir().join("quiz.txt"), quiz::describe()); }
                 60 => widgets::edit(),
                 61 => { let _ = std::fs::write(cfg::dir().join("widgets.txt"), widgets::describe()); }
                 8 => if let Some(s) = a.search.get() { let _ = std::fs::write(cfg::dir().join("search.txt"), s.describe()); },
@@ -696,6 +699,7 @@ fn main() -> Result<()> {
                 "clipboard" => 64, // what was copied lately
                 "clipboard-list" => 65,
                 "game-list" => 66,
+                "quiz-list" => 67,
                 "timer" => 24, // with a number of seconds, 0 stops it
                 "tray-list" => 40,
                 "settings-list" | "activity-list" | "preview-list" | "finder-list" => 0, // these go to the window itself, see below
