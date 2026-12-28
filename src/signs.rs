@@ -44,6 +44,17 @@ pub enum Sign {
     Again,
     /// An empty and a filled drop of glass.
     Drop(bool),
+    /// A magnifying glass with a minus or a plus.
+    Loupe(bool),
+    /// A sheet and an arrow that turns it to the right.
+    Turn,
+    Folder,
+    /// A window with a list at the side.
+    Side,
+    /// Back or on.
+    Arrow(bool),
+    /// Out of this window into another program.
+    Out,
 }
 
 /// Draws lines and shapes on a square that is 16 units wide.
@@ -292,6 +303,40 @@ pub fn sign(rt: &ID2D1RenderTarget, s: Sign, r: D2D_RECT_F, size: f32, ink: &ID2
                 p.dot(8.0, 8.0, 5.6);
             }
         }
+        Sign::Loupe(more) => {
+            p.ring(6.9, 6.9, 5.2, 1.5);
+            p.line((10.8, 10.8), (14.4, 14.4), 1.9);
+            p.line((4.6, 6.9), (9.2, 6.9), 1.4);
+            if more {
+                p.line((6.9, 4.6), (6.9, 9.2), 1.4);
+            }
+        }
+        Sign::Turn => {
+            unsafe { rt.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { radiusX: 1.8 * p.k, radiusY: 1.8 * p.k, ..p.pill(1.7, 6.7, 9.7, 14.7) }, ink, 1.5 * p.k, None) };
+            p.arc(7.4, 8.0, 5.8, 95.0, 8.0, 1.5)?;
+            p.shape((10.6, 7.2), &[To::Line(15.8, 7.2), To::Line(13.2, 10.9)])?;
+        }
+        Sign::Folder => {
+            let g = path(rt, (1.5, 5.0), &[To::Curve([1.5, 3.9, 2.1, 3.2, 3.2, 3.2]), To::Line(5.4, 3.2), To::Curve([6.7, 3.2, 6.9, 5.0, 8.2, 5.0]), To::Line(12.8, 5.0), To::Curve([13.9, 5.0, 14.5, 5.6, 14.5, 6.7]), To::Line(14.5, 11.4), To::Curve([14.5, 12.5, 13.9, 13.1, 12.8, 13.1]), To::Line(3.2, 13.1), To::Curve([2.1, 13.1, 1.5, 12.5, 1.5, 11.4])], true, |x, y| p.at(x, y))?;
+            unsafe { rt.DrawGeometry(&g, ink, 1.4 * p.k, &p.round) };
+            p.line((1.9, 7.4), (14.1, 7.4), 1.2);
+        }
+        Sign::Side => {
+            unsafe { rt.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { radiusX: 2.8 * p.k, radiusY: 2.8 * p.k, ..p.pill(0.9, 2.3, 15.1, 13.7) }, ink, 1.4 * p.k, None) };
+            p.line((6.2, 2.8), (6.2, 13.2), 1.3);
+            for y in [5.2, 7.4, 9.6] {
+                p.line((3.0, y), (4.1, y), 1.1);
+            }
+        }
+        Sign::Arrow(on) => {
+            let x = |v: f32| if on { v } else { 16.0 - v };
+            p.strip(&[(x(5.8), 2.8), (x(11.0), 8.0), (x(5.8), 13.2)], 1.9)?;
+        }
+        Sign::Out => {
+            unsafe { rt.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { radiusX: 3.4 * p.k, radiusY: 3.4 * p.k, ..p.pill(1.5, 1.5, 14.5, 14.5) }, ink, 1.4 * p.k, None) };
+            p.line((5.3, 10.7), (10.4, 5.6), 1.5);
+            p.strip(&[(6.2, 5.3), (10.7, 5.3), (10.7, 9.8)], 1.5)?;
+        }
     }
     Ok(())
 }
@@ -388,6 +433,7 @@ mod tests {
         let all = [
             Sign::Wifi, Sign::WifiOff, Sign::Waves(1), Sign::Waves(2), Sign::Wired, Sign::Control, Sign::Search, Sign::Sound(0), Sign::Sound(1), Sign::Sound(2), Sign::Sound(3),
             Sign::Bluetooth, Sign::Halves, Sign::Gear, Sign::Dock, Sign::Sun(false), Sign::Sun(true), Sign::Bolt, Sign::Windows, Sign::Lock, Sign::Play, Sign::Pause, Sign::Skip(false), Sign::Skip(true), Sign::Note, Sign::Island, Sign::Timer, Sign::Cross, Sign::Again, Sign::Drop(false), Sign::Drop(true),
+            Sign::Loupe(false), Sign::Loupe(true), Sign::Turn, Sign::Folder, Sign::Side, Sign::Arrow(false), Sign::Arrow(true), Sign::Out, Sign::Picture,
         ];
         let (w, h) = (all.len() as i32 * 80, 430);
         let s = g

@@ -28,29 +28,55 @@ pub struct Own {
     pub id: &'static str, // how the dock and the list of apps know it
     pub name: &'static str,
     pub word: &'static str, // starts it: mac-shell settings
+    pub many: bool,         // a window for each file, with its name as the title, and not one that is opened once
 }
 
-pub const SETTINGS: Own = Own { id: "mac-shell:settings", name: "Desktop Settings", word: "settings" };
-pub const ACTIVITY: Own = Own { id: "mac-shell:activity", name: "Activity Monitor", word: "activity" };
-pub const ALL: [&Own; 2] = [&SETTINGS, &ACTIVITY];
+pub const SETTINGS: Own = Own { id: "mac-shell:settings", name: "Desktop Settings", word: "settings", many: false };
+pub const ACTIVITY: Own = Own { id: "mac-shell:activity", name: "Activity Monitor", word: "activity", many: false };
+pub const PREVIEW: Own = Own { id: "mac-shell:preview", name: "Preview", word: "preview", many: true };
+pub const ALL: [&Own; 3] = [&SETTINGS, &ACTIVITY, &PREVIEW];
+
+/// Says on each of our windows which one of ALL it is, counted from 1, because the title can be the name of a file.
+const MARK: PCWSTR = w!("mac-shell own");
 
 pub fn by_id(id: &str) -> Option<&'static Own> {
     ALL.into_iter().find(|o| o.id == id)
 }
 
+/// Our own windows of any kind, the one in front first.
+fn windows() -> Vec<HWND> {
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        if of(h).is_some() {
+            unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
+        }
+        true.into()
+    }
+    let mut v: Vec<HWND> = vec![];
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut v as *mut _ as isize)) };
+    v
+}
+
 impl Own {
-    pub fn find(&self) -> Option<HWND> {
-        unsafe { FindWindowW(w!("MacShellWindow"), PCWSTR(wide(self.name).as_ptr())) }.ok()
+    pub fn windows(&self) -> impl Iterator<Item = HWND> {
+        let id = self.id;
+        windows().into_iter().filter(move |h| of(*h).is_some_and(|o| o.id == id))
     }
 
-    /// Opens the window, or brings it to the front. `what` is for the window: a page of the settings.
+    /// Its window, or the one in front if it has several.
+    pub fn find(&self) -> Option<HWND> {
+        self.windows().next()
+    }
+
+    /// Opens the window, or brings it to the front. `what` is for the window: a page of the settings. One that is made for
+    /// a file asks which one.
     pub fn open(&self, what: usize) {
-        if self.already(what) {
+        if !self.many && self.already(what) {
             return;
         }
         let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
         if let Ok(e) = std::env::current_exe() {
-            let _ = std::process::Command::new(e).args([self.word, &what.to_string()]).spawn();
+            let what = (!self.many).then(|| what.to_string());
+            let _ = std::process::Command::new(e).arg(self.word).args(what).spawn();
         }
     }
 
@@ -58,10 +84,15 @@ impl Own {
     pub fn already(&self, what: usize) -> bool {
         let Some(h) = self.find() else { return false };
         let _ = unsafe { PostMessageW(Some(h), crate::COMMAND, WPARAM(1), LPARAM(what as isize)) };
-        if !hand(26, h) {
-            apps::activate(h);
-        }
+        front(h);
         true
+    }
+}
+
+/// Brings one of our windows to the front.
+pub fn front(h: HWND) {
+    if !hand(26, h) {
+        apps::activate(h);
     }
 }
 
@@ -75,12 +106,13 @@ fn hand(what: usize, h: HWND) -> bool {
 
 /// Which of our own windows this is. They want to be asked before they are minimised.
 pub fn of(h: HWND) -> Option<&'static Own> {
-    ALL.into_iter().find(|o| o.find() == Some(h))
+    let n = unsafe { GetPropW(h, MARK) }.0 as usize;
+    ALL.get(n.checked_sub(1)?).copied()
 }
 
 /// Closes them, when the desktop is quit.
 pub fn close_all() {
-    for h in ALL.iter().filter_map(|o| o.find()) {
+    for h in windows() {
         let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
     }
 }
@@ -130,6 +162,7 @@ pub struct Frame {
     size: Cell<(i32, i32)>, // in pixels
     least: Option<(f32, f32)>, // None: always the same size
     before: Cell<Option<RECT>>, // where it was before it filled the screen
+    away: Cell<bool>, // minimised
 }
 
 /// What the frame has to know from the window in it.
@@ -149,6 +182,28 @@ pub trait Inside {
 /// How close to the edge the mouse can change the size.
 const EDGE: f32 = 5.0;
 
+/// Which edge or corner of a window with this size lies here. A corner is as long as it is round, or it would hardly be
+/// possible to hit it: what is outside of the curve does not belong to the window.
+fn edge(x: f32, y: f32, w: f32, h: f32) -> Option<u32> {
+    let (l, r, t, b) = (x < CORNER, x >= w - CORNER, y < CORNER, y >= h - CORNER);
+    if (l || r) && (t || b) {
+        let (dx, dy) = (if l { CORNER - x } else { x - w + CORNER }, if t { CORNER - y } else { y - h + CORNER });
+        return (dx.hypot(dy) > CORNER - EDGE).then_some(match (l, t) {
+            (true, true) => HTTOPLEFT,
+            (false, true) => HTTOPRIGHT,
+            (true, false) => HTBOTTOMLEFT,
+            _ => HTBOTTOMRIGHT,
+        });
+    }
+    Some(match () {
+        _ if x < EDGE => HTLEFT,
+        _ if x >= w - EDGE => HTRIGHT,
+        _ if y < EDGE => HTTOP,
+        _ if y >= h - EDGE => HTBOTTOM,
+        _ => return None,
+    })
+}
+
 impl Frame {
     /// Prepares the program and makes its window, which is not shown yet. With `least`, the size can be changed.
     pub fn new(o: &Own, w: f32, h: f32, least: Option<(f32, f32)>) -> Result<Self> {
@@ -163,11 +218,13 @@ impl Frame {
             let (x, y) = ((GetSystemMetrics(SM_CXSCREEN) - w) / 2, ((GetSystemMetrics(SM_CYSCREEN) - h) as f32 * 0.42) as i32);
             // The glass owns the window, so the two always stay together, the window in front.
             let hwnd = create_app(PCWSTR(wide(o.name).as_ptr()), glass.hwnd, x, y)?;
+            let n = ALL.iter().position(|a| a.id == o.id).map_or(0, |i| i + 1);
+            SetPropW(hwnd, MARK, Some(HANDLE(n as *mut _)))?;
             let a = install(gfx, compose, scale, hwnd);
             let _ = a.menu.set(Menu::new(&a.compose)?);
             glass.place(x, y, w, h, CORNER * scale)?;
             let surf = RefCell::new(Surface::new(&a.gfx, hwnd, w, h)?);
-            Ok(Self { hwnd, glass, surf, active: Cell::new(true), solid: Default::default(), size: Cell::new((w, h)), least, before: Default::default() })
+            Ok(Self { hwnd, glass, surf, active: Cell::new(true), solid: Default::default(), size: Cell::new((w, h)), least, before: Default::default(), away: Default::default() })
         }
     }
 
@@ -197,44 +254,24 @@ impl Frame {
         if self.least.is_none() {
             return;
         }
+        let (mut now, room) = (RECT::default(), self.room());
+        let _ = unsafe { GetWindowRect(self.hwnd, &mut now) };
+        // One that was moved or got another size by hand since then does not go back, it fills the screen again.
         let r = match self.before.take() {
-            Some(r) => r,
-            None => {
-                let mut r = RECT::default();
-                let _ = unsafe { GetWindowRect(self.hwnd, &mut r) };
-                self.before.set(Some(r));
-                self.room()
+            Some(r) if now == room => r,
+            _ => {
+                self.before.set(Some(now));
+                room
             }
         };
         let _ = unsafe { SetWindowPos(self.hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE) };
     }
 
     /// The part of the screen that the bar and the dock leave free.
-    fn room(&self) -> RECT {
+    pub fn room(&self) -> RECT {
         let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let _ = unsafe { GetMonitorInfoW(MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST), &mut m) };
         m.rcWork
-    }
-
-    /// Which edge or corner this place is, when the size can be changed.
-    fn edge(&self, x: f32, y: f32) -> Option<u32> {
-        self.least?;
-        let (w, h) = self.size();
-        // A corner is round, so it reaches a little further.
-        let near = |k: f32| (x < k, x >= w - k, y < k, y >= h - k);
-        let (l, r, t, b) = near(EDGE);
-        let (cl, cr, ct, cb) = near(EDGE * 2.0);
-        Some(match () {
-            _ if ct && cl && (t || l) => HTTOPLEFT,
-            _ if ct && cr && (t || r) => HTTOPRIGHT,
-            _ if cb && cl && (b || l) => HTBOTTOMLEFT,
-            _ if cb && cr && (b || r) => HTBOTTOMRIGHT,
-            _ if l => HTLEFT,
-            _ if r => HTRIGHT,
-            _ if t => HTTOP,
-            _ if b => HTBOTTOM,
-            _ => return None,
-        })
     }
 
     /// Takes over the size that the window has now. True when it is another one.
@@ -252,12 +289,23 @@ impl Frame {
         self.glass.place(r.left, r.top, w, h, CORNER * a.scale).is_ok()
     }
 
-    /// Shows the window and stays until it is closed.
-    pub fn run(&self) {
+    pub fn show(&self) {
+        self.glass.show(true);
         unsafe {
-            self.glass.show(true);
             let _ = ShowWindow(self.hwnd, SW_SHOW);
             let _ = SetForegroundWindow(self.hwnd);
+        }
+    }
+
+    /// Shows the window and stays until it is closed.
+    pub fn run(&self) {
+        self.show();
+        self.stay();
+    }
+
+    /// Handles messages until the window is closed.
+    pub fn stay(&self) {
+        unsafe {
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                 let _ = TranslateMessage(&msg);
@@ -287,7 +335,8 @@ pub fn msg(me: &dyn Inside, h: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<Opt
             WM_NCHITTEST => {
                 let p = f.corner();
                 let (x, y) = ((lo(l) - p.0) as f32 / s, (hi(l) - p.1) as f32 / s);
-                let hit = f.edge(x, y).unwrap_or(if me.grip(x, y) { HTCAPTION } else { HTCLIENT });
+                let (w, h) = f.size();
+                let hit = f.least.and_then(|_| edge(x, y, w, h)).unwrap_or(if me.grip(x, y) { HTCAPTION } else { HTCLIENT });
                 return Some(Some(LRESULT(hit as isize)));
             }
             WM_NCLBUTTONDBLCLK if w.0 == HTCAPTION as usize => {
@@ -316,9 +365,13 @@ pub fn msg(me: &dyn Inside, h: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<Opt
                 return Some(Some(LRESULT(0)));
             }
             WM_SIZE => {
-                f.glass.show(w.0 as u32 != SIZE_MINIMIZED);
-                if w.0 as u32 != SIZE_MINIMIZED {
-                    f.solid.set(false);
+                let away = w.0 as u32 == SIZE_MINIMIZED;
+                let was = f.away.replace(away);
+                if away != was {
+                    f.glass.show(!away);
+                }
+                // This also comes when the window gets another size, which was drawn already.
+                if !away && (f.solid.replace(false) || was) {
                     let _ = me.render();
                 }
             }
@@ -371,4 +424,28 @@ pub fn lights(rt: &ID2D1RenderTarget, s: f32, light: bool, active: bool, over: b
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edges_and_corners_can_be_hit() {
+        let at = |x, y| edge(x, y, 600.0, 400.0);
+        assert_eq!([at(2.0, 200.0), at(597.0, 200.0), at(300.0, 3.0), at(300.0, 396.0)], [HTLEFT, HTRIGHT, HTTOP, HTBOTTOM].map(Some));
+        // the middle of each round corner, 2 units inside the curve
+        let d = CORNER - (CORNER - 2.0) * std::f32::consts::FRAC_1_SQRT_2;
+        assert_eq!([at(d, d), at(600.0 - d, d), at(d, 400.0 - d), at(600.0 - d, 400.0 - d)], [HTTOPLEFT, HTTOPRIGHT, HTBOTTOMLEFT, HTBOTTOMRIGHT].map(Some));
+        assert_eq!([at(22.0, 22.0), at(300.0, 20.0), at(300.0, 200.0), at(16.0, 22.0)], [None; 4], "the buttons and the bar stay free");
+    }
+
+    #[test]
+    fn each_kind_is_known_once() {
+        for (i, o) in ALL.iter().enumerate() {
+            assert!(by_id(o.id).is_some_and(|b| b.word == o.word));
+            assert!(ALL[i + 1..].iter().all(|b| b.id != o.id && b.word != o.word && b.name != o.name));
+        }
+        assert!(by_id("mac-shell:none").is_none() && of(HWND::default()).is_none());
+    }
 }

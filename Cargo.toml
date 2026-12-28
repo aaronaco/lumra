@@ -14,6 +14,7 @@ version = "0.62"
 features = [
   "Wdk_System_SystemInformation",
   "ApplicationModel",
+  "Data_Pdf",
   "Devices_Radios",
   "Foundation_Collections",
   "Foundation_Numerics",
