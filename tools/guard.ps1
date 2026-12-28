@@ -29,7 +29,7 @@ function Assert-OurKeys([int[]]$more = @()) { if (-not (Test-Ours ([GD.W]::GetFo
 function Start-Cover([string]$Picture = '', [int]$Seconds = 30) {
     $more = if ($Picture) { "-Picture `"$Picture`"" } else { '' }
     $b = Start-Process (Get-Process -Id $PID).Path -ArgumentList "-NoProfile -WindowStyle Hidden -File `"$PSScriptRoot\backdrop.ps1`" -Seconds $Seconds $more" -PassThru -WindowStyle Hidden
-    for ($i = 0; $i -lt 50; $i++) {
+    for ($i = 0; $i -lt 200; $i++) {
         $h = [GD.W]::FindWindow([NullString]::Value, 'mac-shell test backdrop')
         if ($h -ne [IntPtr]::Zero -and [GD.W]::IsWindowVisible($h)) {
             foreach ($top in -1, -2) { [void][GD.W]::SetWindowPos($h, [IntPtr]$top, 0, 0, 0, 0, 0x13) } # above all normal windows, without taking the keyboard

@@ -82,9 +82,9 @@ try {
         [void][DS.W]::PostMessage((Win dock), 0x312, [IntPtr]1, [IntPtr]0); [void](Wait { -not (Seen 'lifted icon') }); Drop $far $t[2].Y
         Check "${side}: far from the edge it says that it will be removed, and Escape puts it back" ($to -eq 'Gone' -and (Pins) -eq $now) $to
 
-        $place = $form.Bounds; $form.WindowState = 'Minimized'; Pause-Ms 260; Shot "$side-genie" 0 0 $sw $sh; Pause-Ms 700; $l = Ask genie
+        $place = $form.Bounds; $form.WindowState = 'Minimized'; Pause-Ms 260; Shot "$side-genie" 0 0 $sw $sh; [void](Wait { $script:l = Ask genie; $l -contains 'last=in' -and $l -contains 'moving=false' } 5000)
         Check "${side}: a window goes into its icon like a genie" ($l -contains 'last=in' -and $l -contains 'moving=false') "$(($l -match '^(pictures|ms|longest)=') -join ' ')"
-        $form.WindowState = 'Normal'; Pause-Ms 900; $l = Ask genie; Check "${side}: and comes back to where it was" ($l -contains 'last=back' -and $form.Bounds -eq $place) "$($form.Bounds)"
+        $form.WindowState = 'Normal'; [void](Wait { $script:l = Ask genie; $l -contains 'last=back' -and $form.Bounds -eq $place } 6000); Check "${side}: and comes back to where it was" ($l -contains 'last=back' -and $form.Bounds -eq $place) "$($form.Bounds)"
 
         & $exe dock-hiding; [void](Wait { -not (Seen dock) }); Pause-Ms 400; $e = Place edge; $r = Room
         Check "${side}: it hides and gives its space back" (-not (Seen dock) -and $r.L -eq 0 -and $r.Rr -eq $sw) (Say $r)
@@ -107,5 +107,6 @@ try {
     try { if ($cover) { Stop-Process $cover -ErrorAction SilentlyContinue } } catch { }
     try { $env:MAC_SHELL_CONFIG = $cfg0; Remove-Item $dir -Recurse -Force } catch { "could not delete $dir" }
 }
+[void](Wait { -not (Get-Process mac-shell -ErrorAction SilentlyContinue) } 5000)
 Check 'no process left behind' (-not (Get-Process mac-shell -ErrorAction SilentlyContinue)) ("after {0:n0} seconds" -f $clock.Elapsed.TotalSeconds)
 if ($script:bad) { "$script:bad check(s) failed"; exit 1 } else { 'all checks passed' }

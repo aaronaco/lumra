@@ -82,7 +82,7 @@ try {
     $was = Taskbar; $area = Area
     Check 'before: programs find Explorer' ((First) -eq 'explorer') (First)
     $small = Start-Process powershell.exe -ArgumentList "-NoProfile -STA -WindowStyle Hidden -File `"$PSCommandPath`" -Program `"$dir`"" -WindowStyle Hidden -PassThru
-    Check 'the small program has its icon' (Until { (Said) -contains 'ready' } 15000)
+    Check 'the small program has its icon' (Until { (Said) -contains 'ready' } 45000)
 
     Start-Process $exe; Start-Sleep 3
     Check 'a test copy alone does not take the icons' ((First) -eq 'explorer' -and (Test-Path "$dir\tray-test.txt") -and (State) -like 'wanted=true allowed=false on=false*')

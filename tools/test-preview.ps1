@@ -28,7 +28,7 @@ function Picture($name, $w, $h, $kind, $held = 0) {
     $b = New-Object Drawing.Bitmap $w, $h; $g = [Drawing.Graphics]::FromImage($b)
     $g.FillRectangle((New-Object Drawing.Drawing2D.LinearGradientBrush ([Drawing.Rectangle]::new(0, 0, $w, $h)), ([Drawing.Color]::SteelBlue), ([Drawing.Color]::Moccasin), 90), 0, 0, $w, $h)
     $g.FillEllipse([Drawing.Brushes]::Gold, $w * 0.6, $h * 0.2, $h * 0.2, $h * 0.2); $g.FillRectangle([Drawing.Brushes]::SeaGreen, 0, $h * 0.75, $w, $h * 0.25)
-    if ($held) { $i = [Runtime.CompilerServices.RuntimeHelpers]::GetUninitializedObject([Drawing.Imaging.PropertyItem]); $i.Id = 0x112; $i.Type = 3; $i.Len = 2; $i.Value = [byte[]]($held, 0); $b.SetPropertyItem($i) }
+    if ($held) { $i = [Runtime.Serialization.FormatterServices]::GetUninitializedObject([Drawing.Imaging.PropertyItem]); $i.Id = 0x112; $i.Type = 3; $i.Len = 2; $i.Value = [byte[]]($held, 0); $b.SetPropertyItem($i) }
     $b.Save("$files\$name", $kind); $g.Dispose(); $b.Dispose()
 }
 function Pages($name, $n) {

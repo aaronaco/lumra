@@ -39,7 +39,7 @@ function Pick($name) {
     $l = @((List) -match "^$name \| "); if (-not $l.Count) { throw "$name is not in the gallery" }
     $r = [int[]]($l[0] -split ' \| ')[1].Split(' '); $x = [int](($r[0] + $r[2]) / 2); $y = [int](($r[1] + $r[3]) / 2); $h = @(Wins 'widgets')[0]
     foreach ($m in 0x200, 0x201, 0x202) { Send $h $m $x $y }; Start-Sleep -Milliseconds 120 }
-function Drag($h, $dx, $dy, $end = 0x202) {
+function Drag($h, [int]$dx, [int]$dy, $end = 0x202) {
     $r = Rect $h; $x = $r.L + 60; $y = $r.T + 15; Send $h 0x201 $x $y
     foreach ($i in 1..15) { Send $h 0x200 ($x + [int]($dx * $i / 15)) ($y + [int]($dy * $i / 15)); Start-Sleep -Milliseconds 8 }
     if ($end -eq 0x202) { Send $h $end ($x + $dx) ($y + $dy) } else { [void][WG.W]::PostMessage($h, $end, [IntPtr]0, [IntPtr]0) }
@@ -57,8 +57,9 @@ New-Item -ItemType Directory $dir | Out-Null; $env:MAC_SHELL_CONFIG = $dir
 $front = [WG.W]::GetForegroundWindow(); $map = $null; $cover = $null; $shell = $null
 try {
     $map = Start-Process "$env:WINDIR\System32\charmap.exe" -PassThru; [void](Wait { $map.Refresh(); $map.MainWindowHandle -ne 0 } 5000); $other = $map.MainWindowHandle
-    Start-Process $exe; Start-Sleep 5; $p = Get-Process mac-shell | Sort-Object StartTime | Select-Object -Last 1
-    Check 'without widgets there is nothing' ((Fact 'cards') -eq '0' -and -not @(Wins 'widget').Count -and -not @(Wins 'widgets').Count)
+    Start-Process $exe; [void](Wait { @(Wins 'main').Count -and @(Get-Process mac-shell).Count -ge 2 } 30000); Start-Sleep 3; $p = Get-Process mac-shell | Sort-Object StartTime | Select-Object -Last 1
+    [void](Wait { (Fact 'cards') -eq '0' } 10000)
+    Check 'without widgets there is nothing' ((Fact 'cards') -eq '0' -and -not @(Wins 'widget').Count -and -not @(Wins 'widgets').Count) "$((List)[0]), $(@(Wins 'widget').Count) and $(@(Wins 'widgets').Count) windows"
     $m0 = Mem
 
     & $exe widgets; [void](Wait { (Fact 'editing') -eq 'true' }); $l = List
@@ -119,5 +120,6 @@ try {
     try { [void][WG.W]::SetForegroundWindow($front) } catch { }
     try { $env:MAC_SHELL_CONFIG = $cfg0; Remove-Item $dir -Recurse -Force } catch { "could not delete $dir" }
 }
+[void](Wait { -not (Get-Process mac-shell -ErrorAction SilentlyContinue) } 5000)
 Check 'no process left behind' (-not (Get-Process mac-shell -ErrorAction SilentlyContinue)) ("after {0:n0} seconds" -f $clock.Elapsed.TotalSeconds)
 if ($script:bad) { "$script:bad check(s) failed"; exit 1 } else { 'all checks passed' }

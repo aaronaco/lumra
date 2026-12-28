@@ -20,7 +20,7 @@ if [ "$1" = new ]; then
 fi
 # The desktop of the VM starts them, because what this connection starts ends with it.
 r tasklist | grep -qi mac-shell || { r "explorer $D\\desk.cmd"; sleep 8; }
-[ "$1" = new ] && { r "explorer $D\\apps.cmd"; sleep 14; }
+[ "$1" = new ] && { r "explorer $D\\apps.cmd"; sleep 14; for i in $(seq 10); do [ "$(r tasklist | grep -ciE 'notepad|mspaint')" -ge 2 ] && break; sleep 3; done; sleep 4; }
 shot keys-1-windows
 tab; sleep 2; shot keys-2-overview; t=$(told); echo "$t"
 [[ $t == now=Open* ]]; check $? 'Windows+Tab opens it'
