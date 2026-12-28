@@ -1,8 +1,9 @@
-//! What Windows talks to: one way to sign in for the user who is already signed in.
-use crate::{log, may_try, mode, names::{CLSID, PIN}, overlay, short_log, someone_is_signed_in, user::User, who_is_signed_in};
+//! What Windows talks to: one way to sign in for each account, while somebody is signed in.
+use crate::{log, may_try, mode, names::{CLSID, PIN}, overlay, short_log, someone_is_signed_in, user::{Account, User}, who_is_signed_in};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     ffi::c_void,
+    rc::Rc,
     sync::{OnceLock, atomic::Ordering::SeqCst},
 };
 use windows::{
@@ -33,6 +34,12 @@ unsafe fn take(p: PWSTR) -> String {
     }
 }
 
+/// Whether this is a Microsoft account or one of a company, from its full name.
+fn online(name: &str) -> bool {
+    let place = name.split('\\').next().unwrap_or_default();
+    ["MicrosoftAccount", "AzureAD"].iter().any(|p| p.eq_ignore_ascii_case(place))
+}
+
 /// Windows' own PIN provider, which does the real work for a PIN.
 #[derive(Clone)]
 struct Inner {
@@ -43,9 +50,10 @@ struct Inner {
 #[derive(Default)]
 struct State {
     unlock: bool, // Windows says so itself
-    user: Option<[String; 3]>, // id, name, and the name as people read it
+    accounts: Vec<Account>,
+    mine: String, // the id of who is signed in
     inner: Option<Inner>,
-    card: Option<ICredentialProviderCredential>,
+    cards: Vec<ICredentialProviderCredential>, // in the same order as on the page
 }
 
 #[implement(ICredentialProvider, ICredentialProviderSetUserArray)]
@@ -107,6 +115,7 @@ impl ICredentialProvider_Impl for Provider_Impl {
 
     fn UnAdvise(&self) -> Result<()> {
         log("our provider is let go");
+        crate::answered(); // no crash. For another account there may have been no other answer
         overlay::on_enter(Box::new(|| {}));
         if let Some(i) = &self.s.borrow().inner {
             let _ = unsafe { i.provider.UnAdvise() };
@@ -138,50 +147,70 @@ impl ICredentialProvider_Impl for Provider_Impl {
         let send = overlay::SEND.load(SeqCst);
         unsafe {
             // After Esc our entry has to go too: it has no box to type in, and Windows may choose it.
-            *count = (self.s.borrow().user.is_some() && !overlay::AWAY.load(SeqCst)) as u32;
-            *first = if send { 0 } else { u32::MAX };
+            *count = if overlay::AWAY.load(SeqCst) { 0 } else { self.cards() };
+            *first = if send { overlay::WHO.load(SeqCst) as u32 } else { u32::MAX };
             *now = send.into();
-            log(format!("how many: {}, sign in now: {send}", *count));
+            log(format!("how many: {}, sign in now: {send}, number {}", *count, *first as i32));
         }
         Ok(())
     }
 
     fn GetCredentialAt(&self, i: u32) -> Result<ICredentialProviderCredential> {
-        if i != 0 {
-            return Err(E_INVALIDARG.into());
+        self.s.borrow().cards.get(i as usize).cloned().ok_or(E_INVALIDARG.into())
+    }
+}
+
+impl Provider {
+    /// How many ways to sign in there are. The first call makes them.
+    fn cards(&self) -> u32 {
+        if self.s.borrow().cards.is_empty() {
+            let _ = self.did("our ways to sign in", self.make());
         }
+        self.s.borrow().cards.len() as u32
+    }
+
+    /// One for each account: with its PIN, or else with its password.
+    fn make(&self) -> Result<()> {
         let mut s = self.s.borrow_mut();
-        if s.card.is_none() {
-            let [sid, name, shown] = s.user.clone().ok_or(E_UNEXPECTED)?;
-            let mut inner = None;
-            if let Some(i) = s.inner.as_mut() {
-                unsafe {
-                    let (mut n, mut first, mut now) = (0, 0, BOOL(0));
-                    let r = i.provider.GetCredentialCount(&mut n, &mut first, &mut now);
-                    self.did(&format!("  it has {n}"), r)?;
-                    // One for each account with a PIN. Without the right one there is nothing for us to do.
-                    let all: Vec<_> = (0..n).filter_map(|k| i.provider.GetCredentialAt(k).ok()).collect();
-                    let whose = |c: &ICredentialProviderCredential| c.cast::<ICredentialProviderCredential2>().and_then(|c| c.GetUserSid()).map(|p| take(p)).ok();
-                    let mine = all.iter().position(|c| whose(c).is_some_and(|w| w == sid));
-                    log(format!("  the one of this account: {mine:?}"));
-                    let theirs = all.into_iter().nth(mine.ok_or(E_UNEXPECTED)?).ok_or(E_UNEXPECTED)?;
-                    for f in 0..i.provider.GetFieldDescriptorCount()? {
-                        let d = i.provider.GetFieldDescriptorAt(f)?;
-                        let (kind, label) = ((*d).cpft, take((*d).pszLabel));
-                        log(format!("  field {f}: kind {} \"{label}\"", kind.0));
-                        // The first one is the PIN. The later ones are for a new PIN and a new password.
-                        if kind == CPFT_PASSWORD_TEXT && i.field == u32::MAX {
-                            i.field = (*d).dwFieldID;
-                        }
-                        CoTaskMemFree(Some(d.cast()));
+        let mut pins = vec![]; // whose, and Windows' own way to sign in with it
+        if let Some(i) = s.inner.as_mut() {
+            unsafe {
+                let (mut n, mut first, mut now) = (0, 0, BOOL(0));
+                let r = i.provider.GetCredentialCount(&mut n, &mut first, &mut now);
+                self.did(&format!("  it has {n}"), r)?;
+                for c in (0..n).filter_map(|k| i.provider.GetCredentialAt(k).ok()) {
+                    pins.push((take(c.cast::<ICredentialProviderCredential2>()?.GetUserSid()?), c));
+                }
+                for f in 0..i.provider.GetFieldDescriptorCount()? {
+                    let d = i.provider.GetFieldDescriptorAt(f)?;
+                    let (kind, label) = ((*d).cpft, take((*d).pszLabel));
+                    log(format!("  field {f}: kind {} \"{label}\"", kind.0));
+                    // The first one is the PIN. The later ones are for a new PIN and a new password.
+                    if kind == CPFT_PASSWORD_TEXT && i.field == u32::MAX {
+                        i.field = (*d).dwFieldID;
                     }
-                    inner = Some((theirs, i.field));
+                    CoTaskMemFree(Some(d.cast()));
                 }
             }
-            let c: ICredentialProviderCredential2 = Card { sid, name, shown, unlock: s.unlock, inner, listener: Default::default() }.into();
-            s.card = Some(c.into());
         }
-        s.card.clone().ok_or(E_UNEXPECTED.into())
+        let field = s.inner.as_ref().map(|i| i.field);
+        let mut all = s.accounts.clone();
+        all.iter_mut().for_each(|a| a.pin = pins.iter().any(|(sid, _)| *sid == a.sid));
+        let start = all.iter().position(|a| a.sid == s.mine).ok_or(E_UNEXPECTED)?;
+        log(format!("  with a PIN: {} of {}, who is signed in: number {start}", all.iter().filter(|a| a.pin).count(), all.len()));
+        // Without a PIN, a password does for an account of this PC. An online account may have none, so that is for Windows.
+        if field.is_some() && !all[start].pin && online(&all[start].name) {
+            return Err(E_UNEXPECTED.into());
+        }
+        let all: Rc<[Account]> = all.into();
+        let one = |i: usize| -> ICredentialProviderCredential {
+            let theirs = pins.iter().find(|(sid, _)| *sid == all[i].sid).map(|(_, c)| c.clone()).zip(field);
+            let c: ICredentialProviderCredential2 = Card { all: all.clone(), i, start, unlock: s.unlock, inner: theirs, listener: Default::default(), ear: Cell::new(0) }.into();
+            c.into()
+        };
+        let cards = (0..all.len()).map(one).collect();
+        s.cards = cards;
+        Ok(())
     }
 }
 
@@ -194,16 +223,17 @@ impl ICredentialProviderSetUserArray_Impl for Provider_Impl {
             let _ = self.did("  its users", r);
         }
         unsafe {
-            let mine = who_is_signed_in();
-            let at = (0..users.GetCount()?).find(|i| users.GetAt(*i).and_then(|u| u.GetSid()).map(|p| take(p)).ok() == mine && mine.is_some());
-            log(format!("accounts: {}, the one that is signed in: {at:?}", users.GetCount()?));
-            if let (Some(at), Some(sid)) = (at, mine) {
-                let u = users.GetAt(at)?;
-                let name = take(u.GetStringValue(&NAME)?);
+            s.mine = who_is_signed_in().unwrap_or_default();
+            for i in 0..users.GetCount()? {
+                let u = users.GetAt(i)?;
+                let (sid, name) = (take(u.GetSid()?), take(u.GetStringValue(&NAME)?));
                 let shown = u.GetStringValue(&SHOWN).map(|p| take(p)).ok().filter(|n| !n.trim().is_empty());
                 let shown = shown.unwrap_or_else(|| name.rsplit('\\').next().unwrap_or_default().into());
-                s.user = Some([sid, name, shown]);
+                if !s.unlock || sid == s.mine {
+                    s.accounts.push(Account { sid, name, shown, pin: false }); // nobody else can unlock
+                }
             }
+            log(format!("accounts: {}, the one that is signed in: {:?}", users.GetCount()?, s.accounts.iter().position(|a| a.sid == s.mine)));
         }
         Ok(())
     }
@@ -251,8 +281,8 @@ impl ICredentialProviderCredentialEvents_Impl for Quiet_Impl {
 /// A kind of listener that Microsoft does not describe. Windows' PIN part asks for it, and does not work without.
 const INSIDE: GUID = GUID::from_u128(0xc4a56475_d6f5_43e3_80ae_1aa99833cc05);
 thread_local! {
-    /// The sign-in screen's own listener, which is of that kind.
-    static WINDOWS: RefCell<Option<ICredentialProviderCredentialEvents>> = const { RefCell::new(None) };
+    /// The sign-in screen's own listeners, which are of that kind, and for which of ours each is.
+    static WINDOWS: RefCell<Vec<(usize, ICredentialProviderCredentialEvents)>> = const { RefCell::new(vec![]) };
 }
 
 /// Lets our listener answer "yes" for that kind, with the one of the sign-in screen. The windows crate has no way to add
@@ -264,7 +294,7 @@ unsafe fn know_inside(q: &ICredentialProviderCredentialEvents2) {
     const N: usize = size_of::<ICredentialProviderCredentialEvents2_Vtbl>() / size_of::<usize>();
     unsafe extern "system" fn ask(this: *mut c_void, iid: *const GUID, out: *mut *mut c_void) -> HRESULT {
         unsafe {
-            if *iid == INSIDE && let Some(r) = WINDOWS.with_borrow(|w| w.as_ref().map(|w| w.query(iid, out))) {
+            if *iid == INSIDE && let Some(r) = WINDOWS.with_borrow(|w| w.iter().find(|w| w.0 == this as usize).map(|w| w.1.query(iid, out))) {
                 return r;
             }
             PLAIN.get().map_or(E_NOINTERFACE, |f| f(this, iid, out))
@@ -296,17 +326,18 @@ impl ICredentialProviderCredentialEvents2_Impl for Quiet_Impl {
 
 #[implement(ICredentialProviderCredential2)]
 struct Card {
-    sid: String,
-    name: String,
-    shown: String, // the name as people read it
+    all: Rc<[Account]>,
+    i: usize,     // whose it is
+    start: usize, // who is signed in
     unlock: bool,
-    inner: Option<(ICredentialProviderCredential, u32)>,
+    inner: Option<(ICredentialProviderCredential, u32)>, // with a PIN
     listener: RefCell<Option<ICredentialProviderCredentialEvents>>,
+    ear: Cell<usize>, // our own listener, for WINDOWS
 }
 
 impl ICredentialProviderCredential2_Impl for Card_Impl {
     fn GetUserSid(&self) -> Result<PWSTR> {
-        give(&self.sid)
+        give(&self.all[self.i].sid)
     }
 }
 
@@ -314,37 +345,41 @@ impl ICredentialProviderCredential_Impl for Card_Impl {
     fn Advise(&self, e: Ref<ICredentialProviderCredentialEvents>) -> Result<()> {
         let e = e.cloned();
         let owner = e.as_ref().map(|e| unsafe { e.OnCreatingWindow() });
-        log(format!("our way to sign in is listened to, its window: {:?}", owner.as_ref().map(|o| o.as_ref().map(|h| !h.is_invalid()).map_err(|e| e.code()))));
+        log(format!("way to sign in {} is listened to, its window: {:?}", self.i, owner.as_ref().map(|o| o.as_ref().map(|h| !h.is_invalid()).map_err(|e| e.code()))));
         if let Some((c, _)) = &self.inner {
             let q: ICredentialProviderCredentialEvents2 = Quiet(e.clone()).into(); // it wants the newer kind
-            WINDOWS.replace(e.clone());
+            self.ear.set(q.as_raw() as usize);
+            WINDOWS.with_borrow_mut(|w| {
+                w.retain(|w| w.0 != self.ear.get());
+                w.extend(e.clone().map(|e| (self.ear.get(), e)));
+            });
             unsafe { know_inside(&q) };
             log(format!("  its own: {:?}", unsafe { c.Advise(&q) }.map_err(|e| e.code())));
         }
         *self.listener.borrow_mut() = e;
         if !overlay::SEND.load(SeqCst) {
-            overlay::show(owner.and_then(|o| o.ok()).unwrap_or_default(), User::read(&self.sid, &self.shown, self.inner.is_some()));
+            overlay::show(owner.and_then(|o| o.ok()).unwrap_or_default(), || User::read(&self.all, self.start));
         }
         Ok(())
     }
     fn UnAdvise(&self) -> Result<()> {
-        log("our way to sign in is let go");
+        log(format!("way to sign in {} is let go", self.i));
         self.listener.borrow_mut().take();
-        WINDOWS.take();
+        WINDOWS.with_borrow_mut(|w| w.retain(|w| w.0 != self.ear.get()));
         if let Some((c, _)) = &self.inner {
             let _ = unsafe { c.UnAdvise() };
         }
         Ok(())
     }
     fn SetSelected(&self) -> Result<BOOL> {
-        log("chosen");
+        log(format!("chosen: {}", self.i));
         if let Some((c, _)) = &self.inner {
             log(format!("  its own: {:?}", unsafe { c.SetSelected() }.map_err(|e| e.code())));
         }
         Ok(false.into())
     }
     fn SetDeselected(&self) -> Result<()> {
-        log("not chosen any more");
+        log(format!("not chosen any more: {}", self.i));
         Ok(())
     }
     fn GetFieldState(&self, i: u32, s: *mut CREDENTIAL_PROVIDER_FIELD_STATE, a: *mut CREDENTIAL_PROVIDER_FIELD_INTERACTIVE_STATE) -> Result<()> {
@@ -398,7 +433,13 @@ impl ICredentialProviderCredential_Impl for Card_Impl {
             *icon = CPSI_NONE;
         }
         if !overlay::SEND.swap(false, SeqCst) {
-            log("asked to sign in, but nothing was typed");
+            log(format!("asked to sign in with {}, but nothing was typed", self.i));
+            return Ok(());
+        }
+        // What was typed for one account must never go to another.
+        if overlay::WHO.load(SeqCst) != self.i {
+            log(format!("asked for {}, but it was typed for {}", self.i, overlay::WHO.load(SeqCst)));
+            overlay::result(STATUS_UNSUCCESSFUL, "");
             return Ok(());
         }
         if mode() == "crash late" {
@@ -417,7 +458,7 @@ impl ICredentialProviderCredential_Impl for Card_Impl {
                     log(format!("  and answers {}, for {:?}", (*answer).0, (*out).clsidCredentialProvider)); // its size would tell how long the PIN is
                     r
                 }
-                None => pack(&self.name, &mut typed, self.unlock).map(|(bytes, n, package)| {
+                None => pack(&self.all[self.i].name, &mut typed, self.unlock).map(|(bytes, n, package)| {
                     *out = CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION { ulAuthenticationPackage: package, clsidCredentialProvider: CLSID, cbSerialization: n, rgbSerialization: bytes };
                     *answer = CPGSR_RETURN_CREDENTIAL_FINISHED;
                 }),
@@ -484,5 +525,16 @@ unsafe fn pack(name: &str, password: &mut [u16], unlock: bool) -> Result<(*mut u
             Password: w,
         };
         Ok((p, size as u32, package))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn online_accounts() {
+        assert!(online("MicrosoftAccount\\somebody@example.com") && online("AzureAD\\Somebody"));
+        assert!(!online("MY-PC\\Public") && !online("Public") && !online(""));
     }
 }

@@ -129,6 +129,19 @@ fn there(key: &str) -> bool {
         yes
     }
 }
+/// Windows writes changes of the registry to the disk a little later. Without this, a power cut right after "off" could
+/// bring the page back, and one after "install" lost the setting of the language bar in the VM.
+fn keep() {
+    for (root, key) in [(HKEY_LOCAL_MACHINE, w!("SOFTWARE")), (HKEY_USERS, w!(".DEFAULT"))] {
+        unsafe {
+            let mut k = HKEY::default();
+            if RegOpenKeyExW(root, key, None, KEY_QUERY_VALUE, &mut k).is_ok() {
+                let _ = RegFlushKey(k);
+                let _ = RegCloseKey(k);
+            }
+        }
+    }
+}
 fn set(root: HKEY, key: &str, name: &str, kind: REG_VALUE_TYPE, data: &[u8]) -> Did {
     unsafe { RegSetKeyValueW(root, PCWSTR(wide(key).as_ptr()), PCWSTR(wide(name).as_ptr()), kind.0, Some(data.as_ptr().cast()), data.len() as u32) }.ok().map_err(|_| Registry)
 }
@@ -355,12 +368,14 @@ fn run(args: &[String]) -> Did {
     if !is_admin() {
         return as_admin(args);
     }
-    match what {
+    let r = match what {
         "install" => install(&args[1..]),
         "on" => on(),
         "off" => off(),
         _ => remove(),
-    }
+    };
+    keep();
+    r
 }
 
 fn state(n: Now) -> &'static str {

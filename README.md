@@ -44,7 +44,11 @@ layout with Windows+Space still works.
 ## How it works
 
 - The page is only for unlocking. When nobody is signed in yet, such as after a start of the PC, it does nothing.
-- With several accounts it is for the one that is signed in. Esc leads to the others.
+- The account that is signed in stands in the middle, the others beside it. A click on one, or Left and Right, brings it
+  to the middle, and then its PIN or password signs it in. The programs of the first account keep running, as always when
+  you switch accounts in Windows. An account without a password only needs Enter.
+- What was typed for one account is wiped when another one comes to the middle, and is never handed over for another.
+- Accounts that Windows hides on its own sign-in screen are not there either.
 - A password goes straight to Windows. A PIN goes to Windows' own PIN part, which checks it. What is typed is never
   written down, not even its length, and is wiped from memory right after.
 - Windows' own ways to sign in stay. After Esc Windows shows the one that was used last.
@@ -65,12 +69,12 @@ One part is not documented by Microsoft: the PIN part only works with a kind of 
 - `vm/tool.sh`: installing, protection of the files, off, on, a frozen page, a missing folder, and removing.
 - `vm/more.sh`: a long wait, another screen size, signing out, a restart.
 - `vm/lockedout.sh`: the power button while the page is frozen, then off through the Start menu.
-
 - `vm/accounts.sh`: two accounts, and the page is for the one that is signed in.
+- `vm/others.sh`: going from account to account and back, with a PIN, a password, a wrong one and none at all.
 - `vm/bar.sh`: the language bar goes and comes back. `vm/bar.ps1` makes the VM show one first.
 
-Not tested: another screen plugged in while locked,
-face or fingerprint, and an update of Windows.
+Not tested: another screen plugged in while locked, face or fingerprint, going to another account that is a Microsoft
+account, and an update of Windows.
 
 ## Measured on 26 December 2026
 

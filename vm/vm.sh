@@ -34,9 +34,12 @@ question() { for i in $(seq 20); do shot where; [ "$(python D:/codes/mac-signin/
 yes_box() { question && sleep 1 && keys 38 15 95 b8; }
 # One line with administrator rights and without a question. vm/setup.cmd made that possible, only in this VM.
 root() {
-  printf '@echo off\r\n(%s) >C:\\t\\out.txt 2>&1\r\necho done >C:\\t\\done.txt\r\n' "$1" >$H/do.cmd
-  gcmd 'del C:\t\done.txt C:\t\out.txt 2>nul' >/dev/null; put "$W\\do.cmd" 'C:\t' >/dev/null
-  gcmd 'schtasks /run /tn root >nul & (for /l %i in (1,1,30) do @if not exist C:\t\done.txt ping -n 2 127.0.0.1 >nul) & type C:\t\out.txt'
+  local i id=run$RANDOM$RANDOM
+  printf '@echo off\r\n(%s) >C:\\t\\out.txt 2>&1\r\necho %s >C:\\t\\done.txt\r\n' "$1" $id >$H/do.cmd
+  gcmd 'del C:\t\done.txt C:\t\out.txt 2>nul' >/dev/null
+  # A busy VM can lose the copy, and then the command from before would run again.
+  for i in 1 2 3 4 5; do put "$W\\do.cmd" 'C:\t' >/dev/null; gcmd "findstr $id C:\\t\\do.cmd" 2>/dev/null | grep -q $id && break; sleep 3; done
+  gcmd "schtasks /run /tn root >nul & (for /l %i in (1,1,30) do @findstr $id C:\\t\\done.txt >nul 2>&1 || ping -n 2 127.0.0.1 >nul) & type C:\\t\\out.txt"
 }
 state() { "$V" showvminfo $N --machinereadable | grep '^VMState=' | tr -d '\r'; }
 # Only while the VM is off: taking one of the running VM hung it.
@@ -44,8 +47,8 @@ snap() { state | grep -q poweroff || { echo "switch the VM off first"; return 1;
 off() { "$V" guestcontrol $N run --username tester --passwordfile "$W\\password.txt" --timeout 30000 --exe 'C:\Windows\System32\shutdown.exe' -- /s /t 0; for i in $(seq 45); do state | grep -q poweroff && return 0; sleep 2; done; return 1; }
 # The built package into the VM. Then `root 'C:\t\pack\signin.exe install pin'` puts it in, over an older one too.
 pack() { gcmd 'md C:\t\pack 2>nul & del /q C:\t\pack\*' >/dev/null; for f in signin.exe mac_signin.dll Inter.ttf Inter-LICENSE.txt; do put "D:\\codes\\mac-signin\\target\\pack\\$f" 'C:\t\pack' | grep -i error; done; }
-# Whether the VM is unlocked right now. No answer counts as locked.
-open() { local t; t=$(gcmd tasklist); [[ ${t,,} == *explorer.exe* && ${t,,} != *logonui.exe* ]]; }
+# Whether the VM is unlocked right now. No answer counts as locked. Another account may be signed in and locked behind it.
+open() { local t; t=$(gcmd tasklist | grep -a ' Console '); [[ ${t,,} == *explorer.exe* && ${t,,} != *logonui.exe* ]]; }
 # Signing in takes long after a start, and a key in that time takes it back. Ends when a box or a message is there again.
 welcome() { local i; for i in $(seq 30); do open 2>/dev/null && return 0; shot where; case $(python D:/codes/mac-signin/vm/where.py where | tr -d '\r') in p*|message) return 1;; esac; sleep 2; done; return 1; }
 # Unlocks the VM with Windows' own box, wherever the sign-in screen is right now.

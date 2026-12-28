@@ -1,11 +1,12 @@
 //! Our own full-screen page over Windows' sign-in screen, on a thread of its own. It looks like the lock screen of mac-shell
-//! (the drawing is the same file), with a field for the PIN or the password where a Mac has it.
+//! (the drawing is the same file), with a field for the PIN or the password where a Mac has it. Other accounts stand beside
+//! the one in the middle. A click on one, or Left and Right, brings it there.
 use crate::{HERE, dates, gfx::*, log, page::*, sys, user::User};
 use std::{
     cell::RefCell,
     sync::{
         Mutex,
-        atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicUsize, Ordering::SeqCst},
     },
     time::{Duration, Instant},
 };
@@ -30,6 +31,8 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 static WRONG: AtomicU32 = AtomicU32::new(0);
 /// Enter was pressed and Windows has not asked for it yet.
 pub static SEND: AtomicBool = AtomicBool::new(false);
+/// Whose PIN or password it is. Windows hands it only to the way to sign in of this account.
+pub static WHO: AtomicUsize = AtomicUsize::new(0);
 /// Until this sign-in screen ends, only Windows' own is there.
 pub static AWAY: AtomicBool = AtomicBool::new(false);
 /// Tells Windows to ask our provider again.
@@ -44,6 +47,10 @@ const BACK: usize = 5;
 const WATCH: usize = 6; // no answer
 const LEAVE: usize = 7;
 const SHAKE: f32 = 0.45; // seconds
+/// Marks the keys that we send. When Windows is slow they arrive at our own page.
+const OURS: usize = 0x6d61_6373;
+/// Windows only answers for another account when something is wrong. Else it goes to that one, which takes its time.
+const PATIENCE: Duration = Duration::from_secs(40);
 
 /// Goes up whenever our page does something, which is every half second at least.
 static BEATS: AtomicU32 = AtomicU32::new(0);
@@ -109,10 +116,12 @@ pub fn hide() {
     post(WM_CLOSE, 0);
 }
 
-pub fn show(owner: HWND, user: User) {
+/// `user` is only asked when there is no page yet, because Windows asks for each account.
+pub fn show(owner: HWND, user: impl FnOnce() -> User) {
     if AWAY.load(SeqCst) || STARTED.swap(true, SeqCst) {
         return;
     }
+    let user = user();
     let owner = owner.0 as isize;
     watch();
     std::thread::spawn(move || {
@@ -138,6 +147,7 @@ struct Ours {
     g: Gfx,
     v: View,
     user: User,
+    who: usize, // in the middle
     owner: HWND,
     drawn: String,
     dots: usize,
@@ -146,6 +156,8 @@ struct Ours {
     shake: Option<Instant>,
     pressed: bool,  // Windows' OK button, after no answer
     resting: bool,  // Windows' window has the keyboard for a moment
+    ours: bool,     // the Enter key that is down is the one that we sent
+    tries: u32,     // at Windows' OK button
     done: bool,
 }
 
@@ -154,9 +166,54 @@ const FIELD: (f32, f32) = (196.0, 30.0);
 /// The part of the page that changes while typing: left and right of the middle, and up from the bottom.
 const PART: (f32, f32, f32) = (190.0, 92.0, 8.0);
 const FIELD_Y: f32 = 62.0; // its middle, up from the bottom
+/// The others: how far apart, half the size of their pictures, and how far up those and the names are.
+const STEP: f32 = 100.0;
+const SMALL: f32 = 19.0;
+const SMALL_Y: f32 = 147.0;
+const NAME_Y: f32 = 115.0;
 const WAY_OUT: &str = "Windows\u{2019} own sign-in (Esc)";
 
+#[derive(PartialEq, Debug)]
+enum Hit {
+    Go,
+    Out,
+    Person(usize),
+}
+
 impl Ours {
+    fn new(g: Gfx, h: HWND, user: User, owner: HWND) -> Result<Self> {
+        let who = user.start;
+        let v = view(&g, h, &user, who)?;
+        Ok(Self { g, v, user, who, owner, drawn: String::new(), dots: 0, since: Instant::now(), busy: None, shake: None, pressed: false, resting: false, ours: false, tries: 0, done: false })
+    }
+
+    fn pin(&self) -> bool {
+        self.user.people[self.who].pin
+    }
+
+    /// Whether there is something to send. An account may have no password at all, and Windows does not tell.
+    fn ready(&self) -> bool {
+        self.dots > 0 || !self.pin()
+    }
+
+    /// Brings somebody to the middle. What was typed is not for them.
+    fn turn(&mut self, h: HWND, to: usize) -> Result<()> {
+        if self.busy.is_some() || self.done || to == self.who || to >= self.user.people.len() {
+            return Ok(());
+        }
+        wipe(&mut TYPED.lock().unwrap());
+        WORDS.lock().unwrap().clear();
+        (self.who, self.dots, self.shake) = (to, 0, None);
+        self.fresh(h)
+    }
+
+    /// Everything from the start, for another person or another screen.
+    fn fresh(&mut self, h: HWND) -> Result<()> {
+        self.v = view(&self.g, h, &self.user, self.who)?;
+        self.drawn.clear();
+        self.all()
+    }
+
     fn spot(&self) -> (i32, i32, i32, i32) {
         let (s, w, h) = (self.v.s, self.v.page.w, self.v.page.h);
         let half = ((PART.0 * s) as i32).min(w / 2);
@@ -206,7 +263,7 @@ impl Ours {
             let (left, right) = (cx - fw / 2.0 + 14.0 * s, cx + fw / 2.0 - fh / 2.0);
             let ink = white(0.96)?;
             if self.dots == 0 {
-                text(rt, &self.g.font(13.0 * s, 450)?, if self.user.pin { "Enter PIN" } else { "Enter Password" }, rect(left + 5.0 * s, cy - fh / 2.0, right, cy + fh / 2.0), &white(0.72)?, Align::Left);
+                text(rt, &self.g.font(13.0 * s, 450)?, if self.pin() { "Enter PIN" } else { "Enter Password" }, rect(left + 5.0 * s, cy - fh / 2.0, right, cy + fh / 2.0), &white(0.72)?, Align::Left);
             }
             // The last dots stay in sight when there are too many.
             let (step, end) = (10.5 * s, right - 16.0 * s);
@@ -231,7 +288,7 @@ impl Ours {
                     let bright = 1.0 - (first - i).rem_euclid(8) as f32 / 9.0;
                     rt.DrawLine(d(3.6), d(7.4), &white(bright)?, 1.9 * s, None);
                 }
-            } else if self.dots > 0 {
+            } else if self.ready() {
                 rt.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: right, Y: cy }, radiusX: 10.0 * s, radiusY: 10.0 * s }, &white(0.9)?);
                 let dark = brush(rt, rgba(0.16, 0.18, 0.24, 1.0))?;
                 let at = |x: f32, y: f32| Vector2 { X: right + x * s, Y: cy + y * s };
@@ -240,7 +297,7 @@ impl Ours {
                 }
             }
             let words = WORDS.lock().unwrap().clone();
-            let words = if !words.is_empty() { words } else if !self.user.pin && GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0 { "Caps Lock is on".into() } else { String::new() };
+            let words = if !words.is_empty() { words } else if !self.pin() && GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0 { "Caps Lock is on".into() } else { String::new() };
             let line = |up: f32, size: f32, words: &str, weight: i32, a: f32| -> Result<()> {
                 let y = h - (up - PART.2) * s;
                 let f = self.g.font(size * s, weight)?;
@@ -259,22 +316,47 @@ impl Ours {
         self.v.surf.patch(RECT { left: ox, top: oy, right: ox + r - l, bottom: oy + b - t })
     }
 
-    /// What is at this place: Some(true) is the arrow, Some(false) the way out.
-    fn hit(&self, x: i32, y: i32) -> Option<bool> {
+    /// What is at this place.
+    fn hit(&self, x: i32, y: i32) -> Option<Hit> {
         let s = self.v.s;
         let (x, up) = ((x - self.v.main.0) as f32 - self.v.page.w as f32 / 2.0, (self.v.page.h - (y - self.v.main.1)) as f32);
         if up < 27.0 * s && x.abs() < 90.0 * s {
-            Some(false)
-        } else if (up - FIELD_Y * s).abs() < 15.0 * s && (x - (FIELD.0 - FIELD.1) / 2.0 * s).abs() < 15.0 * s && self.dots > 0 {
-            Some(true)
+            Some(Hit::Out)
+        } else if (up - FIELD_Y * s).abs() < 15.0 * s && (x - (FIELD.0 - FIELD.1) / 2.0 * s).abs() < 15.0 * s && self.ready() {
+            Some(Hit::Go)
+        } else if up > (NAME_Y - 9.0) * s && up < (SMALL_Y + SMALL) * s {
+            (0..self.user.people.len()).find(|i| *i != self.who && (x - beside(*i, self.who) * s).abs() < SMALL * 1.6 * s).map(Hit::Person)
         } else {
             None
         }
     }
 }
 
-fn view(g: &Gfx, h: HWND, u: &User) -> Result<View> {
-    View::new(g, h, &u.me, u.wall.as_deref().ok_or(0xff20242c), "")
+/// How far right of the middle this account stands, in points, when `who` is in the middle. The order never changes.
+fn beside(i: usize, who: usize) -> f32 {
+    (i as f32 - who as f32) * STEP
+}
+
+/// A name that fits, with dots at its end when it is too long.
+fn short(name: &str, fits: impl Fn(&str) -> bool) -> String {
+    let all: Vec<char> = name.chars().collect();
+    (0..=all.len()).rev().map(|n| if n == all.len() { name.to_string() } else { all[..n].iter().collect::<String>().trim_end().to_string() + "\u{2026}" }).find(|s| fits(s)).unwrap_or_default()
+}
+
+fn view(g: &Gfx, h: HWND, u: &User, who: usize) -> Result<View> {
+    let mut v = View::new(g, h, &u.people[who].me, u.wall.as_deref().ok_or(0xff20242c), "")?;
+    let (s, w, bottom) = (v.s, v.page.w as f32, v.page.h as f32);
+    let f = g.font(12.0 * s, 550)?;
+    for (i, p) in u.people.iter().enumerate() {
+        let x = w / 2.0 + beside(i, who) * s;
+        if i == who || x < STEP / 2.0 * s || x > w - STEP / 2.0 * s {
+            continue;
+        }
+        v.page.face(g, &p.me, x, bottom - SMALL_Y * s, SMALL * s, 0.8)?;
+        let name = short(&p.me.name, |n| text_width(g, &f, n).is_ok_and(|w| w <= (STEP - 8.0) * s));
+        v.page.white(&Mask::text(g, &name, 12.0 * s, 550, 9.0 * s)?, x, bottom - NAME_Y * s, 0.92, 4.0 * s, 0.6);
+    }
+    Ok(v)
 }
 
 /// Puts our window in front, with the keyboard. Windows' own window lives on another thread, which has it now.
@@ -307,8 +389,7 @@ fn run(owner: HWND, user: User) -> Result<()> {
         let _ = FONT.set(crate::home().join(crate::names::FONT));
         let g = Gfx::new()?;
         g.use_font("Inter");
-        let v = view(&g, win, &user)?;
-        let mut o = Ours { g, v, user, owner, drawn: String::new(), dots: 0, since: Instant::now(), busy: None, shake: None, pressed: false, resting: false, done: false };
+        let mut o = Ours::new(g, win, user, owner)?;
         o.all()?;
         PAGE.replace(Some(o));
         let _ = SetWindowPos(win, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
@@ -338,14 +419,16 @@ fn step_aside(h: HWND, why: &str) {
 }
 
 fn submit(h: HWND, o: &mut Ours) {
-    if o.dots == 0 || o.busy.is_some() || o.done {
+    if !o.ready() || o.busy.is_some() || o.done {
         return;
     }
     o.busy = Some(Instant::now());
     o.pressed = false;
+    o.tries = 0;
     WORDS.lock().unwrap().clear();
     let _ = o.field();
     crate::sending();
+    WHO.store(o.who, SeqCst);
     SEND.store(true, SeqCst);
     unsafe {
         SetTimer(Some(h), MOVE, 45, None);
@@ -358,8 +441,11 @@ fn submit(h: HWND, o: &mut Ours) {
 unsafe fn press_ok(h: HWND, o: &mut Ours) {
     unsafe {
         o.resting = true;
-        to_front(o.owner);
-        let key = |f| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_RETURN, dwFlags: f, ..Default::default() } } };
+        o.tries += 1;
+        if !(o.tries == 1 && crate::mode() == "own key") {
+            to_front(o.owner); // for the test the first key comes to us
+        }
+        let key = |f| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_RETURN, dwFlags: f, dwExtraInfo: OURS, ..Default::default() } } };
         let n = SendInput(&[key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)], size_of::<INPUT>() as i32);
         log(format!("pressed Windows' OK: {n}, it was in front {}", GetForegroundWindow() == o.owner));
         SetTimer(Some(h), BACK, 200, None);
@@ -409,8 +495,11 @@ fn timer(h: HWND, id: usize, o: &mut Ours) -> Option<&'static str> {
                 if o.busy.is_none() || o.pressed {
                     let _ = KillTimer(Some(h), WATCH);
                 }
+                if o.who != o.user.start && o.busy.is_some_and(|at| at.elapsed() < PATIENCE) {
+                    return None;
+                }
                 if o.busy.is_some() {
-                    if o.pressed {
+                    if o.pressed || o.who != o.user.start {
                         return Some("no answer");
                     }
                     o.pressed = true;
@@ -436,6 +525,7 @@ fn answer(h: HWND, what: usize, o: &mut Ours) -> Option<&'static str> {
             1 => {
                 (o.busy, o.dots, o.shake) = (None, 0, Some(Instant::now()));
                 SetTimer(Some(h), MOVE, 15, None);
+                o.tries = 0;
                 SetTimer(Some(h), PRESS, 300, None);
             }
             _ => return Some("it has something to say"),
@@ -445,6 +535,14 @@ fn answer(h: HWND, what: usize, o: &mut Ours) -> Option<&'static str> {
 }
 
 fn key(h: HWND, c: u16, o: &mut Ours) {
+    // Our own Enter was for Windows' OK button and must never send anything. Once more, then.
+    if c == 13 && std::mem::take(&mut o.ours) {
+        log(format!("the key for Windows' OK came to us, try {}", o.tries));
+        if o.tries < 5 && !o.done {
+            unsafe { SetTimer(Some(h), PRESS, 300, None) };
+        }
+        return;
+    }
     if o.busy.is_some() || o.done {
         return;
     }
@@ -496,22 +594,25 @@ unsafe fn handle(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 key(h, w.0 as u16, o);
                 None
             }),
-            WM_LBUTTONDOWN => with(&mut |o| match o.hit(x, y) {
-                Some(true) => {
+            WM_KEYDOWN if w.0 as u16 == VK_RETURN.0 => with(&mut |o| {
+                o.ours = GetMessageExtraInfo().0 as usize == OURS;
+                None
+            }),
+            WM_KEYDOWN if matches!(VIRTUAL_KEY(w.0 as u16), VK_LEFT | VK_RIGHT) => with(&mut |o| {
+                let to = if w.0 as u16 == VK_LEFT.0 { o.who.checked_sub(1) } else { Some(o.who + 1) };
+                to.and_then(|to| o.turn(h, to).err()).map(|_| "it cannot draw that account")
+            }),
+            WM_LBUTTONDOWN => with(&mut |o| match o.hit(x, y)? {
+                Hit::Go => {
                     submit(h, o);
                     None
                 }
-                Some(false) => Some("a click"),
-                None => None,
+                Hit::Out => Some("a click"),
+                Hit::Person(i) => o.turn(h, i).err().map(|_| "it cannot draw that account"),
             }),
             WM_TIMER => with(&mut |o| timer(h, w.0, o)),
             WM_DISPLAYCHANGE => with(&mut |o| {
-                o.drawn.clear();
-                let r = view(&o.g, h, &o.user).and_then(|v| {
-                    o.v = v;
-                    o.all()
-                });
-                r.err().map(|_| "it cannot draw on this screen")
+                o.fresh(h).err().map(|_| "it cannot draw on this screen")
             }),
             RESULT => with(&mut |o| answer(h, w.0, o)),
             WM_CLOSE => {
@@ -540,6 +641,29 @@ mod tests {
         assert!((0..n).all(|i| unsafe { std::ptr::read_volatile(p.add(i)) } == 0)); // still ours, the memory is not given back
     }
 
+    #[test]
+    fn long_names_end_in_dots() {
+        let fits = |n: usize| move |s: &str| s.chars().count() <= n;
+        assert_eq!(short("Public", fits(6)), "Public");
+        assert_eq!(short("Somebody Else", fits(10)), "Somebody\u{2026}"); // no space before the dots
+        assert_eq!(short("\u{e9}\u{1f600}abc", fits(3)), "\u{e9}\u{1f600}\u{2026}");
+        assert_eq!(short("abc", fits(0)), "");
+    }
+
+    #[test]
+    fn the_order_of_the_accounts_stays() {
+        assert_eq!([0, 1, 2].map(|i| beside(i, 0)), [0.0, STEP, 2.0 * STEP]);
+        assert_eq!([0, 1, 2].map(|i| beside(i, 1)), [-STEP, 0.0, STEP]);
+    }
+
+    /// Whoever runs this, and the names in OTHERS=Public,Guest.
+    fn somebody() -> User {
+        let one = |sid: String, shown: &str, pin| crate::user::Account { sid, name: String::new(), shown: shown.into(), pin };
+        let mut all = vec![one(std::env::var("SID").unwrap(), &std::env::var("SHOWN").unwrap_or("Test User".into()), true)];
+        all.extend(std::env::var("OTHERS").iter().flat_map(|o| o.split(',')).map(|n| one("nobody".into(), n, false)));
+        User::read(&all, 0)
+    }
+
     /// How long the page takes on this PC, without showing it: SID=S-1-5-... cargo test --release speed -- --ignored --nocapture
     #[test]
     #[ignore]
@@ -550,13 +674,12 @@ mod tests {
             let _ = FONT.set("../mac-shell/assets/Inter.ttf".into());
             for _ in 0..3 {
                 let start = Instant::now();
-                let user = User::read(&std::env::var("SID").unwrap(), "Test User", true);
+                let user = somebody();
                 let read = start.elapsed();
                 let h = CreateWindowExW(WS_EX_LAYERED, w!("Static"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None).unwrap();
                 let g = Gfx::new().unwrap();
                 g.use_font("Inter");
-                let v = view(&g, h, &user).unwrap();
-                let mut o = Ours { g, v, user, owner: HWND::default(), drawn: String::new(), dots: 0, since: Instant::now(), busy: None, shake: None, pressed: false, resting: false, done: false };
+                let mut o = Ours::new(g, h, user, HWND::default()).unwrap();
                 o.all().unwrap();
                 let whole = start.elapsed();
                 let key = Instant::now();
@@ -579,13 +702,15 @@ mod tests {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let _ = FONT.set("../mac-shell/assets/Inter.ttf".into());
-            let user = User::read(&std::env::var("SID").unwrap(), &std::env::var("SHOWN").unwrap_or("Test User".into()), true);
             let h = CreateWindowExW(WS_EX_LAYERED, w!("Static"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None).unwrap();
             let g = Gfx::new().unwrap();
             g.use_font("Inter");
-            let v = view(&g, h, &user).unwrap();
-            let mut o = Ours { g, v, user, owner: HWND::default(), drawn: String::new(), dots: 0, since: Instant::now(), busy: None, shake: None, pressed: false, resting: false, done: false };
-            for (name, dots, busy, words) in [("empty", 0, false, ""), ("typed", 6, false, ""), ("many", 40, false, ""), ("busy", 6, true, ""), ("wrong", 0, false, "The PIN is incorrect. Try again.")] {
+            let mut o = Ours::new(g, h, somebody(), HWND::default()).unwrap();
+            for (name, dots, busy, words) in [("empty", 0, false, ""), ("typed", 6, false, ""), ("many", 40, false, ""), ("busy", 6, true, ""), ("wrong", 0, false, "The PIN is incorrect. Try again."), ("other", 0, false, "")] {
+                if name == "other" {
+                    o.busy = None;
+                    o.turn(h, 1).unwrap();
+                }
                 (o.dots, o.busy) = (dots, busy.then(Instant::now));
                 *WORDS.lock().unwrap() = words.into();
                 o.drawn.clear();

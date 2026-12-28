@@ -1,4 +1,5 @@
-//! What the page shows of the person who is signed in: name, picture, wallpaper and the way the time is written.
+//! What the page shows: the names and pictures of the accounts, and the wallpaper and the way the time is written of the
+//! one that is signed in.
 //!
 //! This runs with more rights than the user has, and the user chooses the files. So a picture must be a normal file on a
 //! disk of this PC, and a PNG, JPEG or BMP, which Windows can read itself. Decoders of other programs never run here.
@@ -13,11 +14,25 @@ use windows::{
 };
 use std::io::Read;
 
-pub struct User {
+/// An account that can sign in here.
+#[derive(Clone)]
+pub struct Account {
+    pub sid: String,
+    pub name: String,
+    pub shown: String, // the name as people read it
+    pub pin: bool,     // or a password
+}
+
+pub struct Person {
     pub me: Me,
+    pub pin: bool,
+}
+
+pub struct User {
+    pub people: Vec<Person>,
+    pub start: usize, // the one that is signed in
     pub wall: Option<Vec<u8>>,
     pub clock: String,
-    pub pin: bool,
 }
 
 fn value(root: HKEY, key: &str, name: &str) -> Option<String> {
@@ -50,13 +65,14 @@ fn read(path: &str) -> Option<Vec<u8>> {
 }
 
 impl User {
-    pub fn read(sid: &str, name: &str, pin: bool) -> Self {
-        let wall = value(HKEY_USERS, &format!("{sid}\\Control Panel\\Desktop"), "WallPaper");
-        let face = value(HKEY_LOCAL_MACHINE, &format!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AccountPicture\\Users\\{sid}"), "Image192");
-        let [w, f] = [&wall, &face].map(|p| p.as_deref().and_then(read));
-        log(format!("wallpaper {} of {}, picture {} of {}", w.is_some(), wall.is_some(), f.is_some(), face.is_some()));
-        let clock = value(HKEY_USERS, &format!("{sid}\\Control Panel\\International"), "sShortTime").unwrap_or_default();
-        Self { me: Me { name: name.into(), face: f }, wall: w, clock: time_format(&clock), pin }
+    pub fn read(all: &[Account], start: usize) -> Self {
+        let face = |a: &Account| value(HKEY_LOCAL_MACHINE, &format!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AccountPicture\\Users\\{}", a.sid), "Image192").and_then(|p| read(&p));
+        let people: Vec<_> = all.iter().map(|a| Person { me: Me { name: a.shown.clone(), face: face(a) }, pin: a.pin }).collect();
+        let theirs = |key: &str, name: &str| value(HKEY_USERS, &format!("{}\\Control Panel\\{key}", all[start].sid), name);
+        let wall = theirs("Desktop", "WallPaper");
+        let w = wall.as_deref().and_then(read);
+        log(format!("wallpaper {} of {}, pictures {} of {}", w.is_some(), wall.is_some(), people.iter().filter(|p| p.me.face.is_some()).count(), people.len()));
+        Self { people, start, wall: w, clock: time_format(&theirs("International", "sShortTime").unwrap_or_default()) }
     }
 }
 

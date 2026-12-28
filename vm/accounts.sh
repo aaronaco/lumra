@@ -7,7 +7,7 @@ root 'net user Administrator /active:yes' | tail -1
 ADMIN= behave pin
 winl; sleep 6; space   # a key takes Windows' clock picture away, if there is one
 for i in $(seq 25); do glog 2>/dev/null | grep -qa ' page [0-9]' && break; sleep 2; done
-space; sleep 3; keys 0e 8e 0e 8e 0e 8e 0e 8e; sleep 1; shot accounts; glog | grep -a 'accounts:\|the one of this\|users:\| page '
+space; sleep 3; keys 0e 8e 0e 8e 0e 8e 0e 8e; sleep 1; shot accounts; glog | grep -a 'accounts:\|users:\| page '
 typefile pin.txt; sleep 1; enter; sleep 6
 for i in 1 2 3 4 5; do open && { echo "PASS unlocked with the PIN of who is signed in"; exit 0; }; sleep 2; done
 shot accounts-after; echo "FAIL still locked"; exit 1
