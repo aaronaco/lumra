@@ -5,7 +5,7 @@ click() { pwsh -NoProfile -File vm/mouse.ps1 -X $1 -Y $2; }
 check() { if [ "$2" = "$3" ]; then echo "PASS  $1"; else echo "FAIL  $1 (is $2, not $3)"; fi; }
 is() { open && echo open || echo locked; }
 has() { glog | grep -c "$1"; }
-where() { shot where; python D:/codes/mac-signin/vm/where.py where | tr -d '\r'; }
+where() { shot where; python D:/codes/mac-shell/signin/vm/where.py where | tr -d '\r'; }
 # Windows' PIN box, with another key now and then: one that comes while Windows starts its sign-in again is lost.
 own() { local w; for i in $(seq 20); do w=$(where); [ $w = pin ] && break; [ $((i % 4)) = 1 ] && space; sleep 1; done; echo $w; }
 ready() { unlock >/dev/null || exit 1; }

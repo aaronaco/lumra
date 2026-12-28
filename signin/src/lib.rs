@@ -13,21 +13,21 @@ mod provider;
 mod user;
 // The drawing comes from mac-shell, so this page and its lock screen always look the same.
 #[allow(dead_code)]
-#[path = "../../mac-shell/src/dates.rs"]
+#[path = "../../src/dates.rs"]
 mod dates;
 #[allow(dead_code)]
-#[path = "../../mac-shell/src/gfx.rs"]
+#[path = "../../src/gfx.rs"]
 mod gfx;
-#[path = "../../mac-shell/src/page.rs"]
+#[path = "../../src/page.rs"]
 mod page;
 #[allow(dead_code)]
-#[path = "../../mac-shell/src/signs.rs"]
+#[path = "../../src/signs.rs"]
 mod signs;
 #[allow(dead_code)]
-#[path = "../../mac-shell/src/sys.rs"]
+#[path = "../../src/sys.rs"]
 mod sys;
 #[allow(dead_code)]
-#[path = "../../mac-shell/src/win.rs"]
+#[path = "../../src/win.rs"]
 mod win;
 
 use names::*;

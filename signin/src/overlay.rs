@@ -762,7 +762,7 @@ mod tests {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            let _ = FONT.set("../mac-shell/assets/Inter.ttf".into());
+            let _ = FONT.set("../assets/Inter.ttf".into());
             for _ in 0..3 {
                 let start = Instant::now();
                 let user = somebody();
@@ -792,7 +792,7 @@ mod tests {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            let _ = FONT.set("../mac-shell/assets/Inter.ttf".into());
+            let _ = FONT.set("../assets/Inter.ttf".into());
             let h = CreateWindowExW(WS_EX_LAYERED, w!("Static"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None).unwrap();
             let g = Gfx::new().unwrap();
             g.use_font("Inter");

@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.." && . vm/vm.sh
 check() { if [ "$2" = "$3" ]; then echo "PASS  $1"; else echo "FAIL  $1 (is $2, not $3)"; fi; }
 is() { open && echo open || echo locked; }
 has() { glog 2>/dev/null | grep -c "$1"; }
-where() { shot where; python D:/codes/mac-signin/vm/where.py where | tr -d '\r'; }
+where() { shot where; python D:/codes/mac-shell/signin/vm/where.py where | tr -d '\r'; }
 lock() { unlock >/dev/null || exit 1; keys 2a aa; sleep 1; winl; }
 status() { gcmd "$O\\signin.exe status" | cut -d: -f1; }
 ID='{5B0E6C52-7C1D-4F0A-9A53-1F6F0F6F7A11}'; AUTH='HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Cred*'

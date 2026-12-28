@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs one of the scripts for the screen (test-dock-side, test-banners and so on) inside the test VM of mac-signin, on the
 # desktop there, with the release build of now: tools/test-vm.sh test-dock-side. The PC itself is not touched.
-cd "$(dirname "$0")/.." && . ../mac-signin/vm/vm.sh
+cd "$(dirname "$0")/.." && . signin/vm/vm.sh
 R='C:\t\repo'; n=${1%.ps1}; shift
 r() { gcmd "$1" 2>/dev/null; }
 unlock || exit 1

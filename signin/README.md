@@ -64,7 +64,7 @@ layout with Windows+Space still works.
   than "right" or "wrong", and when this program makes a mistake.
 - Two crashes, or a page that does not move for eight seconds, and it stays away until `signin on`.
 - The sign-in screen has all rights, so only administrators can change the files that it loads.
-- The drawing comes from [mac-shell](../mac-shell) (`src/page.rs`), so both look the same.
+- The drawing comes from [the desktop](..) (`src/page.rs`), so both look the same.
 
 One part is not documented by Microsoft: the PIN part only works with a kind of listener that Windows does not describe
 (`C4A56475-D6F5-43E3-80AE-1AA99833CC05`). We hand it the one of the sign-in screen. An update of Windows can change that.

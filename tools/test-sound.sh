@@ -2,7 +2,7 @@
 # Sound devices that go and come back while the desktop runs, inside the test VM of mac-signin (it needs a sound card there:
 # VBoxManage modifyvm mac-signin --audio-driver null --audio-controller hda --audio-enabled on). Another program can be
 # given to compare: tools/test-sound.sh 'D:\old\mac-shell.exe'.
-cd "$(dirname "$0")/.." && . ../mac-signin/vm/vm.sh
+cd "$(dirname "$0")/.." && . signin/vm/vm.sh
 D='C:\t\ms'; bad=0; exe=${1:-'D:\codes\mac-shell\target\release\mac-shell.exe'}
 r() { gcmd "$1" 2>/dev/null; }
 check() { if [ "$1" = 0 ]; then echo "PASS $2 ${3:-}"; else echo "FAIL $2 ${3:-}"; bad=$((bad + 1)); fi; }

@@ -30,7 +30,7 @@ runbox() { keys e0 5b 13 93 e0 db; sleep 2; typetext "$1"; sleep 1; enter; }
 # How the page behaves from now on, with a new log and nothing counted: pin, password, crash, "crash late", freeze.
 behave() { root "echo $1>$O\\mode.txt& del $O\\log.txt $O\\tries.txt $O\\sends.txt" >/dev/null; }
 # Waits for Windows' question about administrator rights. Alt+Y is yes.
-question() { for i in $(seq 20); do shot where; [ "$(python D:/codes/mac-signin/vm/where.py where | tr -d '\r')" = question ] && return 0; sleep 1; done; return 1; }
+question() { for i in $(seq 20); do shot where; [ "$(python D:/codes/mac-shell/signin/vm/where.py where | tr -d '\r')" = question ] && return 0; sleep 1; done; return 1; }
 yes_box() { question && sleep 1 && keys 38 15 95 b8; }
 # One line with administrator rights and without a question. vm/setup.cmd made that possible, only in this VM.
 root() {
@@ -46,17 +46,17 @@ state() { "$V" showvminfo $N --machinereadable | grep '^VMState=' | tr -d '\r'; 
 snap() { state | grep -q poweroff || { echo "switch the VM off first"; return 1; }; "$V" snapshot $N take "$1" 2>&1 | tail -1; }
 off() { "$V" guestcontrol $N run --username tester --passwordfile "$W\\password.txt" --timeout 30000 --exe 'C:\Windows\System32\shutdown.exe' -- /s /t 0; for i in $(seq 45); do state | grep -q poweroff && return 0; sleep 2; done; return 1; }
 # The built package into the VM. Then `root 'C:\t\pack\signin.exe install pin'` puts it in, over an older one too.
-pack() { gcmd 'md C:\t\pack 2>nul & del /q C:\t\pack\*' >/dev/null; for f in signin.exe mac_signin.dll Inter.ttf Inter-LICENSE.txt; do put "D:\\codes\\mac-signin\\target\\pack\\$f" 'C:\t\pack' | grep -i error; done; }
+pack() { gcmd 'md C:\t\pack 2>nul & del /q C:\t\pack\*' >/dev/null; for f in signin.exe mac_signin.dll Inter.ttf Inter-LICENSE.txt; do put "D:\\codes\\mac-shell\\signin\\target\\pack\\$f" 'C:\t\pack' | grep -i error; done; }
 # Whether the VM is unlocked right now. No answer counts as locked. Another account may be signed in and locked behind it.
 open() { local t; t=$(gcmd tasklist | grep -a ' Console '); [[ ${t,,} == *explorer.exe* && ${t,,} != *logonui.exe* ]]; }
 # Signing in takes long after a start, and a key in that time takes it back. Ends when a box or a message is there again.
-welcome() { local i; for i in $(seq 30); do open 2>/dev/null && return 0; shot where; case $(python D:/codes/mac-signin/vm/where.py where | tr -d '\r') in p*|message) return 1;; esac; sleep 2; done; return 1; }
+welcome() { local i; for i in $(seq 30); do open 2>/dev/null && return 0; shot where; case $(python D:/codes/mac-shell/signin/vm/where.py where | tr -d '\r') in p*|message) return 1;; esac; sleep 2; done; return 1; }
 # Unlocks the VM with Windows' own box, wherever the sign-in screen is right now.
 unlock() {
   local w i
   open && return 0
   for i in 1 2 3 4 5 6; do
-    shot where; w=$(python D:/codes/mac-signin/vm/where.py where | tr -d '\r')
+    shot where; w=$(python D:/codes/mac-shell/signin/vm/where.py where | tr -d '\r')
     case $w in
       pin) typefile pin.txt; sleep 5; welcome && return 0;;
       password) keys 1d 0e 8e 9d; typefile password.txt; sleep 1; enter; sleep 5; welcome && return 0;;

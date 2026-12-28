@@ -3,7 +3,7 @@
 # switches the page off in the Start menu. The VM normally signs in by itself after a start, so that is off for this.
 cd "$(dirname "$0")/.." && . vm/vm.sh
 check() { if [ "$2" = "$3" ]; then echo "PASS  $1"; else echo "FAIL  $1 (is $2, not $3)"; fi; }
-where() { shot where; python D:/codes/mac-signin/vm/where.py where | tr -d '\r'; }
+where() { shot where; python D:/codes/mac-shell/signin/vm/where.py where | tr -d '\r'; }
 own() { for i in $(seq ${1:-15}); do case $(where) in p*) echo yes; return;; esac; [ $((i % 4)) = 3 ] && space; sleep 1; done; echo no; }
 WL='HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
 # Cutting the power loses what Windows has not written to the disk yet, so this waits for it and looks.

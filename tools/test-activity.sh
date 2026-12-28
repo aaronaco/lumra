@@ -1,7 +1,7 @@
 #!/bin/bash
 # Activity Monitor with a real mouse and real keys, inside the test VM of mac-signin. The PC itself is not touched.
 # test-keys.sh new puts the program in there. It only stops programs that this test has started.
-cd "$(dirname "$0")/.." && . ../mac-signin/vm/vm.sh
+cd "$(dirname "$0")/.." && . signin/vm/vm.sh
 D='C:\t\ms'; bad=0
 r() { gcmd "$1" 2>/dev/null; }
 check() { if [ "$1" = 0 ]; then echo "PASS $2 ${3:-}"; else echo "FAIL $2 ${3:-}"; bad=$((bad + 1)); fi; }
@@ -9,7 +9,7 @@ told() { r "del $D\\cfg\\activity.txt 2>nul & $D\\go.cmd activity-list & ping -n
 is() { grep -o "$1=[^ ]*" <<<"$t" | head -1 | cut -d= -f2; }
 click() { # the middle of a part of the window
   local at; at=$(awk -F' [|] ' -v z="$1" '$1 == z { split($2, p, " "); print int((p[1] + p[3]) / 2), int((p[2] + p[4]) / 2) }' <<<"$t")
-  [ -n "$at" ] && powershell -NoProfile -File ../mac-signin/vm/mouse.ps1 $at; sleep 1; t=$(told)
+  [ -n "$at" ] && powershell -NoProfile -File signin/vm/mouse.ps1 $at; sleep 1; t=$(told)
 }
 unlock || exit 1
 many() { r tasklist | grep -ci mac-shell; }
