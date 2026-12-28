@@ -36,6 +36,8 @@ pub enum Sign {
     Island,
     /// A stopwatch.
     Timer,
+    /// A controller for games.
+    Pad,
     Cross,
     Plus,
     /// Two hills and the sun, in a frame.
@@ -299,6 +301,23 @@ pub fn sign(rt: &ID2D1RenderTarget, s: Sign, r: D2D_RECT_F, size: f32, ink: &ID2
             p.line((8.0, 1.2), (8.0, 3.2), 1.5);
             p.line((8.0, 9.0), (10.1, 6.5), 1.6);
         }
+        Sign::Pad => {
+            let to = [
+                To::Line(11.0, 3.7),
+                To::Curve([13.4, 3.7, 14.2, 5.6, 15.2, 9.6]),
+                To::Curve([16.0, 12.9, 13.3, 13.9, 11.7, 11.8]),
+                To::Curve([11.0, 10.9, 10.5, 10.6, 9.6, 10.6]),
+                To::Line(6.4, 10.6),
+                To::Curve([5.5, 10.6, 5.0, 10.9, 4.3, 11.8]),
+                To::Curve([2.7, 13.9, 0.0, 12.9, 0.8, 9.6]),
+                To::Curve([1.8, 5.6, 2.6, 3.7, 5.0, 3.7]),
+            ];
+            unsafe { rt.DrawGeometry(&path(rt, (5.0, 3.7), &to, true, |x, y| p.at(x, y))?, ink, 1.4 * p.k, None) };
+            p.line((5.2, 5.9), (5.2, 8.5), 1.2);
+            p.line((3.9, 7.2), (6.5, 7.2), 1.2);
+            p.dot(10.2, 7.9, 0.85);
+            p.dot(11.7, 6.4, 0.85);
+        }
         Sign::Cross => {
             p.line((3.4, 3.4), (12.6, 12.6), 2.0);
             p.line((12.6, 3.4), (3.4, 12.6), 2.0);
@@ -510,7 +529,7 @@ mod tests {
         let g = Gfx::new().unwrap();
         let all = [
             Sign::Wifi, Sign::WifiOff, Sign::Waves(1), Sign::Waves(2), Sign::Wired, Sign::Control, Sign::Search, Sign::Sound(0), Sign::Sound(1), Sign::Sound(2), Sign::Sound(3),
-            Sign::Bluetooth, Sign::Halves, Sign::Gear, Sign::Dock, Sign::Sun(false), Sign::Sun(true), Sign::Bolt, Sign::Windows, Sign::Lock, Sign::Play, Sign::Pause, Sign::Skip(false), Sign::Skip(true), Sign::Note, Sign::Island, Sign::Timer, Sign::Cross, Sign::Again, Sign::Drop(false), Sign::Drop(true),
+            Sign::Bluetooth, Sign::Halves, Sign::Gear, Sign::Dock, Sign::Sun(false), Sign::Sun(true), Sign::Bolt, Sign::Windows, Sign::Lock, Sign::Play, Sign::Pause, Sign::Skip(false), Sign::Skip(true), Sign::Note, Sign::Island, Sign::Timer, Sign::Pad, Sign::Cross, Sign::Again, Sign::Drop(false), Sign::Drop(true),
             Sign::Loupe(false), Sign::Loupe(true), Sign::Turn, Sign::Folder, Sign::Side, Sign::Arrow(false), Sign::Arrow(true), Sign::Out, Sign::Picture,
             Sign::Home, Sign::Page, Sign::Down, Sign::Film, Sign::Apps, Sign::Drive, Sign::Cloud, Sign::Bin, Sign::Chevron(false), Sign::Chevron(true), Sign::Grid, Sign::Lines, Sign::Sort,
         ];

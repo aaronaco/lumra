@@ -70,11 +70,19 @@ try {
     $menu = [GD.W]::GetForegroundWindow(); [void][ST.W]::GetWindowRect($menu, [ref]$r)
     if ($menu -ne (Win) -and (Test-Ours $menu)) { Click @(($r.L + 60), ($r.T + [int](($r.B - $r.T) * 0.5))) $menu }
     Start-Sleep -Milliseconds 400; Check 'the Windows key can open the search' ((Saved 'search.windows_key') -eq 'search') (Saved 'search.windows_key')
+    # programs for game mode. The list has the names of the user's own programs, so nothing of it is shown here.
+    Click (Spot 'page=Game Mode'); $sw = [Diagnostics.Stopwatch]::StartNew(); Click (Spot 'game.slow' 0.9)
+    for ($i = 0; $i -lt 60 -and [GD.W]::GetForegroundWindow() -eq (Win); $i++) { Start-Sleep -Milliseconds 50 }; $ms = $sw.ElapsedMilliseconds; Start-Sleep -Milliseconds 200
+    $menu = [GD.W]::GetForegroundWindow(); [void][ST.W]::GetWindowRect($menu, [ref]$r); $ours = $menu -ne (Win) -and (Test-Ours $menu)
+    if ($ours) { Click @(($r.L + 60), ($r.T + 24)) $menu }; Start-Sleep -Milliseconds 400; Check 'a program for game mode is chosen from a list' ((Saved 'game.slow') -match '^[^/]+\.exe$') "after $ms ms"
+    $menu = [GD.W]::GetForegroundWindow(); $ours = $menu -ne (Win) -and (Test-Ours $menu); Check 'and the list is there again for the next one' $ours
+    [void][ST.W]::GetWindowRect($menu, [ref]$r); if ($ours) { Click @(($r.L + 60), ($r.T + 24)) $menu }; Start-Sleep -Milliseconds 400; Check 'a second click takes it off' (-not (Saved 'game.slow'))
+    $menu = [GD.W]::GetForegroundWindow(); if (Test-Ours $menu) { [void][ST.W]::PostMessage($menu, 0x100, [IntPtr]0x1B, [IntPtr]0) }; Start-Sleep -Milliseconds 300
     # pictures for the desktop: a copy under test only writes down which one it would set
     $was = (Get-ItemProperty 'HKCU:\Control Panel\Desktop').WallPaper
-    Click (Spot 'page=Wallpaper'); Start-Sleep -Milliseconds 1500; $shots = @(List) -match '^shot='
-    Check 'there are pictures to choose from' ($shots.Count -eq 16 -and @($shots -match ' now \|').Count -le 1) "$($shots.Count) can be seen"
-    $pick = @($shots -notmatch ' now \|')[5]; $path = $pick -replace '^shot=(.+?) \| .*$', '$1'; Click (Spot "shot=$path"); Start-Sleep -Milliseconds 400
+    Click (Spot 'page=Wallpaper'); Start-Sleep -Milliseconds 1500; $found = @(List) -match '^shot='
+    Check 'there are pictures to choose from' ($found.Count -eq 16 -and @($found -match ' now \|').Count -le 1) "$($found.Count) can be seen"
+    $pick = @($found -notmatch ' now \|')[5]; $path = $pick -replace '^shot=(.+?) \| .*$', '$1'; Click (Spot "shot=$path"); Start-Sleep -Milliseconds 400
     Check 'a click chooses one' ((Get-Content "$dir\wallpaper.txt" -Raw -ErrorAction SilentlyContinue) -eq $path -and @(@(List) -match '^shot=.* now \|').Count -eq 1) (Split-Path $path -Leaf)
     $top = @(@(List) -match '^shot=')[0]; $c = Spot "shot=$path"
     foreach ($i in 1..2) { [void][ST.W]::PostMessage((Win), 0x20A, [IntPtr](-120 * 65536), [IntPtr](($c[1] -shl 16) -bor $c[0])); Start-Sleep -Milliseconds 150 }
@@ -84,7 +92,7 @@ try {
     if ($Shots) {
         New-Item -ItemType Directory -Force $Shots | Out-Null
         $r = New-Object ST.W+R; [void][ST.W]::GetWindowRect((Win), [ref]$r); $x = $r.L - 40; $y = $r.T - 40; $w = $r.R2 - $r.L + 80; $h = $r.B - $r.T + 80
-        foreach ($p in 'Appearance', 'Wallpaper', 'Dock', 'Menu Bar', 'Dynamic Island', 'Search', 'Keyboard', 'Lock Screen') { Click (Spot "page=$p"); Send 0x200 @(($r.L + 400), ($r.T + 20)); Assert-Covered $x $y $w $h $cover; & "$PSScriptRoot\shot.ps1" -X $x -Y $y -W $w -H $h -Out "$Shots\$Theme-$($p.Replace(' ', '').ToLower()).png" }
+        foreach ($p in 'Appearance', 'Wallpaper', 'Dock', 'Menu Bar', 'Dynamic Island', 'Search', 'Keyboard', 'Lock Screen', 'Game Mode') { Click (Spot "page=$p"); Send 0x200 @(($r.L + 400), ($r.T + 20)); Assert-Covered $x $y $w $h $cover; & "$PSScriptRoot\shot.ps1" -X $x -Y $y -W $w -H $h -Out "$Shots\$Theme-$($p.Replace(' ', '').ToLower()).png" }
     }
     $m = Get-Process -Id $me.ProcessId; "      memory while it is open: private {0:n1} MB, working set {1:n1} MB" -f ($m.PrivateMemorySize64 / 1MB), ($m.WorkingSet64 / 1MB)
     Click (Spot 'Mini'); Start-Sleep -Milliseconds 400; $i = [ST.W]::IsIconic((Win)); Check 'the yellow button puts it away' $i

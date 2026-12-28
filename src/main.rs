@@ -26,6 +26,7 @@ mod find;
 mod finder;
 mod folder;
 mod full;
+mod game;
 mod genie;
 mod gfx;
 mod glass;
@@ -159,6 +160,10 @@ fn fullscreen(on: bool) {
         i.cover(on);
     }
     widgets::cover(on);
+    game::check();
+    if !on {
+        unsafe { SetTimer(Some(app().main), SETTLE, 120, None) }; // what was left alone during a game
+    }
 }
 
 /// What Windows sends with that question. Its own description names 32-bit numbers, but what arrives are 16-bit ones.
@@ -225,6 +230,7 @@ pub fn apply_settings() {
     bind_hotkeys(app().main);
     switcher::apply();
     banner::apply();
+    game::apply();
     relayout();
 }
 
@@ -256,6 +262,15 @@ impl win::Win for Main {
                 self.resized(h, false);
                 if cfg::stamp() != a.cfg().stamp {
                     apply_settings();
+                }
+                game::check();
+                if game::on() {
+                    // Nothing of the desktop can be seen. Only what holds back the banners and the taskbar goes on.
+                    banner::tick();
+                    if taskbar::is_hidden_by_us() {
+                        taskbar::keep_hidden();
+                    }
+                    return Some(LRESULT(1));
                 }
                 tray::check();
                 refresh();
@@ -298,6 +313,10 @@ impl win::Win for Main {
                 // Store apps become active before their window is ready, so look again now.
                 a.note_active(unsafe { GetForegroundWindow() });
                 full::check();
+                game::check();
+                if game::on() {
+                    return Some(LRESULT(1)); // all of this is done when the game is over
+                }
                 let look = (a.light(), sys::transparency());
                 if a.look.replace(look) != look {
                     relayout(); // Windows switched between light and dark
@@ -359,7 +378,9 @@ impl win::Win for Main {
                 if let Some(i) = a.island.get() {
                     i.volume_changed();
                 }
-                refresh();
+                if !game::on() {
+                    refresh();
+                }
             }
             TRAY => if let Some(b) = a.bar.get() { b.extras.changed(b) },
             WM_COPYDATA => settings::heard(l),
@@ -443,6 +464,7 @@ impl win::Win for Main {
                 63 => { let _ = std::fs::write(cfg::dir().join("folder.txt"), a.dock.get().and_then(|d| d.stack.get()).map_or("open=false\n".into(), |s| s.describe())); }
                 64 => show_clips(),
                 65 => { let _ = std::fs::write(cfg::dir().join("clips.txt"), clips::describe()); }
+                66 => { let _ = std::fs::write(cfg::dir().join("game.txt"), game::describe()); }
                 60 => widgets::edit(),
                 61 => { let _ = std::fs::write(cfg::dir().join("widgets.txt"), widgets::describe()); }
                 8 => if let Some(s) = a.search.get() { let _ = std::fs::write(cfg::dir().join("search.txt"), s.describe()); },
@@ -554,7 +576,9 @@ fn run() -> Result<i32> {
         lock::tidy();
         lock::follow();
         hush::restore(); // in case the last copy could not
+        game::restore();
         banner::apply();
+        full::start();
         SetTimer(Some(main), TICK, 2000, None);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -562,6 +586,7 @@ fn run() -> Result<i32> {
             DispatchMessageW(&msg);
         }
         switcher::stop();
+        game::stop();
         tray::switch(false, main, (0, 0), 0);
         banner::stop();
         if let Some(b) = a.bar.get() {
@@ -592,6 +617,7 @@ fn guard() -> Result<()> {
         }
         taskbar::restore();
         hush::restore();
+        game::restore();
         match code {
             Ok(Some(0)) => return Ok(()),
             Ok(Some(AGAIN)) => continue,
@@ -613,6 +639,7 @@ fn main() -> Result<()> {
         if args.first().is_some_and(|a| a == "restore") {
             taskbar::restore(); // works even when nothing is running
             hush::restore();
+            game::restore();
             return Ok(());
         }
         if args.first().is_some_and(|a| a == "icons") {
@@ -668,6 +695,7 @@ fn main() -> Result<()> {
                 "folder-list" => 63,
                 "clipboard" => 64, // what was copied lately
                 "clipboard-list" => 65,
+                "game-list" => 66,
                 "timer" => 24, // with a number of seconds, 0 stops it
                 "tray-list" => 40,
                 "settings-list" | "activity-list" | "preview-list" | "finder-list" => 0, // these go to the window itself, see below

@@ -167,9 +167,9 @@ pub struct About {
     pub path: String, // empty when Windows does not tell
 }
 
-struct Open(HANDLE);
+pub struct Open(pub HANDLE);
 impl Open {
-    fn new(pid: u32, rights: PROCESS_ACCESS_RIGHTS) -> Result<Self> {
+    pub fn new(pid: u32, rights: PROCESS_ACCESS_RIGHTS) -> Result<Self> {
         unsafe { OpenProcess(rights | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.map(Self)
     }
     fn path(&self) -> Option<String> {
@@ -233,9 +233,11 @@ fn description(path: &str) -> Option<String> {
     }
 }
 
+/// Windows itself, and this desktop.
+pub const ALWAYS: [&str; 13] = ["explorer.exe", "svchost.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe", "lsass.exe", "smss.exe", "dwm.exe", "fontdrvhost.exe", "logonui.exe", "sihost.exe", "mac-shell.exe"];
+
 /// Whether Windows cannot do without it, or it is this desktop itself. These cannot be stopped here.
 pub fn needed(g: &Group) -> bool {
-    const ALWAYS: [&str; 13] = ["explorer.exe", "svchost.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe", "lsass.exe", "smss.exe", "dwm.exe", "fontdrvhost.exe", "logonui.exe", "sihost.exe", "mac-shell.exe"];
     !g.key.ends_with(".exe") || ALWAYS.contains(&g.key.as_str()) || g.pids.iter().any(|p| Open::new(*p, Default::default()).is_ok_and(|o| o.critical()))
 }
 
@@ -266,7 +268,7 @@ pub fn force(g: &Group) -> (u32, u32) {
     (ended, kept)
 }
 
-fn session(pid: u32) -> Option<u32> {
+pub fn session(pid: u32) -> Option<u32> {
     let mut s = 0;
     unsafe { ProcessIdToSessionId(pid, &mut s) }.ok().map(|_| s)
 }

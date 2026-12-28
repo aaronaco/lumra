@@ -92,6 +92,11 @@ pub fn busy() -> bool {
     SAID.get() || unsafe { SHQueryUserNotificationState() }.is_ok_and(said)
 }
 
+/// Windows only tells when something changes. A desktop that starts while a full-screen app is there has to ask.
+pub fn start() {
+    said(unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| matches!(s, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN)));
+}
+
 /// Windows says that a full-screen app came or went.
 pub fn said(on: bool) {
     SAID.set(on);

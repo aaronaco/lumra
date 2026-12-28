@@ -3,6 +3,7 @@ use crate::{
     app::app,
     apps,
     cfg::{self, Cfg},
+    game,
     gfx::*,
     lock,
     menu::{At, Item},
@@ -56,6 +57,8 @@ enum Kind {
     Wall,
     /// All pictures to choose from.
     Grid,
+    /// Programs, chosen from the ones that are running.
+    Programs,
 }
 use Kind::*;
 
@@ -100,7 +103,7 @@ fn wait(v: f32) -> String {
 
 const LOOKS: [(&str, &str); 3] = [("auto", "Like Windows"), ("light", "Light"), ("dark", "Dark")];
 
-static PAGES: [Page; 8] = [
+static PAGES: [Page; 9] = [
     Page {
         name: "Appearance",
         sign: Sign::Halves,
@@ -234,6 +237,18 @@ static PAGES: [Page; 8] = [
                 },
             ],
             &[row("lock.wallpaper", "Wallpaper on Windows' lock screen", Switch(true))],
+        ],
+    },
+    Page {
+        name: "Game Mode",
+        sign: Sign::Pad,
+        colour: [0.20, 0.68, 0.36],
+        groups: &[
+            &[
+                Row { key: "game.enabled", label: "Game mode", note: "The desktop keeps quiet while a game has the whole screen", kind: Switch(true), needs: "" },
+                Row { key: "game.when", label: "Turn it on for", note: "", kind: Pick("games", &[("games", "Games"), ("fullscreen", "Every full-screen app")]), needs: "game.enabled" },
+            ],
+            &[Row { key: "game.slow", label: "Slow these apps meanwhile", note: "None. They stay open, and are as before after the game", kind: Programs, needs: "game.enabled" }],
         ],
     },
 ];
@@ -512,6 +527,21 @@ impl Settings {
         let _ = self.render();
     }
 
+    /// The menu with all programs. It comes back after each choice, because one often wants several.
+    fn programs(self: &Rc<Self>, key: &'static str, all: Vec<(String, String)>, at: At) {
+        let chosen = game::names(&app().cfg().s(key, ""));
+        let one = |(file, name): &(String, String)| {
+            let (me, file, all) = (self.clone(), file.clone(), all.clone());
+            let on = chosen.contains(&file);
+            Item::new(name, move || {
+                me.save(key, &game::turned(game::names(&app().cfg().s(key, "")), &file));
+                me.programs(key, all.clone(), at);
+            })
+            .check(on)
+        };
+        let _ = app().menu().show(at, all.iter().map(one).collect());
+    }
+
     fn run(self: &Rc<Self>, z: Zone) {
         match z {
             Zone::Close => unsafe { PostQuitMessage(0) },
@@ -554,6 +584,10 @@ impl Settings {
                         }
                         let (s, p) = (app().scale, self.frame.corner());
                         let _ = app().menu().show(At::Below(p.0 + ((r.right - 196.0) * s) as i32, p.1 + ((r.bottom - 6.0) * s) as i32), list);
+                    }
+                    Programs => {
+                        let chosen = game::names(&app().cfg().s(row.key, ""));
+                        self.programs(row.key, game::choices(&chosen), At::Below(self.frame.corner().0 + ((r.right - 236.0) * app().scale) as i32, self.frame.corner().1 + ((r.bottom - 6.0) * app().scale) as i32));
                     }
                     _ => {}
                 }
@@ -754,9 +788,17 @@ impl Settings {
                         text(rt, &small, q.ends.0, big(rect(x0, ty + 10.0, end, ty + 28.0)), soft, Align::Left);
                         text(rt, &small, q.ends.1, big(rect(x0, ty + 10.0, end, ty + 28.0)), soft, Align::Right);
                     }
-                    Pick(usual, all) => {
-                        let now = c.s(row.key, usual);
-                        let shown = all.iter().find(|p| p.0 == now).map_or(now.as_str(), |p| p.1);
+                    Pick(..) | Programs => {
+                        let now = c.s(row.key, if let Pick(usual, _) = &row.kind { usual } else { "" });
+                        let count = game::names(&now).len();
+                        let shown = match &row.kind {
+                            Pick(_, all) => all.iter().find(|p| p.0 == now).map_or(now.clone(), |p| p.1.into()),
+                            _ if count > 0 => {
+                                under = game::names(&now).iter().map(|n| n.trim_end_matches(".exe")).collect::<Vec<_>>().join(", ");
+                                format!("{count} app{}", if count == 1 { "" } else { "s" })
+                            }
+                            _ => "Choose".into(),
+                        };
                         let b = rect(end - 17.0, y - 8.5, end, y + 8.5);
                         rt.FillRoundedRectangle(&round(b, 5.5), if hot(Zone::Row(i)) { &off } else { &warm });
                         for d in [-1.0, 1.0] {
@@ -764,7 +806,7 @@ impl Settings {
                             rt.DrawLine(p(-2.8, 2.0), p(0.0, 4.8), ink, 1.3 * s, None);
                             rt.DrawLine(p(0.0, 4.8), p(2.8, 2.0), ink, 1.3 * s, None);
                         }
-                        text(rt, &name, shown, big(rect(l + 150.0, r.top, end - 25.0, r.bottom)), soft, Align::Right);
+                        text(rt, &name, &shown, big(rect(l + 150.0, r.top, end - 25.0, r.bottom)), soft, Align::Right);
                     }
                 }
                 let top = if matches!(row.kind, Looks) { r.top + 14.0 } else if under.is_empty() { y - 10.0 } else { y - 18.0 };
@@ -790,6 +832,7 @@ impl Settings {
                     Switch(u) => format!("{}={}", list[i].0.key, c.b(list[i].0.key, *u)),
                     Slide(q) => format!("{}={}", list[i].0.key, number(self.number(i, list[i].0, q))),
                     Pick(u, _) => format!("{}={}", list[i].0.key, c.s(list[i].0.key, u)),
+                    Programs => format!("{}={}", list[i].0.key, c.s(list[i].0.key, "")),
                     _ => String::new(),
                 },
                 Zone::Shot(n) => {
@@ -1000,6 +1043,7 @@ mod tests {
                     assert!(v.iter().any(|p| p.0 == *u), "{}", r.key);
                 }
                 Looks => assert!(LOOKS.iter().any(|l| l.0 == c.s(r.key, ""))),
+                Programs => assert_eq!(c.s(r.key, "missing"), "", "nothing is slowed before it was chosen"),
                 Wall | Grid => {}
             }
         }

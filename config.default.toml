@@ -52,6 +52,12 @@ seconds = false         # second hand on the clock. It moves every second, so it
 enabled = true          # Alt+Tab as on a Mac, one icon per app. false gives Windows' own Alt+Tab back
 fullscreen = false      # true = also in full-screen apps and games. Anti-cheat programs may not like the keyboard hook it needs
 
+[game]
+enabled = true          # game mode: while a game has the whole screen, the desktop stops what nobody can see then
+when = "games"          # games (the ones Windows knows, and those from Steam, Riot, Epic, GOG and Xbox) or fullscreen (any full-screen app)
+games = ""              # more games, such as "chess.exe / go.exe"
+slow = ""               # programs that run slower meanwhile, such as "msedge.exe / discord.exe". They stay open
+
 [overview]
 enabled = true          # Windows+Tab shows all open windows at once, as Mission Control on a Mac. false gives Windows' own view back
 
