@@ -55,7 +55,7 @@ pub enum What {
     /// Each thing goes back to exactly this place.
     Home(Vec<PathBuf>),
     /// Back out of the Recycle Bin. These are Windows' own names for the things in it.
-    Restore(Vec<Vec<u8>>),
+    Restore(Vec<PathBuf>), // where the files lie in the Recycle Bin
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -72,7 +72,7 @@ pub enum Act {
     Bin(PathBuf),
     Rename { from: PathBuf, name: OsString },
     Folder { to: PathBuf, name: OsString },
-    Restore(Vec<u8>),
+    Restore(PathBuf),
 }
 
 /// Why nothing is done.
@@ -238,7 +238,7 @@ impl Plan {
 pub struct Did {
     from: PathBuf,
     now: Option<Thing>,  // where it is now
-    bin: Option<Vec<u8>>, // or how to find it in the Recycle Bin
+    bin: Option<PathBuf>, // or where its file lies in the Recycle Bin
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -326,14 +326,7 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
     fn PostDeleteItem(&self, _: u32, i: Ref<IShellItem>, r: HRESULT, new: Ref<IShellItem>) -> Result<()> {
         let from = i.as_ref().and_then(path_of).unwrap_or_default();
         if let (true, true, Some(new)) = (self.bin && r.is_ok(), self.asked.contains(&from), new.as_ref()) {
-            let bin = unsafe {
-                SHGetIDListFromObject(new).ok().map(|id| {
-                    let b = std::slice::from_raw_parts(id.cast::<u8>(), ILGetSize(Some(id)) as usize).to_vec();
-                    CoTaskMemFree(Some(id.cast()));
-                    b
-                })
-            };
-            self.did.borrow_mut().push(Did { from, now: None, bin });
+            self.did.borrow_mut().push(Did { from, now: None, bin: path_of(new) });
         }
         Ok(())
     }
@@ -354,11 +347,28 @@ fn item(p: &Path) -> Result<IShellItem> {
     unsafe { SHCreateItemFromParsingName(&HSTRING::from(p), None) }
 }
 
-/// Takes one thing out of the Recycle Bin, back to where it was.
-fn restore(id: &[u8], owner: HWND, quiet: bool) -> Result<()> {
-    // The numbers in front of each part of such a name need no particular place in memory.
+/// The things in the Recycle Bin whose files lie at these places. After a delete Windows only tells about the file itself
+/// (C:\$Recycle.Bin\...\$R1234.txt), and that knows nothing about where it came from. Its place in the bin does.
+fn in_bin(places: &[PathBuf]) -> Result<Vec<IShellItem>> {
+    let mut found = vec![];
     unsafe {
-        let i: IShellItem = SHCreateItemFromIDList(id.as_ptr().cast())?;
+        let bin: IShellItem = SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None)?;
+        let all: IEnumShellItems = bin.BindToHandler(None, &BHID_EnumItems)?;
+        while found.len() < places.len() {
+            let mut one = [None];
+            let _ = all.Next(&mut one, None);
+            let Some(i) = one[0].take() else { break };
+            if path_of(&i).is_some_and(|p| places.iter().any(|q| same(&p, q))) {
+                found.push(i);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Takes one thing out of the Recycle Bin, back to where it was.
+fn restore(i: &IShellItem, owner: HWND, quiet: bool) -> Result<()> {
+    unsafe {
         let m: IContextMenu = i.BindToHandler(None, &BHID_SFUIObject)?;
         let silent = if quiet { SEE_MASK_FLAG_NO_UI } else { 0 };
         // The menu is never shown, but without filling it Windows can answer that the parameter is incorrect.
@@ -386,10 +396,11 @@ fn perform(what: &What, acts: &[Act], owner: HWND, quiet: bool) -> Done {
             return Err(E_ACCESSDENIED.into());
         }
         if let What::Restore(ids) = what {
-            for id in ids {
-                restore(id, owner, quiet)?;
+            let all = in_bin(ids)?;
+            for i in &all {
+                restore(i, owner, quiet)?;
             }
-            return Ok(false);
+            return if all.len() == ids.len() { Ok(false) } else { Err(ERROR_FILE_NOT_FOUND.into()) };
         }
         unsafe {
             let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
@@ -426,8 +437,10 @@ fn perform(what: &What, acts: &[Act], owner: HWND, quiet: bool) -> Done {
     let did = did.take();
     // Saying no in one of Windows' own questions is no trouble.
     let said_no = |e: &Error| [E_ABORT, HRESULT::from_win32(ERROR_CANCELLED.0), HRESULT(0x80270000u32 as i32)].contains(&e.code());
+    let gone = r.as_ref().is_err_and(|e| e.code() == HRESULT::from_win32(ERROR_FILE_NOT_FOUND.0));
     let trouble = match r {
         _ if refused.get() => Some("There is no Recycle Bin for this place, and nothing is deleted for good here. File Explorer can do that.".into()),
+        Err(_) if matches!(what, What::Restore(_)) && gone => Some("It is no longer in the Recycle Bin.".into()),
         Err(e) if !said_no(&e) => Some(format!("Windows could not do it: {}", e.message())),
         _ => None,
     };
@@ -816,8 +829,8 @@ mod tests {
         assert_eq!(undo(&What::Copy("C:\\b".into()), &[did("C:\\a\\x", "C:\\b\\x")], &old), None);
         let u = undo(&What::Rename("X".into()), &[did("C:\\b\\x", "C:\\b\\X")], &old).unwrap();
         assert_eq!(u.plan.what, What::Home(vec!["C:\\b\\x".into()]));
-        let b = undo(&What::Bin, &[Did { from: "C:\\a".into(), now: None, bin: Some(vec![1]) }], &none).unwrap();
-        assert_eq!(b.plan, Plan { what: What::Restore(vec![vec![1]]), things: vec![] });
+        let b = undo(&What::Bin, &[Did { from: "C:\\a".into(), now: None, bin: Some("C:\\$Recycle.Bin\\1".into()) }], &none).unwrap();
+        assert_eq!(b.plan, Plan { what: What::Restore(vec!["C:\\$Recycle.Bin\\1".into()]), things: vec![] });
         assert_eq!((undo(&What::Bin, &[], &none), undo(&What::Home(vec![]), &[did("a", "b")], &none)), (None, None));
     }
 
