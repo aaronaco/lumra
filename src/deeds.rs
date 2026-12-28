@@ -458,6 +458,15 @@ fn note(s: &str) {
     }
 }
 
+/// Whether files may be given to other programs. In a test only its own ones may.
+pub fn may_drag(paths: &[PathBuf]) -> bool {
+    let ok = guard().is_none_or(|only| only.is_some_and(|o| paths.iter().all(|p| inside(p, &o))));
+    if !ok {
+        note(&format!("Drag {paths:?}"));
+    }
+    ok
+}
+
 /// True in a copy under test, after writing down what it would have done.
 pub fn only_told(what: &str) -> bool {
     let test = std::env::var_os("MAC_SHELL_CONFIG").is_some();

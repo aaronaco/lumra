@@ -3,6 +3,7 @@ use crate::{
     app::app,
     apps, cfg,
     deeds::{self, Clip, Done, Plan, Thing, Undo, What},
+    explorer::{self, Drops, Goal, How, More},
     field::{Did, Field},
     files::*,
     folder::*,
@@ -51,6 +52,7 @@ const STICKS: usize = 6;
 struct Press {
     at: (f32, f32),
     item: Option<OsString>, // it was chosen already, so only the end of a click makes it the only one
+    grab: bool, // on a file, which can be dragged away
     band: bool,
     thumb: Option<f32>, // where the folder was scrolled to
 }
@@ -86,6 +88,8 @@ struct Finder {
     pace: Pace,
     typed: RefCell<(String, Option<Instant>)>,
     peek: OnceCell<Rc<Peek>>, // Quick Look
+    dragged: RefCell<Vec<Thing>>, // on their way out of this window
+    more: RefCell<Option<Rc<More>>>, // Windows' own menu, while it is open
 }
 
 /// How the last window looked, for the next one.
@@ -671,6 +675,7 @@ impl Finder {
                     m.push(e("Show in File Explorer", "", |me| if let Some(t) = me.picked().first() { deeds::reveal(&t.path) }));
                     m.push(e("Properties", "", |me| if let Some(t) = me.picked().first() { deeds::properties(me.hwnd(), &t.path) }));
                 }
+                m.push(e("More...", "", |me| me.more()));
             }
             Some(Zone::Blank) if v.dir().is_some() => {
                 m.push(e("New Folder", "Ctrl+Shift+N", |me| me.new_folder()));
@@ -690,6 +695,78 @@ impl Finder {
         }
         drop(v);
         let _ = app().menu().show(at, m);
+    }
+
+    /// Windows' own menu, with what other programs add to it. What we do ourselves stays with us, above all deleting.
+    fn more(&self) {
+        let was = self.picked();
+        let Ok(m) = More::new(was.iter().map(|t| t.path.clone()).collect()) else { return self.say("Windows has no menu for this.") };
+        let m = Rc::new(m);
+        let mut p = POINT::default();
+        let _ = unsafe { (GetCursorPos(&mut p), SetForegroundWindow(self.hwnd())) };
+        *self.more.borrow_mut() = Some(m.clone());
+        let r = m.choose(self.hwnd(), p.x, p.y, down(VK_SHIFT));
+        *self.more.borrow_mut() = None;
+        let Some((n, word)) = r else { return };
+        if self.picked() != was {
+            return self.say("What you chose has changed, so nothing was done.");
+        }
+        match word.as_str() {
+            "delete" => self.act_on_picked(What::Bin),
+            "cut" | "copy" => self.copy(word == "cut"),
+            "rename" => self.rename(),
+            _ => m.run(self.hwnd(), (n, &word), p.x, p.y),
+        }
+    }
+
+    /// Lets the user drag what is chosen out of the window, or to another place in it.
+    fn drag_out(&self) {
+        *self.press.borrow_mut() = None;
+        self.view.borrow_mut().pressed = None;
+        let _ = unsafe { ReleaseCapture() };
+        let things = self.picked();
+        let paths: Vec<PathBuf> = things.iter().map(|t| t.path.clone()).collect();
+        if paths.is_empty() || !deeds::may_drag(&paths) {
+            return;
+        }
+        self.close_peek();
+        *self.dragged.borrow_mut() = things;
+        let _ = explorer::drag(self.hwnd(), &paths);
+        self.dragged.borrow_mut().clear();
+        let _ = self.render();
+    }
+
+    /// Files were let go here.
+    fn take_in(&self, files: Vec<PathBuf>, to: Goal, how: How) {
+        let what = match (to, how) {
+            (Goal::Sidebar, _) => {
+                let dirs: Vec<_> = files.iter().filter(|f| f.is_dir()).collect();
+                if dirs.is_empty() {
+                    self.say("Only folders can be kept in the sidebar.");
+                }
+                return dirs.into_iter().for_each(|d| self.favourite(d, true));
+            }
+            (Goal::Bin, _) => What::Bin,
+            (Goal::Dir(d), How::Copy) => What::Copy(d),
+            (Goal::Dir(d), _) => What::Move(d),
+        };
+        // Our own ones must still be what they were when the user took them.
+        let ours = self.dragged.borrow().clone();
+        let ours = Some(ours).filter(|o| o.len() == files.len() && o.iter().all(|t| files.contains(&t.path)));
+        // Programs for archives delete their files as soon as we say that we are done with them.
+        let wait = files.iter().any(|f| inside(f, &std::env::temp_dir()));
+        let before = self.work.get();
+        self.act(move || Plan { what, things: ours.unwrap_or_else(|| deeds::things(files)) }, false);
+        let mut m = MSG::default();
+        while wait && self.work.get() > before {
+            unsafe {
+                if !GetMessageW(&mut m, None, 0, 0).as_bool() {
+                    return PostQuitMessage(0);
+                }
+                let _ = TranslateMessage(&m);
+                DispatchMessageW(&m);
+            }
+        }
     }
 
     fn duplicate(&self) {
@@ -1041,7 +1118,7 @@ impl Finder {
                     } else {
                         v.chosen.click(&v.items, i, ctrl, shift);
                     }
-                    p.band = blank;
+                    (p.band, p.grab) = (blank, !blank);
                 }
                 Some(Zone::Blank) => {
                     if !ctrl && !shift {
@@ -1075,7 +1152,11 @@ impl Finder {
             let _ = self.render();
             return;
         }
-        if !p.band || self.view.borrow().band.is_none() && (x - p.at.0).abs().max((y - p.at.1).abs()) < 4.0 {
+        let far = (x - p.at.0).abs().max((y - p.at.1).abs()) >= 5.0;
+        if p.grab && far {
+            return self.drag_out();
+        }
+        if !p.band || self.view.borrow().band.is_none() && !far {
             return;
         }
         {
@@ -1170,6 +1251,50 @@ impl Finder {
     }
 }
 
+/// The side of the window that files are dragged to.
+struct Hand(Rc<Finder>);
+
+impl Drops for Hand {
+    fn over(&self, _: &[PathBuf], x: i32, y: i32) -> Option<Goal> {
+        let me = &self.0;
+        let (s, p) = (app().scale, me.frame.corner());
+        let (x, y) = ((x - p.0) as f32 / s, (y - p.1) as f32 / s);
+        let (goal, draw) = {
+            let mut v = me.view.borrow_mut();
+            // Near its edge the folder scrolls on.
+            let (a, was) = (v.area(), v.scroll);
+            if x > a.left && y > a.top && y < a.bottom {
+                let by = if y < a.top + 24.0 { -9.0 } else if y > a.bottom - 24.0 { 9.0 } else { 0.0 };
+                v.scroll = (v.scroll + by).clamp(0.0, v.end());
+                me.goal.set(v.scroll);
+            }
+            let (g, z) = v.goal(x, y).unzip();
+            let marked = std::mem::replace(&mut v.drop, z);
+            (g, marked != z || was != v.scroll)
+        };
+        if draw {
+            let _ = me.render();
+        }
+        goal
+    }
+
+    fn left(&self) {
+        let was = self.0.view.borrow_mut().drop.take();
+        if was.is_some() {
+            let _ = self.0.render();
+        }
+    }
+
+    fn dropped(&self, files: Vec<PathBuf>, to: Goal, how: How, ask: Option<(i32, i32)>) {
+        let Some((x, y)) = ask.filter(|_| matches!(to, Goal::Dir(_))) else { return self.0.take_in(files, to, how) };
+        let one = |label: &str, how: How| {
+            let (me, files, to) = (self.0.clone(), files.clone(), to.clone());
+            Entry::new(label, move || me.take_in(files.clone(), to.clone(), how))
+        };
+        let _ = app().menu().show(At::Below(x, y), vec![one("Move Here", How::Move), one("Copy Here", How::Copy), Entry::line(), Entry::new("Cancel", || ())]);
+    }
+}
+
 /// Another window of Finder.
 fn window(dir: Option<&Path>) {
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
@@ -1203,6 +1328,10 @@ impl Win for Shell {
                     me.again();
                 }
                 return r;
+            }
+            if let WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR = m {
+                let more = me.more.borrow().clone();
+                return more.and_then(|o| o.msg(m, w, l));
             }
             let s = app().scale;
             let at = |l: LPARAM| (lo(l) as f32 / s, hi(l) as f32 / s);
@@ -1377,6 +1506,8 @@ pub fn run(what: Option<PathBuf>) -> Result<()> {
         pace: Pace::new(h, TICK),
         typed: Default::default(),
         peek: Default::default(),
+        dragged: Default::default(),
+        more: Default::default(),
         frame,
     });
     app().tint(&me.frame.glass)?;
@@ -1390,7 +1521,9 @@ pub fn run(what: Option<PathBuf>) -> Result<()> {
     }
     me.look_at_drives();
     attach(h, Rc::new(Shell(me.clone())));
+    let _ = explorer::accept(h, Rc::new(Hand(me.clone())));
     me.frame.run();
+    let _ = unsafe { windows::Win32::System::Ole::RevokeDragDrop(h) };
     std::process::exit(0)
 }
 

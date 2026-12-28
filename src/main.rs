@@ -13,6 +13,7 @@ mod dates;
 mod deeds;
 mod dock;
 mod edge;
+mod explorer;
 mod field;
 mod files;
 mod find;

@@ -2,6 +2,7 @@
 //! life is in finder.rs.
 use crate::{
     app::App,
+    explorer::Goal,
     field::Field,
     files::{self, *},
     gfx::*,
@@ -370,10 +371,28 @@ impl View {
         Some(i.map_or(Zone::Blank, Zone::Item))
     }
 
-    /// Where in the sidebar something would be put between two lines.
+    /// Whether this is between two favourites, where another one can be put.
     pub fn in_favourites(&self, x: f32, y: f32) -> bool {
-        let end = self.side_lines().into_iter().find(|(i, _)| *i > 0 && self.side[*i].sign.is_none()).map_or(0.0, |l| l.1.bottom);
-        x < SIDE && y >= BAR && y < end
+        let lines = self.side_lines();
+        let end = lines.iter().find(|(i, _)| *i > 0 && self.side[*i].sign.is_none()).map_or(0.0, |l| l.1.bottom);
+        x < SIDE && y >= BAR && y < end && !lines.iter().any(|(i, r)| self.side[*i].sign.is_some() && y >= r.top + 6.0 && y < r.bottom - 6.0)
+    }
+
+    /// Where files would go that are let go here, and what is marked for it.
+    pub fn goal(&self, x: f32, y: f32) -> Option<(Goal, Zone)> {
+        if self.in_favourites(x, y) {
+            return Some((Goal::Sidebar, Zone::Side(0)));
+        }
+        let z = self.zone_at(x, y)?;
+        let to = |p: &Place| p.dir().map(|d| Goal::Dir(d.into()));
+        let here = || self.place.as_ref().filter(|_| self.trouble.is_none()).and_then(to).map(|g| (g, Zone::Blank));
+        match z {
+            Zone::Side(i) => Some((self.side[i].to.as_ref().map_or(Some(Goal::Bin), to)?, z)),
+            Zone::Crumb(i) => Some((self.crumbs.get(i).filter(|c| c.dir).and_then(|c| to(&c.to))?, z)),
+            Zone::Item(i) if self.items[i].dir && self.on_item(i, x, y) => Some((Goal::Dir(self.dir()?.join(&self.items[i].rel)), z)),
+            Zone::Item(_) | Zone::Blank => here(),
+            _ => None,
+        }
     }
 
     pub fn place_of(&self, z: Zone) -> Option<D2D_RECT_F> {
@@ -713,7 +732,7 @@ fn side(l: &Look, v: &View) -> Result<()> {
                 continue;
             }
             let Some(sg) = e.sign else {
-                text(rt, &title, &e.name, l.big(rect(r.left + 8.0, r.top, r.right, r.bottom)), &soft, Align::Left);
+                text(rt, &title, &e.name, l.big(rect(r.left + 8.0, r.top, r.right, r.bottom)), if v.drop == Some(Zone::Side(i)) { &blue } else { &soft }, Align::Left);
                 continue;
             };
             let (z, b) = (Zone::Side(i), l.round(r, 8.0));
@@ -1067,7 +1086,30 @@ mod tests {
         v.items.truncate(2);
         assert_eq!(v.zone_at(400.0, 400.0), Some(Zone::Blank));
         assert_eq!(v.zone_at(100.0, BAR + 24.0 + 14.0), Some(Zone::Side(1)));
-        assert!(v.in_favourites(100.0, 200.0) && !v.in_favourites(300.0, 200.0) && !v.in_favourites(100.0, H - 60.0));
+    }
+
+    #[test]
+    fn files_can_be_let_go_in_many_places() {
+        let mut v = some();
+        v.crumbs = vec![Crumb { name: "C".into(), to: Place::Dir("C:\\".into()), dir: true, w: 40.0 }];
+        let mid = |r: D2D_RECT_F| ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);
+        let at = |v: &View, z: Zone| { let (x, y) = mid(v.place_of(z).unwrap()); v.goal(x, y) };
+        let dir = |p: &str| Goal::Dir(p.into());
+        assert_eq!(at(&v, Zone::Side(3)), Some((dir("C:\\Users\\Me\\Documents"), Zone::Side(3))));
+        assert_eq!(at(&v, Zone::Side(8)), None, "Applications is no folder");
+        let bin = v.side.len() - 1;
+        assert_eq!(at(&v, Zone::Side(bin)), Some((Goal::Bin, Zone::Side(bin))));
+        assert_eq!(at(&v, Zone::Crumb(0)), Some((dir("C:\\"), Zone::Crumb(0))));
+        let r = v.place_of(Zone::Side(3)).unwrap();
+        assert_eq!(v.goal(60.0, r.top + 1.0), Some((Goal::Sidebar, Zone::Side(0))), "between two lines");
+        assert_eq!(v.goal(60.0, v.place_of(Zone::Side(bin)).unwrap().top + 1.0), Some((Goal::Bin, Zone::Side(bin))));
+        let icon = |v: &View, i: usize| { let r = v.place_of(Zone::Item(i)).unwrap(); v.goal((r.left + r.right) / 2.0, r.top + 40.0) };
+        assert_eq!(icon(&v, 3), Some((dir("C:\\Users\\Me\\Holiday plans"), Zone::Item(3))));
+        assert_eq!(icon(&v, 4), Some((dir("C:\\Users\\Me"), Zone::Blank)), "a file takes nothing, but the folder it is in does");
+        assert_eq!((v.goal(400.0, 5.0), at(&v, Zone::Sort)), (None, None));
+        v.trouble = Some(Trouble::Gone);
+        v.items.clear();
+        assert_eq!(v.goal(500.0, 300.0), None);
     }
 
     #[test]
