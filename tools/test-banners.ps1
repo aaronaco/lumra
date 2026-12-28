@@ -49,8 +49,8 @@ function Send($m, $x, $y, $w = 0) {
 }
 function Snap($name) { if ($Shots) { Assert-Covered ($sw - 500) 0 500 420 $cover; New-Item -ItemType Directory -Force $Shots | Out-Null; & "$PSScriptRoot\shot.ps1" -X ($sw - 500) -Y 0 -W 500 -H 420 -Out "$Shots\$name.png" } }
 # How each app would be now: the last line about it.
-function Now-Is { $h = @{}; foreach ($l in @(Get-Content "$dir\banners.txt" -ErrorAction SilentlyContinue)) { $v, $a = $l -split "`t", 2; $h[$a] = $v }; $h }
-function All-Are($v) { $h = Now-Is; $h.Count -gt 0 -and -not @($h.Values | Where-Object { $_ -ne $v }).Count }
+function Log { @(Get-Content "$dir\banners.txt" -ErrorAction SilentlyContinue) }
+function Theirs { [string]@(Log)[-1] }
 $calc = 'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App|Calculator'; $paint = 'Microsoft.Paint_8wekyb3d8bbwe!App|Paint'; $pad = 'Microsoft.WindowsNotepad_8wekyb3d8bbwe!App|Notepad'; $edge = 'MSEdge|Microsoft Edge'
 $old = New-Object GD.W+P; [void][GD.W]::GetCursorPos([ref]$old); $cover = $null
 try {
@@ -58,7 +58,7 @@ try {
     Start-Process $exe; Start-Sleep 3
     $s = Until { param($s) $s.quiet -eq 'true' }
     Check 'the old notifications get no banner' ($s.on -eq 'true' -and $s.known -eq '9' -and $s.banners -eq '0' -and $s.welcome -eq 'true') "known $($s.known), welcome $($s.welcome)"
-    Check 'it would switch the banners of Windows off, but not for alarms' ((All-Are '0') -and (Test-Path "$dir\banners.before") -and -not @((Now-Is).Keys -like '*Alarms*').Count) "$((Now-Is).Count) apps"
+    Check 'it would hide the banners of Windows' ((Theirs) -eq 'hidden')
     $n = (Look).looks; Start-Sleep 5; $m = (Look).looks; # This test writes its answers into the same folder, so each of the two looks can count once.
     Check 'it does not ask Windows again while nothing happens' ([int]$m - [int]$n -le 2) "$n, then $m"
     # one
@@ -83,13 +83,13 @@ try {
     # Notification Center
     & $exe notifications; Start-Sleep -Milliseconds 700; $a = Look; [void](Arrive "$calc|Quiet|The list is open."); Start-Sleep -Milliseconds 2500; $s = Look; & $exe notifications; Start-Sleep -Milliseconds 500; Check 'none while Notification Center is open' ($a.welcome -eq 'false' -and $s.banners -eq '0' -and (Look).welcome -eq 'true')
     # off, on, and a crash
-    $off | Set-Content "$dir\config.toml" -NoNewline; $s = Until { param($s) $s.on -eq 'false' }; Check 'switched off, everything would be back' ((All-Are 'nothing') -and -not (Test-Path "$dir\banners.before"))
-    $on | Set-Content "$dir\config.toml" -NoNewline; $s = Until { param($s) $s.quiet -eq 'true' }; Check 'switched on again' ((All-Are '0') -and $s.banners -eq '0')
+    $off | Set-Content "$dir\config.toml" -NoNewline; $s = Until { param($s) $s.on -eq 'false' }; Check 'switched off, they would be back' ((Theirs) -eq 'back')
+    $on | Set-Content "$dir\config.toml" -NoNewline; $s = Until { param($s) $s.quiet -eq 'true' }; Check 'switched on again' ((Theirs) -eq 'hidden' -and $s.banners -eq '0')
     $h = @(Windows 'mac-shell main')[0]; if (-not (Test-Ours $h)) { throw 'the running copy is not ours' }
-    $id = [uint32]0; [void][GD.W]::GetWindowThreadProcessId($h, [ref]$id); $n = @(Get-Content "$dir\banners.txt").Count; Stop-Process -Id $id -Force; Start-Sleep 4
-    $s = Until { param($s) $s.quiet -eq 'true' }; $l = @(Get-Content "$dir\banners.txt" | Select-Object -Skip $n); $k = $l.Count / 2
-    Check 'after a crash everything would be back at once, and off again with the new start' ($k -ge 1 -and -not @($l[0..($k - 1)] -notlike "nothing`t*").Count -and -not @($l[$k..($l.Count - 1)] -notlike "0`t*").Count -and $s.banners -eq '0') "$($l.Count) lines"
-    & $exe quit; Start-Sleep 2; Check 'and back when it quits' ((All-Are 'nothing') -and -not (Test-Path "$dir\banners.before") -and -not (Get-Process mac-shell -ErrorAction SilentlyContinue))
+    $id = [uint32]0; [void][GD.W]::GetWindowThreadProcessId($h, [ref]$id); $n = @(Log).Count; Stop-Process -Id $id -Force; Start-Sleep 4
+    $s = Until { param($s) $s.quiet -eq 'true' }; $l = @(Log | Select-Object -Skip $n)
+    Check 'after a crash they would be back at once, and hidden again with the new start' (($l -join ' ') -eq 'back hidden' -and $s.banners -eq '0') ($l -join ', ')
+    & $exe quit; Start-Sleep 2; Check 'and back when it quits' ((Theirs) -eq 'back' -and -not (Get-Process mac-shell -ErrorAction SilentlyContinue))
 } catch { Check "stopped: $_ at line $($_.InvocationInfo.ScriptLineNumber)" $false } finally {
     [void][BN.W]::SetCursorPos($old.X, $old.Y)
     if (Get-Process mac-shell -ErrorAction SilentlyContinue) { & $exe quit; Start-Sleep 2 }

@@ -15,7 +15,7 @@ clock_time = "h:mm tt"
 show_cpu = false        # adds CPU use to the bar
 show_ram = false        # adds memory use to the bar
 show_battery_percent = true
-tray = false            # true = the icons of other programs (chat apps, VPNs, Steam), which Windows shows in its taskbar. Off until it has been tried in a virtual machine: programs then find a window of mac-shell first, which passes everything on to the taskbar
+tray = false            # true = the icons of other programs (chat apps, VPNs, Steam), which Windows shows in its taskbar. Off at first, because programs then find a window of mac-shell first, which passes everything on to the taskbar
 tray_hide = ""          # programs whose icons only show after a click on the chevron, such as "steam.exe / discord.exe". Right-click the chevron to choose
 
 [island]

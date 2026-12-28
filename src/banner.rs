@@ -672,6 +672,7 @@ pub fn tick() {
     if due {
         look(vec![]);
     }
+    hush::keep(false);
     if HOST.with_borrow(|h| h.is_some()) && !welcome() {
         clear();
     }

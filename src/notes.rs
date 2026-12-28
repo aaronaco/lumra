@@ -72,11 +72,6 @@ fn sample_file() -> PathBuf {
     cfg::dir().join("sample-notes.txt")
 }
 
-/// The apps that made-up notifications come from, if there are any.
-pub fn sample_apps() -> Option<HashSet<String>> {
-    Some(samples(&[])?.into_iter().map(|n| n.app).collect())
-}
-
 /// Made-up notifications for tests and pictures, from a file in the settings folder. So the real ones are left alone.
 fn samples(remove: &[u32]) -> Option<Vec<Note>> {
     let file = sample_file();
