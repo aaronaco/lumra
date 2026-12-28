@@ -59,7 +59,6 @@ pub enum Sign {
     Chevron(bool),
     Grid,
     Lines,
-    Columns,
     Sort,
 }
 
@@ -369,11 +368,6 @@ pub fn sign(rt: &ID2D1RenderTarget, s: Sign, r: D2D_RECT_F, size: f32, ink: &ID2
                 p.line((5.6, y), (14.4, y), 1.5);
             }
         }
-        Sign::Columns => {
-            p.frame(1.2, 2.4, 14.8, 13.6, 2.2);
-            p.line((5.8, 2.6), (5.8, 13.4), 1.3);
-            p.line((10.2, 2.6), (10.2, 13.4), 1.3);
-        }
         Sign::Sort => {
             p.line((4.8, 13.2), (4.8, 3.0), 1.5);
             p.strip(&[(2.0, 5.8), (4.8, 2.8), (7.6, 5.8)], 1.5)?;
@@ -476,7 +470,7 @@ mod tests {
         let all = [
             Sign::Wifi, Sign::WifiOff, Sign::Waves(1), Sign::Waves(2), Sign::Wired, Sign::Control, Sign::Search, Sign::Sound(0), Sign::Sound(1), Sign::Sound(2), Sign::Sound(3),
             Sign::Bluetooth, Sign::Halves, Sign::Gear, Sign::Dock, Sign::Sun(false), Sign::Sun(true), Sign::Bolt, Sign::Windows, Sign::Lock, Sign::Play, Sign::Pause, Sign::Skip(false), Sign::Skip(true), Sign::Note, Sign::Island, Sign::Timer, Sign::Cross, Sign::Again, Sign::Drop(false), Sign::Drop(true),
-            Sign::Home, Sign::Folder, Sign::Page, Sign::Down, Sign::Film, Sign::Apps, Sign::Drive, Sign::Cloud, Sign::Bin, Sign::Chevron(false), Sign::Chevron(true), Sign::Grid, Sign::Lines, Sign::Columns, Sign::Sort,
+            Sign::Home, Sign::Folder, Sign::Page, Sign::Down, Sign::Film, Sign::Apps, Sign::Drive, Sign::Cloud, Sign::Bin, Sign::Chevron(false), Sign::Chevron(true), Sign::Grid, Sign::Lines, Sign::Sort,
         ];
         let (w, h) = (all.len() as i32 * 80, 430);
         let s = g

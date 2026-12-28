@@ -32,7 +32,7 @@ pub const W: f32 = 940.0;
 pub const H: f32 = 600.0;
 /// The smallest window.
 pub const LEAST: (f32, f32) = (680.0, 380.0);
-const SIDE: f32 = 190.0;
+pub const SIDE: f32 = 190.0;
 const BAR: f32 = 52.0;
 const HEAD: f32 = 26.0; // the titles of the columns
 const FOOT: f32 = 28.0;

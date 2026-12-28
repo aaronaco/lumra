@@ -1214,7 +1214,7 @@ impl Finder {
     fn wheel(&self, x: f32, by: f32) {
         let side = {
             let v = &mut *self.view.borrow_mut();
-            let side = x < 190.0;
+            let side = x < SIDE;
             if side {
                 v.side_scroll = (v.side_scroll - by * 60.0).clamp(0.0, v.side_end());
             }
@@ -1291,13 +1291,17 @@ impl Drops for Hand {
         }
     }
 
-    fn dropped(&self, files: Vec<PathBuf>, to: Goal, how: How, ask: Option<(i32, i32)>) {
-        let Some((x, y)) = ask.filter(|_| matches!(to, Goal::Dir(_))) else { return self.0.take_in(files, to, how) };
+    fn dropped(&self, files: Vec<PathBuf>, to: Goal, how: How, ask: Option<(i32, i32, bool)>) {
+        let Some((x, y, move_too)) = ask.filter(|_| matches!(to, Goal::Dir(_))) else { return self.0.take_in(files, to, how) };
         let one = |label: &str, how: How| {
             let (me, files, to) = (self.0.clone(), files.clone(), to.clone());
             Entry::new(label, move || me.take_in(files.clone(), to.clone(), how))
         };
-        let _ = app().menu().show(At::Below(x, y), vec![one("Move Here", How::Move), one("Copy Here", How::Copy), Entry::line(), Entry::new("Cancel", || ())]);
+        let mut m = vec![one("Copy Here", How::Copy), Entry::line(), Entry::new("Cancel", || ())];
+        if move_too {
+            m.insert(0, one("Move Here", How::Move));
+        }
+        let _ = app().menu().show(At::Below(x, y), m);
     }
 }
 

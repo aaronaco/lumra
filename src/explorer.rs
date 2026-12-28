@@ -101,8 +101,8 @@ pub fn how(files: &[PathBuf], to: &Goal, ctrl: bool, shift: bool, may: DROPEFFEC
 pub trait Drops {
     fn over(&self, files: &[PathBuf], x: i32, y: i32) -> Option<Goal>;
     fn left(&self);
-    /// `ask`: they were dragged with the right button, so the user wants to say what happens.
-    fn dropped(&self, files: Vec<PathBuf>, to: Goal, how: How, ask: Option<(i32, i32)>);
+    /// `ask`: they were dragged with the right button, so the user wants to say here what happens. Not all may be moved.
+    fn dropped(&self, files: Vec<PathBuf>, to: Goal, how: How, ask: Option<(i32, i32, bool)>);
 }
 
 #[implement(IDropTarget)]
@@ -177,6 +177,7 @@ impl IDropTarget_Impl for Target_Impl {
     fn Drop(&self, d: Ref<IDataObject>, keys: MODIFIERKEYS_FLAGS, p: &POINTL, e: *mut DROPEFFECT) -> Result<()> {
         // Programs for archives only now unpack what was dragged, and say where it is.
         *self.files.borrow_mut() = d.as_ref().map(files_in).unwrap_or_default();
+        let move_too = unsafe { *e }.0 & DROPEFFECT_MOVE.0 != 0;
         let r = self.look(keys, p, e);
         if let Some(h) = &self.picture {
             let _ = unsafe { h.Drop(d.as_ref(), &at(p), *e) };
@@ -188,7 +189,7 @@ impl IDropTarget_Impl for Target_Impl {
             if h == How::Move || self.right.get() {
                 unsafe { *e = DROPEFFECT_NONE };
             }
-            self.to.dropped(files, g, h, self.right.get().then_some((p.x, p.y)));
+            self.to.dropped(files, g, h, self.right.get().then_some((p.x, p.y, move_too)));
         }
         Ok(())
     }
@@ -293,8 +294,8 @@ mod tests {
             (x > 100).then(|| Goal::Dir(self.0.clone()))
         }
         fn left(&self) {}
-        fn dropped(&self, files: Vec<PathBuf>, _: Goal, how: How, ask: Option<(i32, i32)>) {
-            self.1.borrow_mut().push((files, how, ask.is_some()));
+        fn dropped(&self, files: Vec<PathBuf>, _: Goal, how: How, ask: Option<(i32, i32, bool)>) {
+            self.1.borrow_mut().push((files, how, ask.is_some_and(|a| a.2)));
         }
     }
 
@@ -323,7 +324,14 @@ mod tests {
             e = ALL;
             target.DragEnter(&d, MK_RBUTTON, POINTL { x: 200, y: 5 }, &mut e).unwrap();
             target.Drop(&d, MODIFIERKEYS_FLAGS(0), POINTL { x: 5, y: 5 }, &mut e).unwrap();
+            for may in [ALL, DROPEFFECT_COPY] {
+                e = may;
+                target.DragEnter(&d, MK_RBUTTON, POINTL { x: 200, y: 5 }, &mut e).unwrap();
+                e = may;
+                target.Drop(&d, MODIFIERKEYS_FLAGS(0), POINTL { x: 200, y: 5 }, &mut e).unwrap();
+            }
         }
-        assert_eq!(*fake.1.borrow(), [(vec![a, b], How::Move, false)], "and only what was let go on the right");
+        let all = vec![a, b];
+        assert_eq!(*fake.1.borrow(), [(all.clone(), How::Move, false), (all.clone(), How::Move, true), (all, How::Copy, false)], "and only what was let go on the right");
     }
 }
