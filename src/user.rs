@@ -32,6 +32,7 @@ pub struct User {
     pub people: Vec<Person>,
     pub start: usize, // the one that is signed in, or was last
     pub first: bool,  // nobody is signed in yet
+    pub known: bool,  // who has a PIN
     pub wall: Option<Vec<u8>>,
     pub clock: String,
 }
@@ -80,7 +81,7 @@ impl User {
         let wall = theirs("Desktop", "WallPaper").or_else(copy);
         let w = wall.as_deref().and_then(read);
         log(format!("wallpaper {} of {}, pictures {} of {}", w.is_some(), wall.is_some(), people.iter().filter(|p| p.me.face.is_some()).count(), people.len()));
-        Self { people, start, first, wall: w, clock: time_format(&crate::clock(theirs("International", "sShortTime"))) }
+        Self { people, start, first, known: true, wall: w, clock: time_format(&crate::clock(theirs("International", "sShortTime"))) }
     }
 }
 

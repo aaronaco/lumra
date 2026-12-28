@@ -50,7 +50,7 @@ use windows::{
             Diagnostics::ToolHelp::*,
             LibraryLoader::*,
             RemoteDesktop::*,
-            SystemInformation::GetLocalTime,
+            SystemInformation::{GetLocalTime, GetSystemTimeAsFileTime},
             SystemServices::DLL_PROCESS_ATTACH,
             Threading::{GetCurrentProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, TerminateProcess},
         },
@@ -169,6 +169,14 @@ pub fn clock(theirs: Option<String>) -> String {
         }
         None => setting(CLOCK),
     }
+}
+
+/// How long this sign-in screen has been there, in milliseconds.
+pub fn age() -> u64 {
+    let (mut born, mut a, mut b, mut c) = Default::default();
+    let _ = unsafe { GetProcessTimes(GetCurrentProcess(), &mut born, &mut a, &mut b, &mut c) };
+    let n = |t: FILETIME| (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64;
+    n(unsafe { GetSystemTimeAsFileTime() }).saturating_sub(n(born)) / 10_000
 }
 
 /// When the program that started this sign-in screen began. Windows starts a new one with the PC, also when it was only

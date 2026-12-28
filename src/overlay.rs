@@ -40,7 +40,13 @@ pub static AWAY: AtomicBool = AtomicBool::new(false);
 /// Tells Windows to ask our provider again.
 static ASK: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);
 
+/// What a page that came early still has to know: Windows' window, and who has a PIN. Without the second there is no way to
+/// sign in for us.
+type Found = (isize, Option<Vec<bool>>);
+static FOUND: Mutex<Option<Found>> = Mutex::new(None);
+
 const RESULT: u32 = WM_APP + 1; // 0 is right, 1 is wrong, 2 is anything else
+const KNOWN: u32 = WM_APP + 2; // there is something in FOUND
 const FRONT: usize = 1; // looks after the front and the clock
 const LIVED: usize = 2;
 const MOVE: usize = 3; // the shake and the wheel
@@ -105,9 +111,15 @@ fn post(m: u32, w: usize) {
     }
 }
 
+/// What stands on the page after an answer. After a yes nothing does: the page stays for seconds while Windows gets the
+/// desktop ready.
+fn said(status: NTSTATUS, words: &str) -> &str {
+    if status.is_ok() { "" } else { words.lines().next().unwrap_or_default() }
+}
+
 /// What Windows says about the PIN or the password, with its words for it.
 pub fn result(status: NTSTATUS, words: &str) {
-    *WORDS.lock().unwrap() = words.lines().next().unwrap_or_default().into();
+    *WORDS.lock().unwrap() = said(status, words).into();
     if status.is_ok() {
         crate::not_stuck();
     } else {
@@ -130,6 +142,12 @@ pub fn hide() {
     post(WM_CLOSE, 0);
 }
 
+/// Tells the page what it did not wait for.
+pub fn found(owner: HWND, pins: Option<Vec<bool>>) {
+    *FOUND.lock().unwrap() = Some((owner.0 as isize, pins));
+    post(KNOWN, 0);
+}
+
 /// `user` is only asked when there is no page yet, because Windows asks for each account.
 pub fn show(owner: HWND, user: impl FnOnce() -> User) {
     if AWAY.load(SeqCst) || STARTED.swap(true, SeqCst) {
@@ -142,6 +160,7 @@ pub fn show(owner: HWND, user: impl FnOnce() -> User) {
         return;
     }
     let owner = owner.0 as isize;
+    FOUND.lock().unwrap().take();
     watch();
     std::thread::spawn(move || {
         let r = std::panic::catch_unwind(move || run(HWND(owner as *mut _), user));
@@ -178,6 +197,8 @@ struct Ours {
     ours: bool,     // the Enter key that is down is the one that we sent
     tries: u32,     // at Windows' OK button
     done: bool,
+    known: bool, // Windows' PIN part is ready
+    eager: bool, // Enter was pressed before that
 }
 
 /// Places in the field, in points from its middle.
@@ -203,7 +224,8 @@ impl Ours {
     fn new(g: Gfx, h: HWND, user: User, owner: HWND) -> Result<Self> {
         let who = user.start;
         let v = view(&g, h, &user, who)?;
-        Ok(Self { g, v, user, who, owner, drawn: String::new(), dots: 0, since: Instant::now(), busy: None, shake: None, pressed: false, resting: false, ours: false, tries: 0, done: false })
+        let known = user.known;
+        Ok(Self { g, v, user, who, owner, drawn: String::new(), dots: 0, since: Instant::now(), busy: None, shake: None, pressed: false, resting: false, ours: false, tries: 0, done: false, known, eager: false })
     }
 
     fn pin(&self) -> bool {
@@ -212,7 +234,7 @@ impl Ours {
 
     /// Whether there is something to send. An account may have no password at all, and Windows does not tell.
     fn ready(&self) -> bool {
-        self.dots > 0 || !self.pin()
+        self.dots > 0 || self.known && !self.pin()
     }
 
     /// Brings somebody to the middle. What was typed is not for them.
@@ -281,7 +303,7 @@ impl Ours {
             rt.DrawRoundedRectangle(&pill(-0.5 * s), &rim, s, None);
             let (left, right) = (cx - fw / 2.0 + 14.0 * s, cx + fw / 2.0 - fh / 2.0);
             let ink = white(0.96)?;
-            if self.dots == 0 {
+            if self.dots == 0 && self.known {
                 text(rt, &self.g.font(13.0 * s, 450)?, if self.pin() { "Enter PIN" } else { "Enter Password" }, rect(left + 5.0 * s, cy - fh / 2.0, right, cy + fh / 2.0), &white(0.72)?, Align::Left);
             }
             // The last dots stay in sight when there are too many.
@@ -316,7 +338,7 @@ impl Ours {
                 }
             }
             let words = WORDS.lock().unwrap().clone();
-            let words = if !words.is_empty() { words } else if !self.pin() && GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0 { "Caps Lock is on".into() } else { String::new() };
+            let words = if !words.is_empty() { words } else if self.known && !self.pin() && GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0 { "Caps Lock is on".into() } else { String::new() };
             let line = |up: f32, size: f32, words: &str, weight: i32, a: f32| -> Result<()> {
                 let y = h - (up - PART.2) * s;
                 let f = self.g.font(size * s, weight)?;
@@ -378,12 +400,13 @@ fn view(g: &Gfx, h: HWND, u: &User, who: usize) -> Result<View> {
     Ok(v)
 }
 
-/// Puts our window in front, with the keyboard. Windows' own window lives on another thread, which has it now.
-unsafe fn to_front(h: HWND) {
+/// Puts our window in front, with the keyboard. Windows' own window lives on another thread, which has it now. While that
+/// one waits for its PIN part we must not join it, or we would wait too.
+unsafe fn to_front(h: HWND, join: bool) {
     unsafe {
         let front = GetWindowThreadProcessId(GetForegroundWindow(), None);
         let me = GetCurrentThreadId();
-        let joined = front != 0 && front != me && AttachThreadInput(me, front, true).as_bool();
+        let joined = join && front != 0 && front != me && AttachThreadInput(me, front, true).as_bool();
         let _ = SetForegroundWindow(h);
         let _ = SetFocus(Some(h));
         if joined {
@@ -405,16 +428,18 @@ fn run(owner: HWND, user: User) -> Result<()> {
         // It belongs to Windows' window, so it always lies above it.
         let win = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, class, w!("mac-signin"), WS_POPUP, 0, 0, 0, 0, (!owner.is_invalid()).then_some(owner), None, Some(hi), None)?;
         WINDOW.store(win.0 as isize, SeqCst);
+        post(KNOWN, 0); // it may have come before there was a window
         let _ = FONT.set(crate::home().join(crate::names::FONT));
         let g = Gfx::new()?;
         g.use_font("Inter");
+        let known = user.known;
         let mut o = Ours::new(g, win, user, owner)?;
         o.all()?;
         PAGE.replace(Some(o));
         let _ = SetWindowPos(win, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-        to_front(win);
+        to_front(win, known);
         let (_, _, w, h) = whole();
-        log(format!("page {w} x {h} at {} dpi after {} ms, owner {}, in front {}", GetDpiForSystem(), start.elapsed().as_millis(), !owner.is_invalid(), GetForegroundWindow() == win));
+        log(format!("page {w} x {h} at {} dpi after {} ms, {} ms after the start, owner {}, in front {}", GetDpiForSystem(), start.elapsed().as_millis(), crate::age(), !owner.is_invalid(), GetForegroundWindow() == win));
         SetTimer(Some(win), FRONT, 500, None);
         SetTimer(Some(win), LIVED, 2000, None);
         let mut m = MSG::default();
@@ -443,6 +468,15 @@ fn submit(h: HWND, o: &mut Ours) {
         return;
     }
     o.busy = Some(Instant::now());
+    if !o.known {
+        o.eager = true;
+        let _ = o.field();
+        unsafe {
+            SetTimer(Some(h), MOVE, 45, None);
+            SetTimer(Some(h), WATCH, 3000, None);
+        }
+        return;
+    }
     o.pressed = false;
     o.tries = 0;
     WORDS.lock().unwrap().clear();
@@ -457,13 +491,41 @@ fn submit(h: HWND, o: &mut Ours) {
     ask();
 }
 
+/// Windows' PIN part is ready, so the page that came before it can go on.
+fn learn(h: HWND, o: &mut Ours) -> Option<&'static str> {
+    let (owner, pins) = FOUND.lock().unwrap().take()?;
+    let Some(pins) = pins else { return Some("there is no way to sign in for our page") };
+    if o.known {
+        return None;
+    }
+    o.known = true;
+    o.user.people.iter_mut().zip(pins).for_each(|(p, pin)| p.pin = pin);
+    if owner != 0 {
+        // From now on it belongs to Windows' window, so it always lies above it.
+        o.owner = HWND(owner as *mut _);
+        unsafe {
+            SetWindowLongPtrW(h, GWLP_HWNDPARENT, owner);
+            let _ = SetWindowPos(h, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+            to_front(h, true);
+        }
+    }
+    log(format!("the page knows the rest {} ms after the start, in front {}", crate::age(), unsafe { GetForegroundWindow() } == h));
+    let _ = o.field();
+    if std::mem::take(&mut o.eager) {
+        log("enter was there already");
+        o.busy = None;
+        submit(h, o);
+    }
+    None
+}
+
 /// Windows waits for its OK button behind our page before it takes anything new. This presses it.
 unsafe fn press_ok(h: HWND, o: &mut Ours) {
     unsafe {
         o.resting = true;
         o.tries += 1;
         if !(o.tries == 1 && crate::mode() == "own key") {
-            to_front(o.owner); // for the test the first key comes to us
+            to_front(o.owner, true); // for the test the first key comes to us
         }
         let key = |f| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_RETURN, dwFlags: f, dwExtraInfo: OURS, ..Default::default() } } };
         let n = SendInput(&[key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)], size_of::<INPUT>() as i32);
@@ -480,7 +542,7 @@ fn timer(h: HWND, id: usize, o: &mut Ours) -> Option<&'static str> {
                 let _ = o.field(); // the blinking line
                 // Windows sometimes puts its own window in front again after ours came.
                 if !o.resting && GetForegroundWindow() != h {
-                    to_front(h);
+                    to_front(h, o.known);
                 }
             }
             LIVED => {
@@ -509,7 +571,7 @@ fn timer(h: HWND, id: usize, o: &mut Ours) -> Option<&'static str> {
             BACK => {
                 let _ = KillTimer(Some(h), BACK);
                 o.resting = false;
-                to_front(h);
+                to_front(h, true);
             }
             WATCH => {
                 if o.busy.is_none() || o.pressed {
@@ -637,6 +699,7 @@ unsafe fn handle(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 o.fresh(h).err().map(|_| "it cannot draw on this screen")
             }),
             RESULT => with(&mut |o| answer(h, w.0, o)),
+            KNOWN => with(&mut |o| learn(h, o)),
             WM_CLOSE => {
                 let _ = DestroyWindow(h);
                 LRESULT(0)
@@ -661,6 +724,12 @@ mod tests {
         wipe(&mut v);
         assert!(v.is_empty() && v.capacity() >= n);
         assert!((0..n).all(|i| unsafe { std::ptr::read_volatile(p.add(i)) } == 0)); // still ours, the memory is not given back
+    }
+
+    #[test]
+    fn nothing_is_said_after_a_yes() {
+        assert_eq!(said(STATUS_SUCCESS, "Try again"), "");
+        assert_eq!(said(NTSTATUS(0xc000006d_u32 as i32), "The PIN is incorrect. Try again.\nmore"), "The PIN is incorrect. Try again.");
     }
 
     #[test]

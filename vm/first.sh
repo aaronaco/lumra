@@ -19,13 +19,15 @@ restart() { gcmd 'shutdown /r /t 0' >/dev/null; until_ other 30 >/dev/null; slee
 clean() { sleep 1; keys 0e 8e 0e 8e 0e 8e; sleep 1; }
 t_setup() { [ "$(see)" = desktop ] || in_ >/dev/null; idle; root "reg add \"$WL\" /v AutoAdminLogon /d 0 /f" >/dev/null; pack; root 'C:\t\pack\signin.exe install pin --straight' | tail -1; root "del $O\\alone.txt" >/dev/null
   check 'the new page is in the VM' "$(root "certutil -hashfile $O\\mac_signin.dll SHA256" | grep -aoE '^[0-9a-f]{64}')" "$(sha256sum target/pack/mac_signin.dll | cut -c1-64)"; }
-t_start() { fresh; restart; check 'after a start our page is there' $(until_ ours) ours; clean; shot n-start; typefile wrong.txt; enter; sleep 6; check 'a wrong PIN is refused, and the page stays' $(see) ours; check 'the right one signs in' $(in_) desktop; idle
+t_start() { fresh; restart; check 'after a start our page is there' $(until_ ours) ours; clean; shot n-start; typefile wrong.txt; enter; sleep 4; idle; check 'a wrong PIN is refused, and the page stays' $(see) ours; check 'the right one signs in' $(in_) desktop; idle
   check 'with the wallpaper' $(has 'wallpaper true') 1; check 'and Windows said no once' $(has 'says c000006d') 1; check 'and no note stays' $(alone) gone; }
 t_signout() { fresh; keys e0 5b 13 93 e0 db; sleep 4; typetext 'shutdown /l'; sleep 1; enter; sleep 8; check 'after signing out our page is there' $(until_ ours) ours; check 'and the PIN signs in' $(in_) desktop; idle; check 'with nobody signed in before' $(has 'may come: true') 1; check 'and no note stays' $(alone) gone; }
 # Nobody gets in, and somebody uses the power button.
 t_stuck() { fresh; restart; check 'our page is there' $(until_ ours) ours; sleep 4; "$V" controlvm $N reset; sleep 10
   local w=$(until_ 'p*' 90); check "after the power button Windows' own box is there" ${w:0:1} p; shot n-stuck; check 'which signs in' $(in_) desktop; idle; check 'because we stayed away' $(has 'may come: false') 1
   fresh; restart; check 'and the next start has our page again' $(until_ ours) ours; check 'which signs in' $(in_) desktop; }
+# Right after a start the PIN part takes long in there. The page keeps Enter for it, and takes nothing new until Windows has
+# answered, so t_start waits for that.
 # These sign out instead of starting the VM again: nobody is signed in then either, and it takes seconds.
 out() { keys e0 5b 13 93 e0 db; sleep 4; typetext 'shutdown /l'; sleep 1; enter; until_ other 10 >/dev/null; }
 t_esc() { fresh; out; check 'our page is there' $(until_ ours) ours; clean; esc; sleep 3; local w=$(until_ 'p*' 20); check "Esc brings Windows' own box" ${w:0:1} p; check 'which signs in' $(in_) desktop; check 'and no note stays' $(alone) gone; }

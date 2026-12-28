@@ -78,7 +78,7 @@ impl ICredentialProvider_Impl for Provider_Impl {
     fn SetUsageScenario(&self, why: CREDENTIAL_PROVIDER_USAGE_SCENARIO, flags: u32) -> Result<()> {
         let signed_in = someone_is_signed_in();
         short_log();
-        log(format!("--- asked for {}, someone is signed in: {signed_in}, mode {}", why.0, mode()));
+        log(format!("--- asked for {}, someone is signed in: {signed_in}, mode {}, {} ms after the start", why.0, mode(), crate::age()));
         if signed_in {
             crate::not_stuck();
         }
@@ -173,7 +173,9 @@ impl Provider {
     /// How many ways to sign in there are. The first call makes them.
     fn cards(&self) -> u32 {
         if self.s.borrow().cards.is_empty() {
-            let _ = self.did("our ways to sign in", self.make());
+            if self.did("our ways to sign in", self.make()).is_err() {
+                overlay::found(HWND::default(), None); // the page may be there already
+            }
         }
         self.s.borrow().cards.len() as u32
     }
@@ -248,6 +250,11 @@ impl ICredentialProviderSetUserArray_Impl for Provider_Impl {
                 s.mine = s.accounts.first().map(|a| a.sid.clone()).unwrap_or_default();
             }
             log(format!("accounts: {}, the one in the middle: {:?}, signed in: {}", users.GetCount()?, s.accounts.iter().position(|a| a.sid == s.mine), !s.first));
+            // Right after a start, Windows' PIN part takes a whole second to say who has a PIN. Our page does not wait for that,
+            // or Windows' own screen would be there so long.
+            if s.first && s.inner.is_some() && let Some(start) = s.accounts.iter().position(|a| a.sid == s.mine) {
+                overlay::show(HWND::default(), || User { known: false, ..User::read(&s.accounts, start, true) });
+            }
         }
         Ok(())
     }
@@ -373,7 +380,9 @@ impl ICredentialProviderCredential_Impl for Card_Impl {
         }
         *self.listener.borrow_mut() = e;
         if !overlay::SEND.load(SeqCst) {
-            overlay::show(owner.and_then(|o| o.ok()).unwrap_or_default(), || User::read(&self.all, self.start, self.first));
+            let owner = owner.and_then(|o| o.ok()).unwrap_or_default();
+            overlay::show(owner, || User::read(&self.all, self.start, self.first));
+            overlay::found(owner, Some(self.all.iter().map(|a| a.pin).collect()));
         }
         Ok(())
     }

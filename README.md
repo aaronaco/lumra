@@ -54,6 +54,9 @@ layout with Windows+Space still works.
   you switch accounts in Windows. An account without a password only needs Enter.
 - What was typed for one account is wiped when another one comes to the middle, and is never handed over for another.
 - Accounts that Windows hides on its own sign-in screen are not there either.
+- Right after a start, Windows' PIN part takes about a second to get ready. The page does not wait for it: it is there
+  first, takes what is typed, and keeps Enter until that part is ready. When it says that it cannot be used, Windows' own
+  screen goes on. What Windows shows before it asks us (the log has the time) cannot be covered.
 - A password goes straight to Windows. A PIN goes to Windows' own PIN part, which checks it. What is typed is never
   written down, not even its length, and is wiped from memory right after.
 - Windows' own ways to sign in stay. After Esc Windows shows the one that was used last.
