@@ -1,13 +1,4 @@
-//! What the search box finds: matching rules, a small calculator, Windows settings pages and files.
-use std::sync::mpsc::Receiver;
-use windows::{
-    Win32::{
-        Foundation::*,
-        System::{Com::*, Ole::OleInitialize, Variant::*},
-        UI::WindowsAndMessaging::*,
-    },
-    core::*,
-};
+//! What the search box finds: matching rules, a small calculator and Windows settings pages. Files are in disk.rs.
 
 /// How well `name` matches what was typed. 0 means no match; higher is better.
 pub fn score(name: &str, typed: &str) -> u32 {
@@ -149,92 +140,6 @@ pub fn encode(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
-/// The query for the Windows file index. Everything that could change its meaning is removed.
-pub fn file_query(typed: &str) -> Option<String> {
-    let words: Vec<String> = typed
-        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
-        .filter(|w| w.chars().any(char::is_alphanumeric))
-        .take(6)
-        .map(|w| format!("CONTAINS(System.FileName, '\"{w}*\"')"))
-        .collect();
-    (!words.is_empty()).then(|| {
-        format!("SELECT TOP 60 System.ItemNameDisplay, System.ItemPathDisplay FROM SystemIndex WHERE SCOPE='file:' AND {} ORDER BY System.DateModified DESC", words.join(" AND "))
-    })
-}
-
-/// Files that belong to programs rather than to the person.
-pub fn is_noise(path: &str) -> bool {
-    let p = path.to_lowercase();
-    const PARTS: &[&str] = &["\\appdata\\", "\\programdata\\", "\\program files", "\\windows\\", "\\node_modules\\", "\\site-packages\\", "\\miniconda3\\", "\\anaconda3\\", "\\__pycache__\\", "\\venv\\", "\\target\\", "\\$recycle.bin\\", "\\."];
-    PARTS.iter().any(|x| p.contains(x)) || p.ends_with(".pyc") || p.ends_with(".lnk")
-}
-
-/// (number of the search this answers, [(name, path)])
-pub type Found = (u32, Vec<(String, String)>);
-
-/// Answers file searches until the search window closes. Runs on its own thread.
-pub fn file_worker(jobs: Receiver<(u32, String)>, to: isize, msg: u32) {
-    unsafe {
-        let _ = OleInitialize(None);
-        let Ok(db) = connect() else { return };
-        while let Ok(mut job) = jobs.recv() {
-            while let Ok(newer) = jobs.try_recv() {
-                job = newer; // only the latest text matters
-            }
-            let found = file_query(&job.1).and_then(|q| ask(&db, &q).ok()).unwrap_or_default();
-            let p = Box::into_raw(Box::new((job.0, found) as Found));
-            if PostMessageW(Some(HWND(to as *mut _)), msg, WPARAM(0), LPARAM(p as isize)).is_err() {
-                drop(Box::from_raw(p));
-            }
-        }
-        let _ = call(&db, w!("Close"), DISPATCH_METHOD, &mut []);
-    }
-}
-
-fn connect() -> Result<IDispatch> {
-    unsafe {
-        let id = CLSIDFromProgID(w!("ADODB.Connection"))?;
-        let db: IDispatch = CoCreateInstance(&id, None, CLSCTX_INPROC_SERVER)?;
-        call(&db, w!("Open"), DISPATCH_METHOD, &mut [VARIANT::from("Provider=Search.CollatorDSO;Extended Properties='Application=Windows';")])?;
-        Ok(db)
-    }
-}
-
-fn ask(db: &IDispatch, sql: &str) -> Result<Vec<(String, String)>> {
-    let mut v = vec![];
-    let rs = IDispatch::try_from(&call(db, w!("Execute"), DISPATCH_METHOD, &mut [VARIANT::from(sql)])?)?;
-    while !bool::try_from(&call(&rs, w!("EOF"), DISPATCH_PROPERTYGET, &mut [])?)? {
-        let col = |n: i32| -> Result<String> {
-            let f = IDispatch::try_from(&call(&rs, w!("Fields"), DISPATCH_PROPERTYGET, &mut [])?)?;
-            let i = IDispatch::try_from(&call(&f, w!("Item"), DISPATCH_PROPERTYGET, &mut [VARIANT::from(n)])?)?;
-            Ok(BSTR::try_from(&call(&i, w!("Value"), DISPATCH_PROPERTYGET, &mut [])?)?.to_string())
-        };
-        let hit = (col(0)?, col(1)?);
-        if !is_noise(&hit.1) {
-            v.push(hit);
-            if v.len() == 4 {
-                break;
-            }
-        }
-        call(&rs, w!("MoveNext"), DISPATCH_METHOD, &mut [])?;
-    }
-    let _ = call(&rs, w!("Close"), DISPATCH_METHOD, &mut []);
-    Ok(v)
-}
-
-/// Calls a method or reads a property by name.
-fn call(d: &IDispatch, name: PCWSTR, how: DISPATCH_FLAGS, args: &mut [VARIANT]) -> Result<VARIANT> {
-    unsafe {
-        let mut id = 0;
-        d.GetIDsOfNames(&GUID::zeroed(), &name, 1, 0x409, &mut id)?;
-        args.reverse();
-        let p = DISPPARAMS { rgvarg: args.as_mut_ptr(), cArgs: args.len() as u32, ..Default::default() };
-        let mut out = VARIANT::default();
-        d.Invoke(id, &GUID::zeroed(), 0x409, how, &p, Some(&mut out), None, None)?;
-        Ok(out)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,23 +181,6 @@ mod tests {
         assert_eq!(score("Paint", "zzz"), 0);
         assert_eq!(score("Paint", "  "), 0);
         assert!(score("Visual Studio Code", "studio code") > 0);
-    }
-
-    #[test]
-    fn file_queries_cannot_be_broken_by_typing() {
-        assert_eq!(file_query("' OR 1=1 --\"*"), Some(file_query("OR 1 1").unwrap()));
-        assert_eq!(file_query("'\"%*;"), None);
-        assert!(file_query("my report.docx").unwrap().contains("\"docx*\""));
-    }
-
-    #[test]
-    fn program_files_are_left_out() {
-        for p in ["C:\\Users\\me\\AppData\\Local\\x.txt", "D:\\web\\node_modules\\a\\readme.md", "C:\\Program Files (x86)\\a.txt", "D:\\p\\.git\\config", "D:\\a.PYC"] {
-            assert!(is_noise(p), "{p}");
-        }
-        for p in ["C:\\Users\\me\\Documents\\report.docx", "D:\\codes\\windows-notes\\readme.md", "D:\\targets.xlsx"] {
-            assert!(!is_noise(p), "{p}");
-        }
     }
 
     #[test]

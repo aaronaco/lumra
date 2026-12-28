@@ -65,7 +65,8 @@ enabled = true
 hotkey = "alt+space"
 apps_hotkey = "alt+a"   # shows all apps
 windows_key = "apps"    # what the Windows key opens on its own: apps, search, or start (Windows' own Start menu)
-files = true            # also search files, using the index Windows already keeps
+files = true            # also search files by name, on all drives of this PC
+skip = ""               # names of folders that the file search leaves out, such as "Games, Backup"
 web = true              # offer a web search as the last result
 web_address = "https://www.google.com/search?q="
 

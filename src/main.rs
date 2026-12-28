@@ -19,6 +19,7 @@ mod explorer;
 mod extras;
 mod field;
 mod files;
+mod disk;
 mod find;
 mod finder;
 mod folder;
@@ -504,6 +505,14 @@ fn run() -> Result<i32> {
         }
         if a.cfg().b("search.enabled", true) {
             let _ = a.search.set(search::Search::new(&a.compose)?);
+            // The journal of a drive only goes back so far. Once per start keeps the lists young, after everything else is ready.
+            if a.cfg().b("search.files", true) {
+                let skip = a.cfg().s("search.skip", "");
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(20));
+                    disk::refresh(&skip, drop);
+                });
+            }
         }
         bind_hotkeys(main);
         a.look.set((a.light(), sys::transparency()));

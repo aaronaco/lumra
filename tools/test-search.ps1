@@ -23,7 +23,7 @@ function Enter-Text($t) { foreach ($c in $t.ToCharArray()) { [void][S.W]::PostMe
 function Key($k) { [void][S.W]::PostMessage($w, 0x100, [IntPtr]$k, [IntPtr]0) }
 function List { & $exe search-list; Start-Sleep -Milliseconds 350; Get-Content "$dir\search.txt" }
 function Shot($n) { if ($Shots) { Assert-Covered 440 120 1040 830 $back; & "$PSScriptRoot\shot.ps1" -X 440 -Y 120 -W 1040 -H 830 -Out "$Shots\$n.png" } }
-$back = Start-Cover -Seconds 40
+$back = Start-Cover -Seconds 75
 try {
     Start-Process $exe; Start-Sleep 4; $first = Desk
     $w = [S.W]::FindWindow('MacShellWindow', 'mac-shell search')
@@ -35,10 +35,23 @@ try {
     Check 'it has the keyboard' ([S.W]::GetForegroundWindow() -eq $w)
     if (-not [S.W]::IsWindowVisible($w)) { & $exe search; Start-Sleep -Milliseconds 500 }
     Shot 'search0'
+    for ($i = 0; $i -lt 60 -and @(Get-ChildItem "$dir\files\*.list" -ErrorAction SilentlyContinue).Count -lt @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3').Count; $i++) { Start-Sleep -Milliseconds 500 }
+    "      all drives read for the first time after about $([math]::Round($i / 2 + 1)) s"
     Enter-Text 'visu'; Start-Sleep 1; $l = List; Check 'finds an app' ($l[1] -like 'Visual Studio Code*') $l[1]; Shot 'search1'
     Key 0x1B; Enter-Text '12*(3+4)'; Start-Sleep -Milliseconds 500; $l = List; Check 'works out a sum' ($l[1] -like '84 |*') $l[1]
     Key 0x1B; Enter-Text 'bluet'; Start-Sleep -Milliseconds 500; $l = List; Check 'finds a settings page' (($l -join "`n") -match 'ms-settings:bluetooth')
-    Key 0x1B; Enter-Text 'readme'; Start-Sleep 2; $n = @(List | Where-Object { $_ -like '*Open("?:\\*' }).Count; Check 'finds files' ($n -gt 0) "files: $n"
+    Key 0x1B; Enter-Text 'readme'; Start-Sleep 1; $n = @(List | Where-Object { $_ -like '*Open("?:\\*' }).Count; Check 'finds files' ($n -gt 0) "files: $n"
+    # A new file on each drive, made while the box is closed.
+    $made = @()
+    foreach ($d in Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3 AND FileSystem='NTFS'") {
+        $at = if ($d.DeviceID -eq $env:SystemDrive) { [Environment]::GetFolderPath('MyDocuments') } else { "$($d.DeviceID)\" }
+        $f = Join-Path $at "macshelltest$PID$($d.DeviceID[0]).txt"
+        try { Set-Content $f 'made by test-search.ps1' -ErrorAction Stop; $made += $f } catch { "      cannot write to $($d.DeviceID), left out" }
+    }
+    try {
+        Key 0x1B; Key 0x1B; Start-Sleep 1; & $exe search; Start-Sleep 1; Enter-Text "macshelltest$PID"; Start-Sleep 1; $l = (List) -join "`n"
+        foreach ($f in $made) { Check "finds a file that was just made on $($f.Substring(0, 2))" ($l.Contains($f.Replace('\', '\\')) -or $l.Contains($f)) }
+    } finally { $made | ForEach-Object { Remove-Item -LiteralPath $_ } }
     Key 0x1B; Enter-Text "a b&c"; Start-Sleep -Milliseconds 500; $l = List; Check 'web search is last and encoded' ($l[-1] -match 'a%20b%26c')
     Key 0x1B; Key 0x1B; Start-Sleep -Milliseconds 400; Check 'Esc closes it' (-not [S.W]::IsWindowVisible($w))
     # the real shortcut, Alt+A, also from the search box

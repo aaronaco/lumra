@@ -2,7 +2,8 @@
 use crate::{
     app::{App, app},
     apps,
-    find::{self, Found},
+    disk::{self, Job},
+    find,
     gfx::*,
     glass::Glass,
     icons::{self, Icons},
@@ -59,7 +60,7 @@ pub struct Search {
     scroll: Cell<usize>, // first visible row of the grid
     pub open: Cell<bool>,
     turn: Cell<u32>,
-    ask: RefCell<Option<Sender<(u32, String)>>>,
+    ask: RefCell<Option<Sender<Job>>>,
     boxes: RefCell<Vec<(f32, f32, f32, f32, usize)>>,
 }
 
@@ -111,6 +112,13 @@ impl Search {
             self.glass.set_tint(if sys::transparency() { 26 } else { 250 }, 24, 24, 27)?; // the black on top does the rest
         }
         self.open.set(true);
+        if !grid && a.cfg().b("search.files", true) {
+            // Before anything is typed, so the names are there with the first letter.
+            let (tx, rx) = channel();
+            let (me, skip, to) = (tx.clone(), a.cfg().s("search.skip", ""), self.hwnd.0 as isize);
+            std::thread::spawn(move || disk::worker(rx, me, skip, to, FILES));
+            *self.ask.borrow_mut() = Some(tx);
+        }
         self.update()?;
         self.glass.show(true);
         unsafe {
@@ -127,7 +135,7 @@ impl Search {
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
-            // Give everything back while closed: pixels, icons and the file search connection.
+            // Give everything back while closed: pixels, icons and the names of all files.
             *self.surf.borrow_mut() = None;
             self.icons.clear();
             self.hits.borrow_mut().clear();
@@ -175,7 +183,9 @@ impl Search {
                 found.retain(|f| f.0 >= 300);
             }
             hits.extend(found.into_iter().take(5).map(|f| f.1));
-            hits.extend(self.files.borrow().iter().cloned());
+            // No more than fit under the box, with the web at the end.
+            let room = 10 - hits.len();
+            hits.extend(self.files.borrow().iter().take(room).cloned());
             if c.b("search.web", true) {
                 let url = c.s("search.web_address", "https://www.google.com/search?q=") + &find::encode(q.trim());
                 let ask = find::is_question(&q);
@@ -191,18 +201,13 @@ impl Search {
 
     fn typed_changed(&self) {
         self.scroll.set(0);
-        self.files.borrow_mut().clear();
         self.turn.set(self.turn.get().wrapping_add(1));
         let q = self.text();
-        if !self.grid.get() && q.trim().chars().count() >= 2 && app().cfg().b("search.files", true) {
-            let mut ask = self.ask.borrow_mut();
-            let tx = ask.get_or_insert_with(|| {
-                let (tx, rx) = channel();
-                let to = self.hwnd.0 as isize;
-                std::thread::spawn(move || find::file_worker(rx, to, FILES));
-                tx
-            });
-            let _ = tx.send((self.turn.get(), q));
+        // What still fits stays until the answer comes, so the list does not jump with every letter.
+        let low = q.to_lowercase();
+        self.files.borrow_mut().retain(|f| low.trim().len() >= 2 && low.split_whitespace().all(|w| f.title.to_lowercase().contains(w)));
+        if q.trim().chars().count() >= 2 && let Some(ask) = &*self.ask.borrow() {
+            let _ = ask.send(Job::Find(self.turn.get(), q));
         }
         let _ = self.update();
     }
@@ -498,12 +503,11 @@ impl Win for Search {
                 let _ = self.render();
             }
             FILES => {
-                let (turn, found) = *unsafe { Box::from_raw(l.0 as *mut Found) };
+                let (turn, found) = *unsafe { Box::from_raw(l.0 as *mut disk::Found) };
                 if self.open.get() && turn == self.turn.get() {
                     *self.files.borrow_mut() = found
                         .into_iter()
-                        .take(4)
-                        .map(|(n, p)| Hit { title: n, detail: p.rsplit_once('\\').map_or(String::new(), |d| d.0.into()), icon: p.clone(), glyph: "", act: Do::Open(p) })
+                        .map(|f| Hit { title: f.name, detail: f.path.rsplit_once('\\').map_or(String::new(), |d| d.0.into()), icon: f.path.clone(), glyph: "", act: Do::Open(f.path) })
                         .collect();
                     let keep = self.sel.get();
                     let _ = self.update();

@@ -56,6 +56,7 @@ Everything is kept in one text file, `%USERPROFILE%\.config\mac-shell\config.tom
 | `lock.display_off` | seconds until the display goes off on it, 60 as on Windows' own, `0` for never |
 | `lock.wallpaper` | Windows' own lock screen shows the wallpaper and follows when it changes, `false` leaves it alone |
 | `search.hotkey`, `search.apps_hotkey`, `search.files`, `search.web` | shortcuts and what is searched |
+| `search.skip` | names of folders that the file search leaves out, such as `"Games, Backup"` |
 
 Dock icons are listed in `pins.txt` in the same folder, one per line, in order. Drag the icons to change the order, or right-click one to keep or remove it.
 
@@ -67,7 +68,7 @@ Dock icons are listed in `pins.txt` in the same folder, one per line, in order. 
 
 ## Use
 
-- **Alt+Space** opens search: apps, sums, Windows settings pages, files and the web.
+- **Alt+Space** opens search: apps, sums, Windows settings pages, files and the web. Files and folders are found by name on all built-in drives, not only where Windows' own index looks. Every word has to be in the name, or in the name of a folder around it (`school report`), in any order. mac-shell keeps its own list of names (one small file per drive in the `files` folder of the settings folder) and brings it up to date from the change journal of the drive when you open the box, so nothing runs in between and no administrator rights are needed. Left out are hidden files, folders that belong to programs (Windows, Program Files, AppData, node_modules, folders that start with a dot and so on) and those in `search.skip`. What is written inside files is not searched.
 - **Alt+A**, or the colourful first dock icon, shows all apps.
 - Click a dock icon to open, switch to or minimise an app. Right-click for its windows and to quit it.
 - An icon hops until its app is open. A minimised window bends into its icon and comes back out of it, like the genie on a Mac. Click the icon again on the way to turn it round. `minimize = "scale"` or Settings > Dock gives the simpler way back.

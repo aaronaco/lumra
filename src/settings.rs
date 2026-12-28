@@ -194,7 +194,7 @@ static PAGES: [Page; 8] = [
                 row("search.apps_hotkey", "Show all apps", Pick("alt+a", &[("alt+a", "Alt + A"), ("ctrl+alt+a", "Ctrl + Alt + A"), ("", "None")])),
             ],
             &[
-                Row { key: "search.files", label: "Find files", note: "Uses the index that Windows already keeps", kind: Switch(true), needs: "" },
+                Row { key: "search.files", label: "Find files", note: "By name, on all drives of this PC", kind: Switch(true), needs: "" },
                 Row { key: "search.web", label: "Ask the web", note: "Nothing is sent until you choose it", kind: Switch(true), needs: "" },
             ],
         ],
