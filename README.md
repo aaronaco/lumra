@@ -4,7 +4,7 @@ A light desktop for Windows 11 that looks and works like macOS 27: menu bar, Doc
 
 **[Download](https://github.com/nylla8444/mac-shell/releases/latest)** · [Guide](docs/GUIDE.md) · [Changes](CHANGELOG.md)
 
-![The desktop in dark, with the menu, Control Center and the Dock, put together from three pictures](docs/dark.jpg)
+![The desktop in dark: Finder, widgets, the menu bar with the Dynamic Island, and the Dock](docs/dark.jpg)
 
 - **Light.** 24 to 30 MB of memory and a 5.7 MB download. See [the numbers](#the-numbers).
 - **Native.** No browser engine, and no graphics card needed.
@@ -31,18 +31,53 @@ A light desktop for Windows 11 that looks and works like macOS 27: menu bar, Doc
 | **Game mode** | keeps quiet while you play, and slows down the programs you choose |
 | **Sign-in page** | a second, separate program, see [below](#the-sign-in-page) |
 
-![The desktop in light](docs/light.jpg)
+## Pictures
 
-![The Dynamic Island: quick timers and battery, a running timer, a song, the player, the volume and the charger](docs/island.jpg)
+They were taken on a real screen, with a copy that leaves out private things: the files, notifications, notes, songs and copied texts are made up, the drives have other names, and only ordinary Windows programs are listed. The dark wallpaper is drawn for these pictures and is not in the download.
 
-![Widgets with made-up data](docs/widgets.jpg)
+**The menu, Control Center and Notification Center**
 
-![Finder in light and dark, with made-up files](docs/finder.jpg)
+![The menu at the top left, Control Center, and Notification Center with a calendar](docs/panels.jpg)
+
+**The Dynamic Island**: the volume, the charger, the player, quick timers, a running timer, and both at once
+
+![Six states of the Dynamic Island](docs/island.jpg)
+
+**Search**: an app, a sum, and what was copied
+
+![The search box with an app, with a sum and with the clipboard history](docs/search.jpg)
+
+**All apps, and a folder opened from the Dock**
 
 <p>
-<img src="docs/notifications.jpg" width="49%" alt="Notification Center in dark and light, with made-up notifications">
-<img src="docs/settings.jpg" width="49%" alt="Desktop Settings">
+<img src="docs/apps.jpg" width="49%" alt="The app grid with a search field">
+<img src="docs/dock.jpg" width="49%" alt="A folder in the Dock that shows its files">
 </p>
+
+**Mission Control and the app switcher**
+
+![Mission Control with five windows and two desktops](docs/mission-control.jpg)
+
+![The app switcher with five apps](docs/switcher.jpg)
+
+**Widgets**, while they are edited
+
+![Six widgets on the desktop, and the gallery to choose more from](docs/widgets.jpg)
+
+**Activity Monitor and Preview**
+
+<p>
+<img src="docs/activity.jpg" width="49%" alt="Activity Monitor with the processor use of each program">
+<img src="docs/preview.jpg" width="49%" alt="Preview with a picture">
+</p>
+
+**Desktop Settings**: four of the nine pages
+
+![The pages Appearance, Dock, Dynamic Island and Game Mode](docs/settings.jpg)
+
+**The same desktop in light**
+
+![The desktop in light](docs/light.jpg)
 
 ## The numbers
 
