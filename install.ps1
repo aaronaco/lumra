@@ -1,11 +1,12 @@
-# Installs mac-shell for this user: copies it, starts it with Windows, adds it to the Start menu, sets the wallpaper,
+# Installs Lumra for this user: copies it, starts it with Windows, adds it to the Start menu, sets the wallpaper,
 # quiets Windows' ads and stops Windows from holding back the programs that start with it.
 # Everything it changes is written to before.json first. uninstall.ps1 puts it all back.
 param([switch]$KeepWallpaper, [switch]$KeepSuggestions, [switch]$KeepDelay, [switch]$KeepLockScreen)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\tools\common.ps1"
-$new = "$PSScriptRoot\mac-shell.exe", "$PSScriptRoot\target\release\mac-shell.exe" | Where-Object { Test-Path $_ } | Select-Object -First 1   # in a download, or built here
+$new = "$PSScriptRoot\lumra.exe", "$PSScriptRoot\target\release\lumra.exe" | Where-Object { Test-Path $_ } | Select-Object -First 1   # in a download, or built here
 if (-not $new) { throw 'Build it first: cargo build --release' }
+Move-Old
 New-Item -ItemType Directory -Force $Home2 | Out-Null
 $first = -not (Test-Path $Before)   # later it is an update, and the wallpaper may be another one by now
 if ($first) {
@@ -18,7 +19,7 @@ if ($first) {
 Stop-Shell
 Copy-Item $new $Exe -Force
 foreach ($f in 'folds-dark.png', 'folds-light.png', 'Inter.ttf', 'Inter-LICENSE.txt') { Copy-Item "$PSScriptRoot\assets\$f" $Home2 -Force }
-Set-ItemProperty $RunKey 'mac-shell' "`"$Exe`""
+Set-ItemProperty $RunKey 'Lumra' "`"$Exe`""
 [void](& "$PSScriptRoot\tools\start-menu.ps1")
 if (-not $KeepSuggestions) { Set-Off $Quiet }
 if (-not $KeepDelay) { Set-Off $Early }

@@ -1,8 +1,8 @@
 # Settings shared by install.ps1 and uninstall.ps1. All of them belong to this user only and need no admin rights.
-$Home2 = Join-Path $env:USERPROFILE '.config\mac-shell'
-$Exe = Join-Path $Home2 'mac-shell.exe'
+$Home2 = Join-Path $env:USERPROFILE '.config\lumra'
+$Exe = Join-Path $Home2 'lumra.exe'
 $Before = Join-Path $Home2 'before.json'
-$Link = Join-Path ([Environment]::GetFolderPath('Programs')) 'mac-shell.lnk'
+$Link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Lumra.lnk'
 $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $cdm = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
 $adv = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
@@ -21,7 +21,7 @@ $Early = @(@($ser, 'StartupDelayInMSec'), @($ser, 'WaitForIdleState'))
 # On the lock screen: widgets (weather, stocks and so on), tips, and Windows' own changing pictures.
 $lck = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lock Screen'
 $Lock = @(@($lck, 'LockScreenWidgetsEnabled'), @($cdm, 'RotatingLockScreenEnabled'), @($cdm, 'RotatingLockScreenOverlayEnabled'), @($cdm, 'SubscribedContent-338387Enabled'))
-Add-Type -Namespace MacShell -Name Desk -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern bool SystemParametersInfo(uint a, uint b, string c, uint d);'
+Add-Type -Namespace Lumra -Name Desk -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern bool SystemParametersInfo(uint a, uint b, string c, uint d);'
 # A value that is not there has to be a real $null: Windows PowerShell 5.1 would write "nothing" into before.json as {}.
 function Read-Value($key, $name) { $i = Get-ItemProperty -Path $key -ErrorAction SilentlyContinue; if ($i -and $i.PSObject.Properties[$name]) { $i.$name } else { $null } }
 # Puts one value back to what before.json says. A {} in there also means that there was none.
@@ -44,10 +44,33 @@ function Set-Back($list) {
         Set-Old $v
     }
 }
-function Set-Wallpaper($path) { [void][MacShell.Desk]::SystemParametersInfo(20, 0, $path, 3) }
+function Set-Wallpaper($path) { [void][Lumra.Desk]::SystemParametersInfo(20, 0, $path, 3) }
+# Version 0.1.0 had another name. Its folder moves along with the settings, and what Windows knows about it goes.
+# before.json moves too, so uninstall.ps1 still knows how Windows was before the first install.
+function Move-Old {
+    $old = Join-Path $env:USERPROFILE '.config\mac-shell'
+    if (-not (Test-Path "$old\mac-shell.exe") -or (Test-Path "$Home2\config.toml")) { return }
+    for ($i = 0; $i -lt 40 -and (Get-Process mac-shell -ErrorAction SilentlyContinue); $i++) {
+        if ($i % 15 -eq 0) { & "$old\mac-shell.exe" quit }
+        Start-Sleep -Milliseconds 200
+    }
+    if (Get-Process mac-shell -ErrorAction SilentlyContinue) { throw 'mac-shell is still running. Quit it in its menu and try again.' }
+    if (Test-Path $Home2) { Get-ChildItem $old -Force | Move-Item -Destination $Home2 -Force; Remove-Item $old } else { Move-Item $old $Home2 }
+    foreach ($f in 'view', 'sidebar') { if (Test-Path "$Home2\finder-$f.txt") { Move-Item "$Home2\finder-$f.txt" "$Home2\files-$f.txt" -Force } }
+    foreach ($f in Get-ChildItem $Home2 -File | Where-Object { $_.Name -match '\.(toml|json|before)$|^(pins|folders|wallpapers|lock|files-sidebar)\.txt$' }) {
+        $t = [IO.File]::ReadAllText($f.FullName)
+        $n = $t.Replace('mac-shell:finder', 'lumra:files').Replace('mac-shell:', 'lumra:') -replace '(\.config[\\/]+)mac-shell(?=[\\/])', '${1}lumra' -replace '^# mac-shell settings', '# Lumra settings'
+        if ($n -cne $t) { [IO.File]::WriteAllText($f.FullName, $n) }
+    }
+    foreach ($f in "$Home2\mac-shell.exe", "$Home2\mac-shell.ico", (Join-Path ([Environment]::GetFolderPath('Programs')) 'mac-shell.lnk')) { Remove-Item $f -ErrorAction SilentlyContinue }
+    Remove-ItemProperty $RunKey 'mac-shell' -ErrorAction SilentlyContinue
+    $w = Read-Value 'HKCU:\Control Panel\Desktop' 'WallPaper'
+    if ($w -like "$old\*") { Set-Wallpaper ($Home2 + $w.Substring($old.Length)) }
+    'Your settings came along from mac-shell, the earlier name.'
+}
 function Stop-Shell {
-    if (Get-Process mac-shell -ErrorAction SilentlyContinue) {
+    if (Get-Process lumra -ErrorAction SilentlyContinue) {
         & $Exe quit
-        for ($i = 0; $i -lt 30 -and (Get-Process mac-shell -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 200 }
+        for ($i = 0; $i -lt 30 -and (Get-Process lumra -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 200 }
     }
 }
