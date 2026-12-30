@@ -14,6 +14,7 @@ use windows::{
 
 thread_local! {
     static SAID: Cell<bool> = const { Cell::new(false) }; // what Windows last told us
+    static ASKED: Cell<bool> = const { Cell::new(false) }; // that was our own question at the start
     static IS: Cell<bool> = const { Cell::new(false) };   // what the bar and the dock were told
 }
 
@@ -94,17 +95,30 @@ pub fn busy() -> bool {
 
 /// Windows only tells when something changes. A desktop that starts while a full-screen app is there has to ask.
 pub fn start() {
-    said(unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| matches!(s, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN)));
+    let on = ask();
+    said(on);
+    ASKED.set(on);
+}
+
+fn ask() -> bool {
+    unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| matches!(s, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN))
+}
+
+/// Is that full-screen app still there? Windows does not tell when one goes that was there before us, so ask again.
+fn still(said: bool, asked: bool, ask: impl FnOnce() -> bool) -> bool {
+    said && (!asked || ask())
 }
 
 /// Windows says that a full-screen app came or went.
 pub fn said(on: bool) {
+    ASKED.set(false);
     SAID.set(on);
     check();
 }
 
 /// Looks again, because Windows stays silent when a video goes full screen while the frame is there.
 pub fn check() {
+    SAID.set(still(SAID.get(), ASKED.get(), ask));
     let on = SAID.get() && real(&windows());
     if IS.replace(on) != on {
         crate::fullscreen(on);
@@ -134,6 +148,14 @@ mod tests {
         let ours = Seen { ours: true, ..GAME };
         assert!(!real(&[Seen { ours: true, ..TOOLBAR }, ours, ours, APP]));
         assert!(real(&[ours, ours, GAME]), "over a game");
+    }
+
+    #[test]
+    fn a_full_screen_app_from_before_the_start_can_go() {
+        assert!(!still(true, true, || false), "it went, and Windows said nothing");
+        assert!(still(true, true, || true), "it is still there");
+        assert!(still(true, false, || panic!("asked")), "Windows told us about this one and will tell when it goes");
+        assert!(!still(false, false, || panic!("asked")), "nothing there");
     }
 
     #[test]
