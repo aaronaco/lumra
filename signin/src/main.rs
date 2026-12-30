@@ -31,8 +31,8 @@ signin remove                                                takes everything ou
 
 /// Windows and administrators may do everything, everybody else may only read. Nothing comes from the folder above.
 const RIGHTS: PCWSTR = w!("O:BAG:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)");
-const TITLE: &str = "Mac sign-in";
-const DLL: &str = "mac_signin.dll";
+const TITLE: &str = "Lumra Sign-in";
+const DLL: &str = "lumra_signin.dll";
 const EXE: &str = "signin.exe";
 /// The font may be passed on together with this.
 const LICENSE: &str = "Inter-LICENSE.txt";
@@ -40,7 +40,7 @@ const LICENSE: &str = "Inter-LICENSE.txt";
 const BEFORE: &str = "straight.txt";
 const BAR_BEFORE: &str = "language-bar.txt";
 const PROVIDERS: &str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\Credential Providers";
-const APPS: &str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\mac-signin";
+const APPS: &str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\lumra-signin";
 const POLICY: (HKEY, &str, &str) = (HKEY_LOCAL_MACHINE, "SOFTWARE\\Policies\\Microsoft\\Windows\\Personalization", "NoLockScreen");
 /// With more than one keyboard layout and the old language bar, Windows puts that bar over the sign-in screen, "EN English"
 /// at the top. This is the setting "Hidden" from its own menu, for the account that the sign-in screen runs with. The
@@ -67,7 +67,7 @@ impl Fail {
         match self {
             Other => "Something went wrong.",
             NotAllowed => "Nothing was changed, because administrator rights were not given.",
-            Missing => "mac_signin.dll, Inter.ttf and Inter-LICENSE.txt have to lie next to signin.exe.",
+            Missing => "lumra_signin.dll, Inter.ttf and Inter-LICENSE.txt have to lie next to signin.exe.",
             Files => "The files could not be written. The page is off.",
             Registry => "Windows did not take the setting.",
             Absent => "The page is not installed.",
@@ -111,8 +111,10 @@ fn known(folder: &GUID) -> std::result::Result<PathBuf, Fail> {
     }
 }
 fn home() -> std::result::Result<PathBuf, Fail> {
-    Ok(known(&FOLDERID_ProgramFiles)?.join("mac-signin"))
+    Ok(known(&FOLDERID_ProgramFiles)?.join("lumra-signin"))
 }
+/// Version 0.1.0 had another name: its folder, its entry in Settings > Apps and its shortcut.
+const OLD: (&str, &str, &str) = ("mac-signin", "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\mac-signin", "Mac sign-in.lnk");
 fn link() -> std::result::Result<PathBuf, Fail> {
     Ok(known(&FOLDERID_CommonPrograms)?.join(format!("{TITLE}.lnk")))
 }
@@ -209,7 +211,7 @@ fn away(p: &Path) -> Did {
     }
     let windows = known(&FOLDERID_Windows)?;
     let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let to = windows.join("Temp").join(format!("mac-signin-{n}.old"));
+    let to = windows.join("Temp").join(format!("lumra-signin-{n}.old"));
     fs::rename(p, &to).map_err(|_| Files)?;
     at_restart(&to);
     Ok(())
@@ -293,7 +295,15 @@ fn install(args: &[String]) -> Did {
     let program = fs::read(&me).map_err(|_| Missing)?;
     let home = home()?;
     off()?; // an older one
+    // One with the old name goes, after it has given back Windows' settings. So ours writes down the true ones.
+    let old = known(&FOLDERID_ProgramFiles)?.join(OLD.0);
+    let clock = fs::read(old.join(CLOCK));
+    clear(&old, false)?;
+    take_out(&old, OLD.1, &known(&FOLDERID_CommonPrograms)?.join(OLD.2))?;
     folder(&home)?;
+    if let Ok(c) = clock {
+        put(&home.join(CLOCK), &c)?;
+    }
     for f in files {
         let (name, data) = f.map_err(|_| Missing)?;
         put(&home.join(name), &data)?;
@@ -314,18 +324,22 @@ fn install(args: &[String]) -> Did {
     on()
 }
 
-fn remove() -> Did {
-    let home = home()?;
-    off()?;
-    drop_key(APPS)?;
-    away(&link()?)?;
+/// The entry in Settings > Apps, the shortcut and the folder.
+fn take_out(home: &Path, entry: &str, link: &Path) -> Did {
+    drop_key(entry)?;
+    away(link)?;
     if !home.exists() {
         return Ok(());
     }
-    for f in fs::read_dir(&home).map_err(|_| Files)?.flatten() {
+    for f in fs::read_dir(home).map_err(|_| Files)?.flatten() {
         away(&f.path())?;
     }
-    fs::remove_dir(&home).map_err(|_| Files)
+    fs::remove_dir(home).map_err(|_| Files)
+}
+
+fn remove() -> Did {
+    off()?;
+    take_out(&home()?, APPS, &link()?)
 }
 
 fn is_admin() -> bool {
@@ -383,7 +397,7 @@ fn state(n: Now) -> &'static str {
     match n {
         Now::Absent => "not installed",
         Now::Off => "off: Windows' own sign-in is there",
-        Now::On => "on: unlocking shows the Mac page, and Esc shows Windows' own sign-in",
+        Now::On => "on: unlocking shows our page, and Esc shows Windows' own sign-in",
         Now::Away => "stays away: it crashed or froze, so Windows' own sign-in is there. \"signin on\" lets it try again",
     }
 }
@@ -396,15 +410,15 @@ fn say(words: &str, how: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
 fn window() -> Did {
     let (words, what) = match now() {
         Now::Absent => return Err(Absent),
-        Now::On => ("The Mac sign-in page is on.\n\nSwitch it off? The next time you lock the PC, Windows' own sign-in is there.", "off"),
-        Now::Off => ("The Mac sign-in page is off.\n\nSwitch it on? It comes when you lock the PC. Esc always shows Windows' own sign-in.", "on"),
-        Now::Away => ("The Mac sign-in page crashed or froze, so it stays away and Windows' own sign-in is there.\n\nLet it try again?", "on"),
+        Now::On => ("The Lumra sign-in page is on.\n\nSwitch it off? The next time you lock the PC, Windows' own sign-in is there.", "off"),
+        Now::Off => ("The Lumra sign-in page is off.\n\nSwitch it on? It comes when you lock the PC. Esc always shows Windows' own sign-in.", "on"),
+        Now::Away => ("The Lumra sign-in page crashed or froze, so it stays away and Windows' own sign-in is there.\n\nLet it try again?", "on"),
     };
     if say(words, MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
     run(&[what.into()])?;
-    say(if what == "on" { "The Mac sign-in page is on." } else { "The Mac sign-in page is off." }, MB_ICONINFORMATION);
+    say(if what == "on" { "The Lumra sign-in page is on." } else { "The Lumra sign-in page is off." }, MB_ICONINFORMATION);
     Ok(())
 }
 
@@ -417,7 +431,7 @@ fn main() -> ExitCode {
             println!("{}", state(now()));
             return ExitCode::SUCCESS;
         }
-        _ if ask && say("Remove the Mac sign-in page? Windows' own sign-in stays as it is.", MB_YESNO | MB_ICONQUESTION) != IDYES => return ExitCode::SUCCESS,
+        _ if ask && say("Remove the Lumra sign-in page? Windows' own sign-in stays as it is.", MB_YESNO | MB_ICONQUESTION) != IDYES => return ExitCode::SUCCESS,
         _ => run(&args),
     };
     match r {
