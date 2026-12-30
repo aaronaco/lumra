@@ -33,7 +33,7 @@ use windows::{
 use windows_numerics::{Matrix3x2, Vector2};
 
 pub const BIN: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
-pub const APPS: &str = "mac-shell:apps";
+pub const APPS: &str = "lumra:apps";
 pub const LOADED: u32 = WM_APP + 1;
 
 struct Art {
@@ -103,7 +103,7 @@ pub fn plain(l: LPARAM) -> (String, i32, Option<Pixels>) {
 }
 
 /// Windows' icon code keeps some 50 MB after reading many icons and never returns it. So it runs in a second,
-/// short-lived copy of this program ("mac-shell icons"), and everything is free again once that has closed.
+/// short-lived copy of this program ("lumra icons"), and everything is free again once that has closed.
 struct Helper(Child);
 
 impl Helper {
@@ -265,8 +265,8 @@ impl Icons {
                 preview(rt, &shape, s)?;
                 return edge(rt, s, light);
             }
-            if id == own::FINDER.id {
-                return finder(rt, &shape, s, light);
+            if id == own::FILES.id {
+                return files(rt, &shape, s, light);
             }
             let Some(p) = art else {
                 rt.FillGeometry(&shape, &brush(rt, app().ink(0.12))?, None); // still loading
@@ -347,62 +347,31 @@ fn preview(rt: &ID2D1RenderTarget, shape: &ID2D1PathGeometry, s: f32) -> Result<
     Ok(())
 }
 
-/// A friendly face in two blues that meet in a wave: white eyes and mouth on the dark side, dark ones on the light side.
-/// Our own drawing, only in the spirit of the one on a Mac.
-fn finder(rt: &ID2D1RenderTarget, shape: &ID2D1PathGeometry, s: f32, light: bool) -> Result<()> {
+/// The icon of Files: two sheets in a folder of glass, whose upper edge glows.
+fn files(rt: &ID2D1RenderTarget, shape: &ID2D1PathGeometry, s: f32, light: bool) -> Result<()> {
     let at = |x: f32, y: f32| Vector2 { X: x * s, Y: y * s };
+    let stop = |p: f32, c: [f32; 3], a: f32| D2D1_GRADIENT_STOP { position: p, color: rgba(c[0], c[1], c[2], a) };
+    let over = |from: f32, to: f32, a: ([f32; 3], f32), b: ([f32; 3], f32)| gradient(rt, &[stop(0.0, a.0, a.1), stop(1.0, b.0, b.1)], (0.0, from * s), (0.0, to * s));
+    let sheet = |l: f32, t: f32, r: f32| D2D1_ROUNDED_RECT { rect: rect(l * s, t * s, r * s, 0.74 * s), radiusX: 0.045 * s, radiusY: 0.045 * s };
     use signs::To::*;
-    let wave = [Curve([0.50, 0.17, 0.38, 0.33, 0.47, 0.50]), Curve([0.56, 0.67, 0.55, 0.83, 0.42, 1.0])];
     unsafe {
-        let round = rt.GetFactory()?.CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, ..Default::default() }, None)?;
-        let mouth = signs::path(rt, (0.245, 0.62), &[Curve([0.36, 0.80, 0.64, 0.80, 0.755, 0.62])], false, at)?;
-        let face = |b: &ID2D1SolidColorBrush| {
-            for x in [0.315, 0.685] {
-                rt.FillEllipse(&D2D1_ELLIPSE { point: at(x, 0.385), radiusX: 0.052 * s, radiusY: 0.068 * s }, b);
-            }
-            rt.DrawGeometry(&mouth, b, 0.058 * s, &round);
+        rt.FillGeometry(shape, &vertical(rt, s, [0.33, 0.40, 0.98], [0.10, 0.12, 0.52])?, None);
+        rt.FillRoundedRectangle(&sheet(0.27, 0.19, 0.73), &over(0.19, 0.60, ([0.66, 0.78, 1.0], 1.0), ([0.42, 0.52, 0.98], 1.0))?);
+        rt.FillRoundedRectangle(&sheet(0.22, 0.29, 0.78), &brush(rt, rgba(0.03, 0.05, 0.30, 0.20))?);
+        rt.FillRoundedRectangle(&sheet(0.22, 0.30, 0.78), &over(0.30, 0.66, ([1.0; 3], 1.0), ([0.80, 0.86, 1.0], 1.0))?);
+        // The front with its tab on the left. What lies behind it shines through a little.
+        let front = |d: f32| {
+            let to = [Line(0.15, 0.50 + d), Curve([0.15, 0.46 + d, 0.175, 0.435 + d, 0.215, 0.435 + d]), Line(0.40, 0.435 + d), Curve([0.455, 0.435 + d, 0.455, 0.505 + d, 0.51, 0.505 + d]), Line(0.785, 0.505 + d), Curve([0.825, 0.505 + d, 0.85, 0.53 + d, 0.85, 0.57 + d]), Line(0.85, 0.745 + d), Curve([0.85, 0.785 + d, 0.825, 0.81 + d, 0.785, 0.81 + d]), Line(0.215, 0.81 + d), Curve([0.175, 0.81 + d, 0.15, 0.785 + d, 0.15, 0.745 + d])];
+            signs::path(rt, (0.15, 0.50 + d), &to, true, at)
         };
-        rt.FillGeometry(shape, &vertical(rt, s, [0.93, 0.97, 1.0], [0.66, 0.84, 1.0])?, None);
-        face(&brush(rt, rgba(0.04, 0.20, 0.50, 1.0))?);
-        // A soft shadow of the dark side on the light one, then the dark side itself.
-        let line = signs::path(rt, (0.56, 0.0), &wave, false, at)?;
-        let dark = [(0.055, 0.05), (0.030, 0.07), (0.012, 0.10)].map(|(w, a)| (w, brush(rt, rgba(0.0, 0.12, 0.40, a))));
-        within(rt, shape, s, || {
-            for (w, b) in &dark {
-                if let Ok(b) = b {
-                    rt.DrawGeometry(&line, b, w * s, None);
-                }
-            }
-        })?;
-        let mut side = wave.to_vec();
-        side.extend([Line(0.0, 1.0), Line(0.0, 0.0)]);
-        let side = signs::path(rt, (0.56, 0.0), &side, true, at)?;
-        let (fill, white) = (vertical(rt, s, [0.24, 0.66, 1.0], [0.03, 0.34, 0.90])?, brush(rt, rgba(1.0, 1.0, 1.0, 1.0))?);
-        within(rt, &side, s, || {
-            rt.FillGeometry(shape, &fill, None);
-            face(&white);
-        })?;
+        for (d, a) in [(0.030, 0.10), (0.016, 0.16)] {
+            rt.FillGeometry(&front(d)?, &brush(rt, rgba(0.02, 0.03, 0.25, a))?, None);
+        }
+        let glass = front(0.0)?;
+        rt.FillGeometry(&glass, &over(0.43, 0.81, ([0.45, 0.80, 1.0], 0.90), ([0.16, 0.47, 1.0], 0.97))?, None);
+        rt.DrawGeometry(&glass, &over(0.43, 0.66, ([1.0; 3], 0.95), ([1.0; 3], 0.12))?, 0.016 * s, None);
     }
     edge(rt, s, light)
-}
-
-/// Draws only inside this shape.
-fn within(rt: &ID2D1RenderTarget, shape: &ID2D1PathGeometry, s: f32, draw: impl FnOnce()) -> Result<()> {
-    let mut p = D2D1_LAYER_PARAMETERS {
-        contentBounds: rect(0.0, 0.0, s, s),
-        geometricMask: std::mem::ManuallyDrop::new(Some(shape.cast()?)),
-        maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-        maskTransform: Matrix3x2::identity(),
-        opacity: 1.0,
-        ..Default::default()
-    };
-    unsafe {
-        rt.PushLayer(&p, None);
-        draw();
-        rt.PopLayer();
-        std::mem::ManuallyDrop::drop(&mut p.geometricMask); // Direct2D holds on to it by itself
-    }
-    Ok(())
 }
 
 /// The outline of an icon in macOS 27: the corners take a quarter of the width and bend softly into the sides.
@@ -519,12 +488,12 @@ mod tests {
         assert_eq!(shrink(p, 60).size, 64); // already small enough
     }
 
-    /// With MAC_SHELL_ICONS set, the icons of Preview and Finder are written into that folder as pictures (PPM), large and as
+    /// With LUMRA_ICONS set, the icons of Preview and Files are written into that folder as pictures (PPM), large and as
     /// in the dock.
     #[test]
     fn our_programs_have_icons() {
         drawn("preview", |rt, s| preview(rt, &squircle(rt, s, 0.5)?, s).and_then(|_| edge(rt, s, true)));
-        drawn("finder", |rt, s| finder(rt, &squircle(rt, s, 0.5)?, s, true));
+        drawn("files", |rt, s| files(rt, &squircle(rt, s, 0.5)?, s, true));
     }
 
     fn drawn(name: &str, draw: impl Fn(&ID2D1RenderTarget, f32) -> Result<()>) {
@@ -540,7 +509,7 @@ mod tests {
             })
             .unwrap();
         assert!(pic.pixels().iter().filter(|p| **p >> 24 == 255).count() > 600 * 400);
-        if let Some(p) = std::env::var_os("MAC_SHELL_ICONS") {
+        if let Some(p) = std::env::var_os("LUMRA_ICONS") {
             let mut out = format!("P6 {} {} 255\n", pic.width() as i32 + 2, pic.height() as i32 + 2).into_bytes();
             out.extend(pic.pixels().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
             std::fs::write(std::path::Path::new(&p).join(format!("{name}.ppm")), out).unwrap();
