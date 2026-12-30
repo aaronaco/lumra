@@ -55,7 +55,15 @@ function Move-Old {
         Start-Sleep -Milliseconds 200
     }
     if (Get-Process mac-shell -ErrorAction SilentlyContinue) { throw 'mac-shell is still running. Quit it in its menu and try again.' }
-    if (Test-Path $Home2) { Get-ChildItem $old -Force | Move-Item -Destination $Home2 -Force; Remove-Item $old } else { Move-Item $old $Home2 }
+    if (Test-Path $Home2) { Remove-Item $Home2 }   # empty, or this ends here
+    # Something may hold the folder for a moment after the program has ended. Move-Item would then take only some of the files; this takes all or none.
+    for ($i = 1; Test-Path $old; $i++) {
+        try { [IO.Directory]::Move($old, $Home2) } catch {
+            if ($i -lt 40) { Start-Sleep -Milliseconds 500; continue }
+            explorer.exe "$old\mac-shell.exe"
+            throw "The folder $old is in use, so nothing was changed. Close what uses it and try again. ($_)"
+        }
+    }
     foreach ($f in 'view', 'sidebar') { if (Test-Path "$Home2\finder-$f.txt") { Move-Item "$Home2\finder-$f.txt" "$Home2\files-$f.txt" -Force } }
     foreach ($f in Get-ChildItem $Home2 -File | Where-Object { $_.Name -match '\.(toml|json|before)$|^(pins|folders|wallpapers|lock|files-sidebar)\.txt$' }) {
         $t = [IO.File]::ReadAllText($f.FullName)
