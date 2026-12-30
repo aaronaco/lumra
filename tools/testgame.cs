@@ -7,7 +7,7 @@ class TestGame : Form {
     static volatile bool burn;
     TestGame(string dir, string kind) {
         bool game = kind == "game";
-        Text = "mac-shell test game"; FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual; BackColor = Color.FromArgb(20, 40, 30); ShowInTaskbar = false; Opacity = 0; SetBounds(0, 0, 10, 10);
+        Text = "Lumra test game"; FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual; BackColor = Color.FromArgb(20, 40, 30); ShowInTaskbar = false; Opacity = 0; SetBounds(0, 0, 10, 10);
         var t = new System.Windows.Forms.Timer { Interval = 50 }; bool full = false;
         t.Tick += delegate {
             burn = kind != "quiet" && File.Exists(Path.Combine(dir, "burn"));

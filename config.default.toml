@@ -1,10 +1,10 @@
-# mac-shell settings. Save this file and the change shows up within a few seconds.
+# Lumra settings. Save this file and the change shows up within a few seconds.
 
 [look]
 theme = "auto"          # auto (follow Windows), light or dark
 glass = 0.35            # 0 = clear glass, 1 = strongly tinted glass
 corner = 20             # corner roundness of the dock, menus and search box
-font = "Inter"          # Inter (comes with mac-shell, close to Apple's font) or the name of any installed font
+font = "Inter"          # Inter (comes with Lumra, close to Apple's font) or the name of any installed font
 
 [bar]
 enabled = true
@@ -15,11 +15,11 @@ clock_time = "h:mm tt"
 show_cpu = false        # adds CPU use to the bar
 show_ram = false        # adds memory use to the bar
 show_battery_percent = true
-tray = false            # true = the icons of other programs (chat apps, VPNs, Steam), which Windows shows in its taskbar. Off at first, because programs then find a window of mac-shell first, which passes everything on to the taskbar
+tray = false            # true = the icons of other programs (chat apps, VPNs, Steam), which Windows shows in its taskbar. Off at first, because programs then find a window of Lumra first, which passes everything on to the taskbar
 tray_hide = ""          # programs whose icons only show after a click on the chevron, such as "steam.exe / discord.exe". Right-click the chevron to choose
 
 [island]
-enabled = true          # the Dynamic Island: a black pill in the middle of the menu bar that grows to show things
+enabled = true          # the Island: a black pill in the middle of the menu bar that grows to show things
 idle = true             # also show the small pill when nothing happens
 music = true            # what is playing in any player or browser. Click it for buttons and the time
 volume = true           # the volume while it changes
@@ -62,7 +62,7 @@ not_games = ""          # and these are none. No adds one
 slow = ""               # programs that run slower meanwhile, such as "msedge.exe / discord.exe". They stay open
 
 [overview]
-enabled = true          # Windows+Tab shows all open windows at once, as Mission Control on a Mac. false gives Windows' own view back
+enabled = true          # Windows+Tab shows all open windows at once. false gives Windows' own view back
 
 [lock]
 wallpaper = true        # the lock screen shows the wallpaper, as on a Mac. false leaves the lock screen alone

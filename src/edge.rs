@@ -19,7 +19,7 @@ pub struct Edge {
 
 impl Edge {
     pub fn new() -> Result<Rc<Self>> {
-        let hwnd = create(w!("mac-shell edge"), false)?;
+        let hwnd = create(w!("lumra edge"), false)?;
         let e = Rc::new(Self { hwnd, at: Default::default(), over: Default::default() });
         attach(hwnd, e.clone());
         Ok(e)

@@ -1,13 +1,13 @@
 [package]
-name = "mac-signin"
-version = "0.1.0"
+name = "lumra-signin"
+version = "0.2.0"
 edition = "2024"
 description = "A macOS-style page for unlocking Windows, as a credential provider."
 license = "MIT"
 publish = false
 
 [lib]
-name = "mac_signin"
+name = "lumra_signin"
 crate-type = ["cdylib"]
 
 [[bin]]

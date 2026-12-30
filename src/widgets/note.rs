@@ -234,7 +234,7 @@ mod tests {
 
     #[test]
     fn a_note_is_kept_in_a_file() {
-        let dir = std::env::temp_dir().join(format!("mac-shell-note-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lumra-note-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let p = dir.join("note.txt");
         assert_eq!(load(&p), (String::new(), true));

@@ -134,7 +134,7 @@ fn hide(yes: bool) {
     }
 }
 fn testing() -> bool {
-    std::env::var_os("MAC_SHELL_CONFIG").is_some()
+    std::env::var_os("LUMRA_CONFIG").is_some()
 }
 fn paper() -> PathBuf {
     cfg::dir().join("banners.txt")
@@ -252,14 +252,14 @@ mod tests {
             assert_eq!(decide(true, app, None), Whose::Windows, "{app} has buttons");
         }
         assert_eq!(decide(false, "Mail!App", None), Whose::Windows, "as long as ours cannot take its place");
-        assert_eq!(switch("mac-shell no such app"), None);
+        assert_eq!(switch("Lumra no such app"), None);
     }
 
     /// With a window of its own that is never shown.
     #[test]
     fn a_window_becomes_a_ghost_and_comes_back() {
         unsafe {
-            let h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("Static"), w!("mac-shell ghost"), WS_POPUP, 0, 0, 10, 10, None, None, None, None).unwrap();
+            let h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("Static"), w!("lumra ghost"), WS_POPUP, 0, 0, 10, 10, None, None, None, None).unwrap();
             let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
             assert!(!veiled(h) && !shows(h));
             veil(h, false);

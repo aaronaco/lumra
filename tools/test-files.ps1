@@ -1,11 +1,11 @@
-# Tries Finder with files of its own in a test folder. The copy under test may only change files in that folder, everything
+# Tries Files with files of its own in a test folder. The copy under test may only change files in that folder, everything
 # else it only writes down. Clicks are messages to our own windows. Keys with Ctrl are real ones, and only pressed while our
 # window is in front. One small file goes through the Recycle Bin and comes back. With -Shots pictures are saved there.
 param([string]$Shots = '', [string]$Theme = 'light')
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\guard.ps1"
-$root = Split-Path $PSScriptRoot; $exe = "$root\target\release\mac-shell.exe"
-if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
+$root = Split-Path $PSScriptRoot; $exe = "$root\target\release\lumra.exe"
+if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
 Add-Type -Namespace FT -Name W -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
@@ -15,33 +15,33 @@ Add-Type -Namespace FT -Name W -MemberDefinition @"
 public struct R { public int L, T, R2, B; }
 "@
 Real-Pixels
-$dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-finder-$(Get-Date -Format yyyyMMddHHmmss)"
+$dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-files-$(Get-Date -Format yyyyMMddHHmmss)"
 $files = "$dir\files"; $outside = "$dir\outside"
 New-Item -ItemType Directory $dir, $files, $outside, "$files\Sub", "$files\Sub\Deep" | Out-Null
 foreach ($n in 'a2.txt', 'a10.txt', 'b.txt', 'Sub\inner.txt', 'Sub\Deep\find me.txt') { Set-Content "$files\$n" $n }
 Set-Content "$outside\stay.txt" 'stay'
 Add-Type -AssemblyName System.Drawing
 $bmp = [Drawing.Bitmap]::new(300, 200); $gr = [Drawing.Graphics]::FromImage($bmp); $gr.Clear([Drawing.Color]::SeaGreen); $gr.Dispose(); $bmp.Save("$files\picture.png"); $bmp.Dispose()
-(Get-Content "$root\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false').Replace('theme = "auto"', "theme = `"$Theme`"") + "`n[finder]`nonly = `"$files`"`n" | Set-Content "$dir\config.toml" -NoNewline
-$env:MAC_SHELL_CONFIG = $dir
+(Get-Content "$root\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false').Replace('theme = "auto"', "theme = `"$Theme`"") + "`n[files]`nonly = `"$files`"`n" | Set-Content "$dir\config.toml" -NoNewline
+$env:LUMRA_CONFIG = $dir
 $bad = 0
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
 function Told($cmd, $file) { Remove-Item "$dir\$file" -ErrorAction SilentlyContinue; & $exe $cmd; for ($i = 0; $i -lt 40 -and -not (Test-Path "$dir\$file"); $i++) { Start-Sleep -Milliseconds 25 }; Start-Sleep -Milliseconds 25; @(Get-Content "$dir\$file" -ErrorAction SilentlyContinue) }
-function List { Told 'finder-list' 'finder-list.txt' }
+function List { Told 'files-list' 'files-list.txt' }
 function Names { @(@(List) -match '^Item\(' -replace '^Item\(\d+\) \S+ (.*) \| .*$', '$1') }
-function Win($t = 'files') { [GD.W]::FindWindow('MacShellWindow', $t) }
+function Win($t = 'files') { [GD.W]::FindWindow('LumraWindow', $t) }
 # Waits until something is true, at most two seconds.
 function Until([scriptblock]$s) { for ($i = 0; $i -lt 20; $i++) { if (& $s) { return $true }; Start-Sleep -Milliseconds 100 }; [bool](& $s) }
 function Spot($like) { $l = @(@(List) -match $like)[0]; if (-not $l) { throw "nothing like $like is shown" }; $r = ($l -split '\| ')[1].Split(' '); , @([int](([int]$r[0] + [int]$r[2]) / 2), [int](([int]$r[1] + [int]$r[3]) / 2)) }
 # The picture of a file, not the free place around it.
 function File($name) { $l = @(@(List) -match "^Item\(\d+\) \S+ $([regex]::Escape($name)) \|")[0]; if (-not $l) { throw "$name is not shown" }; $r = ($l -split '\| ')[1].Split(' '); $icons = $script:view -eq 'icons'; , @($(if ($icons) { [int](([int]$r[0] + [int]$r[2]) / 2) } else { [int]$r[0] + 60 }), $(if ($icons) { [int]$r[1] + 50 } else { [int](([int]$r[1] + [int]$r[3]) / 2) })) }
-function Send($m, $p, $held = 0) { $h = [GD.W]::FindWindow('MacShellWindow', $script:title); $r = New-Object FT.W+R; [void][FT.W]::GetWindowRect($h, [ref]$r); [void][FT.W]::PostMessage($h, $m, [IntPtr]$held, [IntPtr]((($p[1] - $r.T) -shl 16) -bor (($p[0] - $r.L) -band 0xffff))); Start-Sleep -Milliseconds 50 }
+function Send($m, $p, $held = 0) { $h = [GD.W]::FindWindow('LumraWindow', $script:title); $r = New-Object FT.W+R; [void][FT.W]::GetWindowRect($h, [ref]$r); [void][FT.W]::PostMessage($h, $m, [IntPtr]$held, [IntPtr]((($p[1] - $r.T) -shl 16) -bor (($p[0] - $r.L) -band 0xffff))); Start-Sleep -Milliseconds 50 }
 function Click($p) { foreach ($m in 0x200, 0x201, 0x202) { Send $m $p }; Start-Sleep -Milliseconds 100 }
 function Double($p) { foreach ($m in 0x201, 0x202, 0x203, 0x202) { Send $m $p }; Start-Sleep -Milliseconds 200 }
-function Key($k) { [void][FT.W]::PostMessage([GD.W]::FindWindow('MacShellWindow', $script:title), 0x100, [IntPtr]$k, [IntPtr]0); Start-Sleep -Milliseconds 120 }
-function Type-Text($t) { foreach ($c in $t.ToCharArray()) { [void][FT.W]::PostMessage([GD.W]::FindWindow('MacShellWindow', $script:title), 0x102, [IntPtr][int]$c, [IntPtr]0) }; Start-Sleep -Milliseconds 150 }
+function Key($k) { [void][FT.W]::PostMessage([GD.W]::FindWindow('LumraWindow', $script:title), 0x100, [IntPtr]$k, [IntPtr]0); Start-Sleep -Milliseconds 120 }
+function Type-Text($t) { foreach ($c in $t.ToCharArray()) { [void][FT.W]::PostMessage([GD.W]::FindWindow('LumraWindow', $script:title), 0x102, [IntPtr][int]$c, [IntPtr]0) }; Start-Sleep -Milliseconds 150 }
 function Chord([byte[]]$keys) {
-    [void][FT.W]::SetForegroundWindow([GD.W]::FindWindow('MacShellWindow', $script:title)); Start-Sleep -Milliseconds 100; Assert-OurKeys
+    [void][FT.W]::SetForegroundWindow([GD.W]::FindWindow('LumraWindow', $script:title)); Start-Sleep -Milliseconds 100; Assert-OurKeys
     foreach ($k in $keys) { [FT.W]::keybd_event($k, 0, 0, [UIntPtr]::Zero) }
     [array]::Reverse($keys); foreach ($k in $keys) { [FT.W]::keybd_event($k, 0, 2, [UIntPtr]::Zero) }
     Start-Sleep -Milliseconds 200
@@ -49,18 +49,18 @@ function Chord([byte[]]$keys) {
 function Picture($name) {
     if (-not $Shots) { return }
     New-Item -ItemType Directory -Force $Shots | Out-Null
-    $r = New-Object FT.W+R; [void][FT.W]::GetWindowRect([GD.W]::FindWindow('MacShellWindow', $script:title), [ref]$r); $x = $r.L - 40; $y = $r.T - 40; $w = $r.R2 - $r.L + 80; $h = $r.B - $r.T + 80
-    Assert-Covered $x $y $w $h $cover; & "$PSScriptRoot\shot.ps1" -X $x -Y $y -W $w -H $h -Out "$Shots\finder-$Theme-$name.png"
+    $r = New-Object FT.W+R; [void][FT.W]::GetWindowRect([GD.W]::FindWindow('LumraWindow', $script:title), [ref]$r); $x = $r.L - 40; $y = $r.T - 40; $w = $r.R2 - $r.L + 80; $h = $r.B - $r.T + 80
+    Assert-Covered $x $y $w $h $cover; & "$PSScriptRoot\shot.ps1" -X $x -Y $y -W $w -H $h -Out "$Shots\files-$Theme-$name.png"
 }
 $front = [GD.W]::GetForegroundWindow(); $cover = $null; $title = 'files'; $view = 'icons'
 try {
     if ($Shots) { $cover = Start-Cover "$root\assets\folds-$Theme.png" 55 }
     Start-Process $exe; Start-Sleep 3
-    $t = [Diagnostics.Stopwatch]::StartNew(); & $exe finder $files
+    $t = [Diagnostics.Stopwatch]::StartNew(); & $exe files $files
     for ($i = 0; $i -lt 60 -and -not ([GD.W]::IsWindowVisible((Win))); $i++) { Start-Sleep -Milliseconds 25 }; $ms = $t.ElapsedMilliseconds
     Check 'it opens the folder' (Until { @(Names).Count -eq 5 }) "after $ms ms"
     Check 'folders first, and 2 before 10' (((Names) -join ',') -eq 'Sub,a2.txt,a10.txt,b.txt,picture.png') ((Names) -join ', ')
-    Check 'the dock shows it as an app' (Until { [bool]((Told 'dock-list' 'dock.txt') -match '^Finder \| .*windows=1') })
+    Check 'the dock shows it as an app' (Until { [bool]((Told 'dock-list' 'dock.txt') -match '^Files \| .*windows=1') })
     Start-Sleep -Milliseconds 700; Picture 'icons'
     # around
     Double (File 'Sub'); $title = 'Sub'; Check 'a double-click opens a folder' (Until { ((Names) -join ',') -eq 'Deep,inner.txt' }) ((Names) -join ', ')
@@ -83,23 +83,23 @@ try {
     # search
     Click (Spot '^Find'); Type-Text 'find'; Check 'the search finds what lies deeper' (Until { ((Names) -join ',') -eq 'find me.txt' }) ((Names) -join ', '); Picture 'search'; Key 0x1B; [void](Until { @(Names).Count -gt 4 })
     # Quick Look
-    Click (File 'picture.png'); Key 0x20; Check 'the space bar shows the picture' (Until { [GD.W]::IsWindowVisible((Win 'mac-shell look')) }); Start-Sleep -Milliseconds 300; if ($Shots) { Picture 'look' }
-    Key 0x20; Check 'and closes it' (Until { -not [GD.W]::IsWindowVisible((Win 'mac-shell look')) })
+    Click (File 'picture.png'); Key 0x20; Check 'the space bar shows the picture' (Until { [GD.W]::IsWindowVisible((Win 'Lumra look')) }); Start-Sleep -Milliseconds 300; if ($Shots) { Picture 'look' }
+    Key 0x20; Check 'and closes it' (Until { -not [GD.W]::IsWindowVisible((Win 'Lumra look')) })
     # another size
     $r = New-Object FT.W+R; [void][FT.W]::GetWindowRect((Win), [ref]$r); [void][FT.W]::SetWindowPos((Win), [IntPtr]::Zero, $r.L, $r.T, $r.R2 - $r.L + 150, $r.B - $r.T + 40, 0x14); Start-Sleep -Milliseconds 300
     $f = (@(@(List) -match '^Find \|')[0] -split '\| ')[1].Split(' '); $q = New-Object FT.W+R; [void][FT.W]::GetWindowRect((Win), [ref]$q); Check 'a larger window is filled' ($q.R2 -eq $r.R2 + 150 -and [math]::Abs([int]$f[2] - ($q.R2 - 17)) -lt 6) "$($f[2]) of $($q.R2)"
     # outside of the test folder nothing is done
-    & $exe finder $outside; $title = 'outside'; $view = 'list'; [void](Until { [GD.W]::IsWindowVisible((Win 'outside')) }); [void](Until { (Names) -contains 'stay.txt' })
-    Check 'a second window, one app' ([bool]((Told 'dock-list' 'dock.txt') -match '^Finder \| .*windows=2'))
-    Click (File 'stay.txt'); Key 0x2E; Start-Sleep -Milliseconds 600; Check 'a copy under test only writes down what it would do elsewhere' ((Test-Path "$outside\stay.txt") -and (Get-Content "$dir\finder.txt" -Raw) -match 'Bin\(.*stay')
+    & $exe files $outside; $title = 'outside'; $view = 'list'; [void](Until { [GD.W]::IsWindowVisible((Win 'outside')) }); [void](Until { (Names) -contains 'stay.txt' })
+    Check 'a second window, one app' ([bool]((Told 'dock-list' 'dock.txt') -match '^Files \| .*windows=2'))
+    Click (File 'stay.txt'); Key 0x2E; Start-Sleep -Milliseconds 600; Check 'a copy under test only writes down what it would do elsewhere' ((Test-Path "$outside\stay.txt") -and (Get-Content "$dir\files.txt" -Raw) -match 'Bin\(.*stay')
     Click (Spot '^Close'); $title = 'files'; [void](Until { (Win 'outside') -eq [IntPtr]::Zero })
-    $m = Get-CimInstance Win32_Process -Filter "Name='mac-shell.exe'" | Where-Object CommandLine -match ' finder ' | ForEach-Object { Get-Process -Id $_.ProcessId }; "      memory of the window: private {0:n1} MB, working set {1:n1} MB" -f (($m.PrivateMemorySize64 | Measure-Object -Sum).Sum / 1MB), (($m.WorkingSet64 | Measure-Object -Sum).Sum / 1MB)
+    $m = Get-CimInstance Win32_Process -Filter "Name='lumra.exe'" | Where-Object CommandLine -match ' files ' | ForEach-Object { Get-Process -Id $_.ProcessId }; "      memory of the window: private {0:n1} MB, working set {1:n1} MB" -f (($m.PrivateMemorySize64 | Measure-Object -Sum).Sum / 1MB), (($m.WorkingSet64 | Measure-Object -Sum).Sum / 1MB)
     Click (Spot '^Close'); Check 'the red button closes it' (Until { (Win) -eq [IntPtr]::Zero })
 } catch { Check "stopped: $_ at line $($_.InvocationInfo.ScriptLineNumber)" $false } finally {
     foreach ($k in 0x11, 0x10) { [FT.W]::keybd_event($k, 0, 2, [UIntPtr]::Zero) }
-    if (Get-Process mac-shell -ErrorAction SilentlyContinue) { & $exe quit; Start-Sleep 2 }
+    if (Get-Process lumra -ErrorAction SilentlyContinue) { & $exe quit; Start-Sleep 2 }
     if ($cover) { Stop-Process $cover -ErrorAction SilentlyContinue }
-    if ($dir -like '*\mac-shell-finder-*') { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($dir -like '*\lumra-files-*') { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
     [void][FT.W]::SetForegroundWindow($front)
 }
 if ($bad) { exit 1 }

@@ -486,8 +486,8 @@ fn parted(n: usize, p: usize, q: usize, i: usize, to: Land, now: f32, z: &Size, 
 
 impl Dock {
     pub fn new(c: &crate::glass::Compose) -> Result<Rc<Self>> {
-        let hwnd = create(w!("mac-shell dock"), false)?;
-        let ghost = create(w!("mac-shell lifted icon"), false)?;
+        let hwnd = create(w!("lumra dock"), false)?;
+        let ghost = create(w!("lumra lifted icon"), false)?;
         unsafe { SetWindowLongPtrW(ghost, GWL_EXSTYLE, GetWindowLongPtrW(ghost, GWL_EXSTYLE) | WS_EX_TRANSPARENT.0 as isize) }; // the mouse goes through it
         let d = Rc::new(Self {
             hwnd,
@@ -1865,7 +1865,7 @@ mod tests {
         }
     }
 
-    /// With MAC_SHELL_DOCK set, a picture is written there (PPM): three docks on one small screen, light and dark, above at
+    /// With LUMRA_DOCK set, a picture is written there (PPM): three docks on one small screen, light and dark, above at
     /// rest and below with the mouse on an icon, a starting app and a name.
     #[test]
     fn every_side_can_be_drawn() {
@@ -1941,7 +1941,7 @@ mod tests {
             let dock = |s: &Surface, x: i32, y: i32| s.pixels()[(y * s.w + x) as usize] >> 24 != 0;
             assert!((0..l.h).all(|y| (0..20).all(|x| dock(l, x, y) == dock(r, r.w - 1 - x, y))));
         }
-        if let Some(p) = std::env::var_os("MAC_SHELL_DOCK") {
+        if let Some(p) = std::env::var_os("LUMRA_DOCK") {
             let mut out = format!("P6 {} {} 255\n", sw * 2, sh * 2).into_bytes();
             out.extend(all.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
             fs::write(p, out).unwrap();

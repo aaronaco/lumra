@@ -74,7 +74,7 @@ const SHELVES: [&str; 5] = ["\\steamapps\\common\\", "\\riot games\\", "\\xboxga
 const OTHERS: [&str; 34] = [
     "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "arc.exe", "vlc.exe", "mpv.exe", "mpc-hc64.exe", "mpc-be64.exe", "potplayermini64.exe", "wmplayer.exe", "microsoft.media.player.exe", "video.ui.exe",
     "photos.exe", "powerpnt.exe", "winword.exe", "excel.exe", "acrobat.exe", "acrord32.exe", "sumatrapdf.exe", "zoom.exe", "ms-teams.exe", "discord.exe", "spotify.exe", "obs64.exe", "code.exe", "windowsterminal.exe", "virtualboxvm.exe", "vmware.exe",
-    "mstsc.exe", "applicationframehost.exe", "mac-shell.exe",
+    "mstsc.exe", "applicationframehost.exe", "lumra.exe",
 ];
 
 /// Files that come with games: the engines Unity and Godot, the shops, players for videos in games, and guards against cheating.
@@ -437,7 +437,7 @@ mod tests {
 
     #[test]
     fn some_programs_are_never_slowed() {
-        for f in ["explorer.exe", "dwm.exe", "mac-shell.exe", "audiodg.exe", "vgc.exe", "riotclientservices.exe", "leagueclientux.exe", "league of legends.exe", "easyanticheat_eos.exe"] {
+        for f in ["explorer.exe", "dwm.exe", "lumra.exe", "audiodg.exe", "vgc.exe", "riotclientservices.exe", "leagueclientux.exe", "league of legends.exe", "easyanticheat_eos.exe"] {
             assert!(hands_off(f), "{f}");
         }
         for f in ["msedge.exe", "discord.exe", "code.exe"] {

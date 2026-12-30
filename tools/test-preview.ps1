@@ -4,8 +4,8 @@
 param([string]$Shots = '', [string]$Theme = 'light')
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\guard.ps1"
-$root = Split-Path $PSScriptRoot; $exe = "$root\target\release\mac-shell.exe"
-if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
+$root = Split-Path $PSScriptRoot; $exe = "$root\target\release\lumra.exe"
+if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
 Add-Type -AssemblyName System.Drawing
 Add-Type -Namespace PV -Name W -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
@@ -16,10 +16,10 @@ Add-Type -Namespace PV -Name W -MemberDefinition @"
 public struct R { public int L, T, R2, B; }
 "@
 Real-Pixels
-$dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-preview-$(Get-Date -Format yyyyMMddHHmmss)"
+$dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-preview-$(Get-Date -Format yyyyMMddHHmmss)"
 $files = New-Item -ItemType Directory "$dir\files"
 (Get-Content "$root\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false').Replace('theme = "auto"', "theme = `"$Theme`"") | Set-Content "$dir\config.toml" -NoNewline
-$env:MAC_SHELL_CONFIG = $dir
+$env:LUMRA_CONFIG = $dir
 $bad = 0
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
 
@@ -49,7 +49,7 @@ Pages 'b.pdf' 5
 function Sums { (Get-ChildItem $files | Sort-Object Name | ForEach-Object { "$($_.Name) $((Get-FileHash $_.FullName).Hash) $($_.LastWriteTimeUtc.Ticks)" }) -join "`n" }
 $sums = Sums
 
-function Win($name) { [GD.W]::FindWindow('MacShellWindow', $name) }
+function Win($name) { [GD.W]::FindWindow('LumraWindow', $name) }
 function Until($what, $ms = 4000) { $t = [Diagnostics.Stopwatch]::StartNew(); while ($t.ElapsedMilliseconds -lt $ms) { if (& $what) { return $true }; Start-Sleep -Milliseconds 25 }; $false }
 function Told($cmd, $file) { Remove-Item "$dir\$file" -ErrorAction SilentlyContinue; & $exe $cmd; [void](Until { Test-Path "$dir\$file" } 1000); Start-Sleep -Milliseconds 25; @(Get-Content "$dir\$file" -Encoding utf8 -ErrorAction SilentlyContinue) }
 function List { Told 'preview-list' 'preview.txt' } # of the window in front
@@ -105,7 +105,7 @@ try {
     Check 'the dock still shows one app, with two windows' (@((Told 'dock-list' 'dock.txt') -match '^Preview \| .*windows=2$').Count -eq 1)
     Shoot $b 'pdf'
     & $exe preview "$files\b.pdf"; Start-Sleep -Milliseconds 700
-    Check 'the same file brings no other window' (@(Get-CimInstance Win32_Process -Filter "Name='mac-shell.exe'" | Where-Object CommandLine -match 'mac-shell\.exe"? preview ').Count -eq 2)
+    Check 'the same file brings no other window' (@(Get-CimInstance Win32_Process -Filter "Name='lumra.exe'" | Where-Object CommandLine -match 'lumra\.exe"? preview ').Count -eq 2)
     Click $b (Middle 'Page(2)'); Check 'a click at the side goes to that page' ((Fact 'page') -eq '3')
     $y = (Place 'sheet=3')[1]; Wheel $b -120 (Middle 'sheet=3'); Start-Sleep -Milliseconds 300; Check 'the wheel scrolls' ((Place 'sheet=3')[1] -lt $y) "$((Place 'sheet=3')[1] - $y) pixels"
     Key $b 0x23; Check 'End goes to the last page' ((Fact 'page') -eq '5' -and (Says 'sharp=true')); Key $b 0x24; Check 'and Home to the first' ((Fact 'page') -eq '1')
@@ -115,9 +115,9 @@ try {
     foreach ($f in 'broken.png', 'broken.pdf') { Check "$f gives a message" ((Open $f) -and (Says 'trouble=Some\(Broken\)')); Shoot (Win $f) $f.Replace('.', '-'); Key (Win $f) 0x1B; Check 'and Esc closes it' (Until { (Win $f) -eq [IntPtr]::Zero }) }
     Ctrl 'b.pdf' 0x57; Check 'Ctrl+W closes a window' (Until { (Win 'b.pdf') -eq [IntPtr]::Zero })
     Check 'the files are as they were' ((Sums) -eq $sums)
-    & $exe quit; Check 'the other one closes with the desktop' (Until { -not (Get-Process mac-shell -ErrorAction SilentlyContinue) } 5000)
+    & $exe quit; Check 'the other one closes with the desktop' (Until { -not (Get-Process lumra -ErrorAction SilentlyContinue) } 5000)
 } catch { Check "stopped: $_ at line $($_.InvocationInfo.ScriptLineNumber)" $false } finally {
-    if (Get-Process mac-shell -ErrorAction SilentlyContinue) { & $exe quit; Start-Sleep 2 }
+    if (Get-Process lumra -ErrorAction SilentlyContinue) { & $exe quit; Start-Sleep 2 }
     if ($cover) { Stop-Process $cover -ErrorAction SilentlyContinue }
     [void][PV.W]::SetForegroundWindow($front)
     Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue

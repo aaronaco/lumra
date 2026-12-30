@@ -19,7 +19,7 @@ use windows::{
 
 const NAME: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xda520e51_f4e9_4739_ac82_02e0a95c9030), pid: 100 }; // PKEY_Identity_QualifiedUserName
 const SHOWN: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x7d683fc9_d155_45a8_bb1f_89d19bcb792f), pid: 100 }; // PKEY_Identity_DisplayName
-const FIELDS: [(CREDENTIAL_PROVIDER_FIELD_TYPE, &str); 2] = [(CPFT_TILE_IMAGE, "Picture"), (CPFT_LARGE_TEXT, "Mac sign-in")];
+const FIELDS: [(CREDENTIAL_PROVIDER_FIELD_TYPE, &str); 2] = [(CPFT_TILE_IMAGE, "Picture"), (CPFT_LARGE_TEXT, "Lumra Sign-in")];
 
 /// A string that Windows frees.
 fn give(s: &str) -> Result<PWSTR> {
@@ -417,7 +417,7 @@ impl ICredentialProviderCredential_Impl for Card_Impl {
         Ok(())
     }
     fn GetStringValue(&self, _: u32) -> Result<PWSTR> {
-        give("Mac sign-in")
+        give("Lumra Sign-in")
     }
     fn GetBitmapValue(&self, _: u32) -> Result<HBITMAP> {
         // One plain colour is enough for the small sign under "Sign-in options".

@@ -1,4 +1,4 @@
-//! Every open window at once, as Mission Control on a Mac. Windows+Tab moves them all to places where none hides another,
+//! Every open window at once. Windows+Tab moves them all to places where none hides another,
 //! still live, and a click on one brings it to the front. The row at the top has Windows' virtual desktops.
 //!
 //! Windows' compositor draws the windows: it shows a thumbnail of each in a window of ours, first at the window's own place
@@ -265,7 +265,7 @@ pub fn describe() -> String {
 
 impl Overview {
     fn new() -> Result<Rc<Self>> {
-        let (hwnd, stage) = (create(w!("mac-shell overview"), true)?, create_bare(w!("mac-shell windows"))?);
+        let (hwnd, stage) = (create(w!("lumra overview"), true)?, create_bare(w!("lumra windows"))?);
         for h in [hwnd, stage] {
             // Tells Windows that this is no full-screen app, for which everything of ours would have to make way.
             unsafe { SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(1 as *mut _)))? };

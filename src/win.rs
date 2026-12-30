@@ -35,7 +35,7 @@ pub fn create(title: PCWSTR, activate: bool) -> Result<HWND> {
 /// clicked and comes to the front.
 pub fn create_on(title: PCWSTR, activate: bool, owner: Option<HWND>) -> Result<HWND> {
     unsafe {
-        let class = w!("MacShellWindow");
+        let class = w!("LumraWindow");
         let hi = register(class, Some(proc))?;
         let mut ex = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
         if !activate {
@@ -48,7 +48,7 @@ pub fn create_on(title: PCWSTR, activate: bool, owner: Option<HWND>) -> Result<H
 /// A window like any other app's: Alt+Tab and the dock show it, and it can lie behind others. `owner` stays right below it.
 pub fn create_app(title: PCWSTR, owner: HWND, x: i32, y: i32) -> Result<HWND> {
     unsafe {
-        let class = w!("MacShellWindow");
+        let class = w!("LumraWindow");
         let hi = register(class, Some(proc))?;
         CreateWindowExW(WS_EX_LAYERED | WS_EX_APPWINDOW, class, title, WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX, x, y, 0, 0, Some(owner), None, Some(hi), None)
     }
@@ -57,7 +57,7 @@ pub fn create_app(title: PCWSTR, owner: HWND, x: i32, y: i32) -> Result<HWND> {
 /// A window without a picture of its own, for things that Windows draws in it. The mouse goes through it.
 pub fn create_bare(title: PCWSTR) -> Result<HWND> {
     unsafe {
-        let class = w!("MacShellWindow");
+        let class = w!("LumraWindow");
         let hi = register(class, Some(proc))?;
         let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
         let h = CreateWindowExW(ex, class, title, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi), None)?;

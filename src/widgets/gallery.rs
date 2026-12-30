@@ -159,7 +159,7 @@ pub struct Gallery {
 impl Gallery {
     pub fn new() -> Result<Rc<Self>> {
         let g = Rc::new(Self {
-            hwnd: create(w!("mac-shell widgets"), true)?,
+            hwnd: create(w!("lumra widgets"), true)?,
             glass: Glass::new(&app().compose)?,
             surf: Default::default(),
             shelf: Default::default(),

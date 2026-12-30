@@ -3,8 +3,8 @@
 # With -Shots it saves pictures, in front of a wallpaper of its own.
 param([string]$Shots = '', [switch]$Desktop)
 $ErrorActionPreference = 'Stop'
-$exe = "$(Split-Path $PSScriptRoot)\target\release\mac-shell.exe"
-if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
+$exe = "$(Split-Path $PSScriptRoot)\target\release\lumra.exe"
+if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
 . "$PSScriptRoot\guard.ps1"
 Add-Type -Namespace WG -Name W -MemberDefinition @"
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr after, string c, string t);
@@ -20,10 +20,10 @@ Add-Type -Namespace WG -Name W -MemberDefinition @"
 public struct R { public int L, T, Rr, B; }
 "@
 [void][WG.W]::SetProcessDpiAwarenessContext([IntPtr]::new(-4))
-$script:bad = 0; $clock = [Diagnostics.Stopwatch]::StartNew(); $cfg0 = $env:MAC_SHELL_CONFIG
+$script:bad = 0; $clock = [Diagnostics.Stopwatch]::StartNew(); $cfg0 = $env:LUMRA_CONFIG
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
 function Wait($what, $most = 2500) { $t = [Diagnostics.Stopwatch]::StartNew(); while (-not (& $what) -and $t.ElapsedMilliseconds -lt $most) { Start-Sleep -Milliseconds 30 }; $t.ElapsedMilliseconds }
-function Wins($n) { $h = [IntPtr]::Zero; while (($h = [WG.W]::FindWindowEx([IntPtr]::Zero, $h, 'MacShellWindow', "mac-shell $n")) -ne [IntPtr]::Zero) { $h } }
+function Wins($n) { $h = [IntPtr]::Zero; while (($h = [WG.W]::FindWindowEx([IntPtr]::Zero, $h, 'LumraWindow', "Lumra $n")) -ne [IntPtr]::Zero) { $h } }
 function Rect($h) { $r = New-Object WG.W+R; [void][WG.W]::GetWindowRect($h, [ref]$r); $r }
 function List { Remove-Item "$dir\widgets.txt" -ErrorAction SilentlyContinue; & $exe widgets-list; [void](Wait { (Test-Path "$dir\widgets.txt") -and (Get-Item "$dir\widgets.txt").Length }); Start-Sleep -Milliseconds 30; @(Get-Content "$dir\widgets.txt") }
 function Fact($n, $l = (List)) { if (@($l)[0] -match "\b$n=(\S+)") { $Matches[1] } }
@@ -51,13 +51,13 @@ function Mem { $p.Refresh(); $p.PrivateMemorySize64 / 1MB }
 # Whether our cards lie behind this window, seen by Windows itself.
 function Behind($h) { $mine = @(Wins 'widget' | Where-Object { [WG.W]::IsWindowVisible($_) }); $n = 0; while (($h = [WG.W]::GetWindow($h, 2)) -ne [IntPtr]::Zero) { if ($mine -contains $h) { $n++ } }; $n -eq $mine.Count }
 
-$dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-widgets-$(Get-Date -Format yyyyMMddHHmmss)"
-New-Item -ItemType Directory $dir | Out-Null; $env:MAC_SHELL_CONFIG = $dir
+$dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-widgets-$(Get-Date -Format yyyyMMddHHmmss)"
+New-Item -ItemType Directory $dir | Out-Null; $env:LUMRA_CONFIG = $dir
 (Get-Content "$PSScriptRoot\..\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false') | Set-Content "$dir\config.toml"
 $front = [WG.W]::GetForegroundWindow(); $map = $null; $cover = $null; $shell = $null
 try {
     $map = Start-Process "$env:WINDIR\System32\charmap.exe" -PassThru; [void](Wait { $map.Refresh(); $map.MainWindowHandle -ne 0 } 30000); $other = $map.MainWindowHandle; if ($other -eq 0) { throw 'Character Map did not open' }
-    Start-Process $exe; [void](Wait { @(Wins 'main').Count -and @(Get-Process mac-shell).Count -ge 2 } 30000); Start-Sleep 3; $p = Get-Process mac-shell | Sort-Object StartTime | Select-Object -Last 1
+    Start-Process $exe; [void](Wait { @(Wins 'main').Count -and @(Get-Process lumra).Count -ge 2 } 30000); Start-Sleep 3; $p = Get-Process lumra | Sort-Object StartTime | Select-Object -Last 1
     [void](Wait { (Fact 'cards') -eq '0' } 10000)
     Check 'without widgets there is nothing' ((Fact 'cards') -eq '0' -and -not @(Wins 'widget').Count -and -not @(Wins 'widgets').Count) "$(@(List)[0]), $(@(Wins 'widget').Count) and $(@(Wins 'widgets').Count) windows"
     $m0 = Mem
@@ -115,11 +115,11 @@ try {
     try { if ($shell) { $shell.ToggleDesktop() } } catch { "could not take back the shown desktop: $_" }
     try { if ($cover) { Stop-Process $cover -ErrorAction SilentlyContinue } } catch { }
     try { if ($map -and -not $map.HasExited) { $map.Kill() } } catch { "could not close Character Map: $_" }
-    try { & $exe quit; [void](Wait { -not (Get-Process mac-shell -ErrorAction SilentlyContinue) } 4000) } catch { "could not quit: $_" }
-    try { Get-Process mac-shell -ErrorAction SilentlyContinue | Sort-Object StartTime | Stop-Process -Force; & $exe restore } catch { "could not stop it: $_" }
+    try { & $exe quit; [void](Wait { -not (Get-Process lumra -ErrorAction SilentlyContinue) } 4000) } catch { "could not quit: $_" }
+    try { Get-Process lumra -ErrorAction SilentlyContinue | Sort-Object StartTime | Stop-Process -Force; & $exe restore } catch { "could not stop it: $_" }
     try { [void][WG.W]::SetForegroundWindow($front) } catch { }
-    try { $env:MAC_SHELL_CONFIG = $cfg0; Remove-Item $dir -Recurse -Force } catch { "could not delete $dir" }
+    try { $env:LUMRA_CONFIG = $cfg0; Remove-Item $dir -Recurse -Force } catch { "could not delete $dir" }
 }
-[void](Wait { -not (Get-Process mac-shell -ErrorAction SilentlyContinue) } 5000)
-Check 'no process left behind' (-not (Get-Process mac-shell -ErrorAction SilentlyContinue)) ("after {0:n0} seconds" -f $clock.Elapsed.TotalSeconds)
+[void](Wait { -not (Get-Process lumra -ErrorAction SilentlyContinue) } 5000)
+Check 'no process left behind' (-not (Get-Process lumra -ErrorAction SilentlyContinue)) ("after {0:n0} seconds" -f $clock.Elapsed.TotalSeconds)
 if ($script:bad) { "$script:bad check(s) failed"; exit 1 } else { 'all checks passed' }

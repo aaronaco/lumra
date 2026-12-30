@@ -1,27 +1,27 @@
-# Tries the Dynamic Island with a silent player of our own, two volume steps (put back at once) and a charger that is only
+# Tries the Island with a silent player of our own, two volume steps (put back at once) and a charger that is only
 # pretended. Then the same for timers, or only those with -Only timer. Clicks are messages to our own window. With -Shots a picture of every state is saved there.
 param([string]$Shots = '', [ValidateSet('all', 'music', 'timer')][string]$Only = 'all')
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\guard.ps1"; . "$PSScriptRoot\sound.ps1"
 Add-Type -AssemblyName System.Windows.Forms
-$root = Split-Path $PSScriptRoot; $exe = "$root\target\release\mac-shell.exe"
-if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
+$root = Split-Path $PSScriptRoot; $exe = "$root\target\release\lumra.exe"
+if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
 Add-Type -Namespace IL -Name W -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("kernel32.dll")] public static extern bool QueryProcessCycleTime(IntPtr h, out ulong c); [StructLayout(LayoutKind.Sequential)] public struct I { public int Size; public uint At; } [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref I i); public static uint Input() { var i = new I(); i.Size = 8; GetLastInputInfo(ref i); return i.At; } public struct R { public int L, T, R2, B; }'
 Real-Pixels
-$dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-island-$(Get-Date -Format yyyyMMddHHmmss)"
+$dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-island-$(Get-Date -Format yyyyMMddHHmmss)"
 New-Item -ItemType Directory $dir | Out-Null
 $default = (Get-Content "$root\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false').Replace('player = ""', 'player = "powershell"')
 $default | Set-Content "$dir\config.toml" -NoNewline
-$env:MAC_SHELL_CONFIG = $dir; $bad = 0
+$env:LUMRA_CONFIG = $dir; $bad = 0
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
-function Win { [GD.W]::FindWindow('MacShellWindow', 'mac-shell island') }
+function Win { [GD.W]::FindWindow('LumraWindow', 'Lumra island') }
 function Look { Remove-Item "$dir\island.txt" -ErrorAction SilentlyContinue; & $exe island-list; for ($i = 0; $i -lt 60 -and -not (Test-Path "$dir\island.txt"); $i++) { Start-Sleep -Milliseconds 10 }; Start-Sleep -Milliseconds 15; $h = @{}; foreach ($l in Get-Content "$dir\island.txt" -Encoding utf8) { $k, $v = $l -split '=', 2; $h[$k] = $v }; $h.b = @(([string]$h.body).Split(' ') | ForEach-Object { [int]$_ }); $h }
 function Until($what, $ms = 4000) { $w = [Diagnostics.Stopwatch]::StartNew(); do { $s = Look; if (& $what $s) { return $s }; Start-Sleep -Milliseconds 40 } while ($w.ElapsedMilliseconds -lt $ms); $s }
 function Send($m, $x, $y, $w = 0) { $r = New-Object IL.W+R; [void][IL.W]::GetWindowRect((Win), [ref]$r); [void][IL.W]::PostMessage((Win), $m, [IntPtr]$w, [IntPtr]((($y - $r.T) -shl 16) -bor (($x - $r.L) -band 0xffff))) }
 function Click($x, $y) { foreach ($m in 0x201, 0x202) { Send $m $x $y } }
 function Snap($name) { if ($Shots) { Assert-Covered 660 0 600 260 $cover; New-Item -ItemType Directory -Force $Shots | Out-Null; & "$PSScriptRoot\shot.ps1" -X 660 -Y 0 -W 600 -H 260 -Out "$Shots\$name.png" } }
 $mhz = [Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\CentralProcessor\0', '~MHz', 2500)
-function Mine { [uint32[]]@(Get-Process -Name mac-shell -ErrorAction SilentlyContinue | ForEach-Object Id) }
+function Mine { [uint32[]]@(Get-Process -Name Lumra -ErrorAction SilentlyContinue | ForEach-Object Id) }
 # only the process with the island: another one may just be reading icons
 function Used { $id = [uint32]0; [void][IL.W]::GetWindowThreadProcessId((Win), [ref]$id); $c = [uint64]0; [void][IL.W]::QueryProcessCycleTime((Get-Process -Id $id).Handle, [ref]$c); $c / ($mhz * 1000) }
 # milliseconds of processor time per second, and whether somebody used the PC meanwhile: then the dock and the bar work too
@@ -43,7 +43,7 @@ try {
     $s = Until { param($s) $s.show -eq 'Track' -and $s.cover -eq 'true' } 12000; Start-Sleep -Milliseconds 500; Snap '4-song'
     Check 'a new song shows its name and its cover' ($s.show -eq 'Track' -and $s.title -eq 'Glass Houses' -and $s.artist -eq 'The Quiet Ones' -and $s.cover -eq 'true') "$($s.title), $($s.artist)"
     $s = Until { param($s) $s.show -eq 'Music' -and $s.moving -eq 'false' } 5000; Snap '5-music'; Check 'then only the cover and the bars stay' ($s.show -eq 'Music')
-    Start-Sleep 1; $c = Cost; $m = Get-Process -Name mac-shell | Sort-Object PrivateMemorySize64 | Select-Object -Last 1
+    Start-Sleep 1; $c = Cost; $m = Get-Process -Name Lumra | Sort-Object PrivateMemorySize64 | Select-Object -Last 1
     "      processor time: {0} with the bars moving. Private memory {1:n1} MB" -f $c, ($m.PrivateMemorySize64 / 1MB)
     Click 960 14; $s = Until { param($s) $s.show -eq 'Player' -and $s.moving -eq 'false' } 2000; Snap '6-player'
     Check 'a click opens the player' ($s.show -eq 'Player' -and $s.b[2] - $s.b[0] -gt 440 -and [double]$s.length -gt 180 -and [double]$s.at -gt 3) "$($s.at) of $($s.length) seconds"
@@ -66,7 +66,7 @@ try {
     Check 'it counts down, and stands still when paused' ($t0 -ne $a -and $s.paused -eq 'true' -and $t.left -eq $s.left) "$t0, $a, then stands at $($t.left)"
     Push $s 'Hold'; $s = Until { param($s) $s.paused -eq 'false' }; Click 960 ($s.b[1] + 6); $s = Rests 'Timing'; Snap 't4-small'; Check 'closed, the pill keeps the time' ($s.show -eq 'Timing' -and $s.b[3] - $s.b[1] -lt 30) "$($s.left), $($s.body)"
     Start-Sleep -Milliseconds 300; "      processor time: $(Cost) with a timer in the pill"
-    $t = (Look).left; & $exe quit; Start-Sleep -Milliseconds 1500; Start-Process $exe; Start-Sleep 2; $s = Until { param($s) $s.show -eq 'Timing' }; Check 'the timer goes on after a restart of mac-shell' ($s.timer -eq '300' -and $s.left -lt $t) "$t, then $($s.left)"
+    $t = (Look).left; & $exe quit; Start-Sleep -Milliseconds 1500; Start-Process $exe; Start-Sleep 2; $s = Until { param($s) $s.show -eq 'Timing' }; Check 'the timer goes on after a restart of Lumra' ($s.timer -eq '300' -and $s.left -lt $t) "$t, then $($s.left)"
     Click 960 14; $s = Rests 'Clock'; Push $s 'Cancel'; $s = Rests 'Idle'; Check 'cancel ends it' ($s.show -eq 'Idle' -and -not $s.timer -and -not (Test-Path "$dir\timer.txt"))
     # the end: mutes our own sound as soon as it begins
     $ids = Mine; & $exe timer 2; $w = [Diagnostics.Stopwatch]::StartNew(); $sound = -1; while ($w.ElapsedMilliseconds -lt 5000 -and $sound -ne 1) { $sound = [SO.Session]::Of($ids, 1); if ($w.ElapsedMilliseconds -lt 1700) { Start-Sleep -Milliseconds 20 } }; $heard = $w.ElapsedMilliseconds
@@ -74,10 +74,10 @@ try {
     Check 'the end is shown on time, and Windows plays the alarm' ($s.show -eq 'Ring' -and $heard -gt 1700 -and $heard -lt 2900 -and $s.loud -eq 'true' -and [SO.Session]::Of($ids, 1) -eq 1) "sound after $heard ms"
     Push $s 'Again'; $s = Until { param($s) $s.show -eq 'Timing' -and $s.timer -eq '2' }; $x = $s.loud; $s = Until { param($s) $s.show -eq 'Ring' } 5000; Check 'once more' ($x -eq 'false' -and $s.show -eq 'Ring'); Push $s 'Silence'; $s = Rests 'Idle'; Start-Sleep -Milliseconds 400; $sound = [SO.Session]::Of($ids, 0); Check 'and quiet' ($s.show -eq 'Idle' -and $s.loud -eq 'false' -and $sound -ne 1) "sound: $sound"
     & $exe timer 2; Start-Sleep -Milliseconds 300; & $exe quit; Start-Sleep 3; Start-Process $exe; $ids = @(); $w.Restart(); while ($w.ElapsedMilliseconds -lt 6000 -and [SO.Session]::Of($ids, 1) -ne 1) { $ids = Mine }
-    $s = Until { param($s) $s.show -eq 'Ring' } 2000; Check 'one that ended while mac-shell was closed is told about at the start' ($s.show -eq 'Ring' -and $s.loud -eq 'true'); Click 960 ($s.b[1] + 10); $s = Rests 'Idle'; Start-Sleep -Milliseconds 400; [void][SO.Session]::Of($ids, 0)
+    $s = Until { param($s) $s.show -eq 'Ring' } 2000; Check 'one that ended while Lumra was closed is told about at the start' ($s.show -eq 'Ring' -and $s.loud -eq 'true'); Click 960 ($s.b[1] + 10); $s = Rests 'Idle'; Start-Sleep -Milliseconds 400; [void][SO.Session]::Of($ids, 0)
     & $exe timer 7200; $s = Rests 'Timing'; Click 960 14; $s = Rests 'Clock'; Snap 't6-hours'; & $exe timer 0; [void](Rests 'Idle')
     # the menu after a right-click
-    $m = [GD.W]::FindWindow('MacShellWindow', 'mac-shell menu'); Send 0x205 960 14; Start-Sleep -Milliseconds 700; $on = [GD.W]::IsWindowVisible($m); Snap 't7-menu'; & $exe close; Start-Sleep -Milliseconds 500; Check 'a right-click opens a menu' ($on -and -not [GD.W]::IsWindowVisible($m))
+    $m = [GD.W]::FindWindow('LumraWindow', 'Lumra menu'); Send 0x205 960 14; Start-Sleep -Milliseconds 700; $on = [GD.W]::IsWindowVisible($m); Snap 't7-menu'; & $exe close; Start-Sleep -Milliseconds 500; Check 'a right-click opens a menu' ($on -and -not [GD.W]::IsWindowVisible($m))
     # together with music
     Remove-Item "$dir\stop.txt", "$dir\playing.txt" -ErrorAction SilentlyContinue; & $exe timer 1500
     $player = Start-Process powershell.exe -ArgumentList "-NoProfile -WindowStyle Hidden -File `"$PSScriptRoot\player.ps1`" -Dir `"$dir`"" -WindowStyle Hidden -PassThru

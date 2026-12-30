@@ -1,6 +1,6 @@
 //! The lock screen as on a Mac: the wallpaper, the date, a large glass clock, and your picture and name at the bottom.
 //!
-//! It is a screen saver, so Windows starts it (mac-shell /s), and Windows keeps the PC locked while it runs. It only shows a
+//! It is a screen saver, so Windows starts it (lumra /s), and Windows keeps the PC locked while it runs. It only shows a
 //! picture: any key or click ends it, and then Windows asks for the password. lock.rs starts it and has a way out when it fails.
 use crate::{
     cfg::{self, Cfg},
@@ -30,9 +30,9 @@ use windows::{
 };
 
 /// Set once the screen is really there. lock.rs waits for it.
-pub const SHOWN: PCWSTR = w!("Local\\mac-shell lock screen shown");
+pub const SHOWN: PCWSTR = w!("Local\\lumra lock screen shown");
 /// Held for as long as the screen is there.
-pub const ALIVE: PCWSTR = w!("Local\\mac-shell lock screen alive");
+pub const ALIVE: PCWSTR = w!("Local\\lumra lock screen alive");
 const HINT: &str = "Press any key to enter your password";
 
 impl Me {
@@ -121,7 +121,7 @@ impl Curtain {
         // The key or click that started the lock screen must not end it.
         // Closing a window also takes it from the front, which leads here a second time.
         if self.start.elapsed().as_millis() > 400 && !self.over.replace(true) {
-            if std::env::var_os("MAC_SHELL_CONFIG").is_some() {
+            if std::env::var_os("LUMRA_CONFIG").is_some() {
                 // For the tests: what ended it. Never which key, and only in a copy with its own settings folder.
                 let _ = std::fs::write(cfg::dir().join("ended.txt"), if m == WM_ACTIVATE { "another window" } else if matches!(m, WM_KEYDOWN | WM_SYSKEYDOWN) { "a key" } else { "a click" });
             }
@@ -163,7 +163,7 @@ impl Win for Curtain {
     }
 }
 
-/// mac-shell /s, which is how Windows starts a screen saver.
+/// lumra /s, which is how Windows starts a screen saver.
 pub fn run() -> Result<()> {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
@@ -172,7 +172,7 @@ pub fn run() -> Result<()> {
         let cfg = Cfg::parse(&std::fs::read_to_string(cfg::file()).unwrap_or_else(|_| cfg::DEFAULT.into()));
         gfx.use_font(&cfg.s("look.font", "Inter"));
         let me = Me::read();
-        let h = create(w!("mac-shell lock screen"), true)?;
+        let h = create(w!("lumra lock screen"), true)?;
         let view = view(&gfx, h, &me)?.into();
         let c = Rc::new(Curtain { gfx, cfg, me, view, drawn: Default::default(), start: Instant::now(), dark: Default::default(), over: Default::default() });
         c.refresh()?;

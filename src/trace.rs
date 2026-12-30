@@ -1,11 +1,11 @@
-//! Dock frame timing for tools/test-smooth.ps1. Does nothing unless MAC_SHELL_TRACE is set.
+//! Dock frame timing for tools/test-smooth.ps1. Does nothing unless LUMRA_TRACE is set.
 use std::{cell::RefCell, sync::OnceLock, time::Instant};
 
 thread_local!(static LOG: RefCell<Vec<(&'static str, f64, f64, f32)>> = const { RefCell::new(vec![]) });
 
 fn start() -> Option<Instant> {
     static S: OnceLock<Option<Instant>> = OnceLock::new();
-    *S.get_or_init(|| std::env::var_os("MAC_SHELL_TRACE").map(|_| Instant::now()))
+    *S.get_or_init(|| std::env::var_os("LUMRA_TRACE").map(|_| Instant::now()))
 }
 
 /// Notes a piece of work: when it began, how long it took and where the mouse was.

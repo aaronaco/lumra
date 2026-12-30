@@ -1,4 +1,4 @@
-//! Our own full-screen page over Windows' sign-in screen, on a thread of its own. It looks like the lock screen of mac-shell
+//! Our own full-screen page over Windows' sign-in screen, on a thread of its own. It looks like the lock screen of Lumra
 //! (the drawing is the same file), with a field for the PIN or the password where a Mac has it. Other accounts stand beside
 //! the one in the middle. A click on one, or Left and Right, brings it there.
 use crate::{HERE, dates, gfx::*, log, page::*, sys, user::User};
@@ -423,10 +423,10 @@ fn run(owner: HWND, user: User) -> Result<()> {
         *TYPED.lock().unwrap() = Vec::with_capacity(MOST + 1);
         WORDS.lock().unwrap().clear();
         let hi = HINSTANCE(HERE.load(SeqCst) as *mut _);
-        let class = w!("mac-signin");
+        let class = w!("lumra-signin");
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi, lpszClassName: class, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
         // It belongs to Windows' window, so it always lies above it.
-        let win = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, class, w!("mac-signin"), WS_POPUP, 0, 0, 0, 0, (!owner.is_invalid()).then_some(owner), None, Some(hi), None)?;
+        let win = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, class, w!("lumra-signin"), WS_POPUP, 0, 0, 0, 0, (!owner.is_invalid()).then_some(owner), None, Some(hi), None)?;
         WINDOW.store(win.0 as isize, SeqCst);
         post(KNOWN, 0); // it may have come before there was a window
         let _ = FONT.set(crate::home().join(crate::names::FONT));

@@ -4,7 +4,7 @@ param([switch]$Undo)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"
 $Classes = 'HKCU:\Software\Classes'
-$Id = 'mac-shell.preview'
+$Id = 'lumra.preview'
 $Kinds = 'png', 'jpg', 'jpeg', 'jfif', 'gif', 'bmp', 'dib', 'tif', 'tiff', 'ico', 'webp', 'heic', 'heif', 'avif', 'pdf'
 $made = @(Read-Value "$Classes\$Id" 'Made' | Where-Object { $_ }) # the keys that were not there before
 if ($Undo) {
@@ -34,6 +34,6 @@ if ($Undo) {
     Set-ItemProperty "$Classes\$Id\Application" 'ApplicationIcon' "`"$Exe`",0"
 }
 # Explorer reads the list again.
-Add-Type -Namespace MacShell -Name Shell -MemberDefinition '[DllImport("shell32.dll")] public static extern void SHChangeNotify(int e, uint f, IntPtr a, IntPtr b);'
-[MacShell.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
+Add-Type -Namespace Lumra -Name Shell -MemberDefinition '[DllImport("shell32.dll")] public static extern void SHChangeNotify(int e, uint f, IntPtr a, IntPtr b);'
+[Lumra.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
 "Preview is $(if ($Undo) { 'no longer' } else { 'now' }) in the list `"Open with`" for: $($Kinds -join ', ')"

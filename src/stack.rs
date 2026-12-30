@@ -36,7 +36,7 @@ const IMAGE: u32 = WM_APP + 23;
 pub const FOLDERS: usize = 62;
 
 const MOST: usize = 8;
-const MARK: &str = "mac-shell:folder:";
+const MARK: &str = "lumra:folder:";
 
 /// In which order a folder shows its things.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -100,7 +100,7 @@ fn save(v: &[Folder]) {
     let _ = fs::write(file(), format!("# Folders in the dock, one per line, in order. After the | comes how it is sorted: name, added, modified or kind.\n{text}"));
     if crate::app::ready() {
         changed();
-    } else if let Ok(h) = unsafe { FindWindowW(w!("MacShellWindow"), crate::MAIN) } {
+    } else if let Ok(h) = unsafe { FindWindowW(w!("LumraWindow"), crate::MAIN) } {
         let _ = unsafe { PostMessageW(Some(h), crate::COMMAND, WPARAM(FOLDERS), LPARAM(0)) };
     }
 }
@@ -140,24 +140,24 @@ pub fn menu(p: PathBuf) -> Vec<Entry> {
         Entry::line(),
         Entry::new("Remove from Dock", move || change(&a, |_| false)),
         Entry::line(),
-        Entry::new("Open in Finder", move || finder(&b)),
+        Entry::new("Open in Files", move || browse(&b)),
         Entry::new("Open in File Explorer", move || deeds::open(vec![c.clone()])),
     ]);
     v
 }
 
-fn finder(p: &Path) {
-    if deeds::only_told(&format!("Finder {p:?}")) {
+fn browse(p: &Path) {
+    if deeds::only_told(&format!("Files {p:?}")) {
         return;
     }
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
     if let Ok(e) = std::env::current_exe() {
-        let _ = std::process::Command::new(e).arg("finder").arg(p).spawn();
+        let _ = std::process::Command::new(e).arg("files").arg(p).spawn();
     }
 }
 
 /// Lets the user choose a folder. Windows' own window for that keeps much memory for good, so another copy of this program
-/// shows it ("mac-shell folder-ask").
+/// shows it ("lumra folder-ask").
 pub fn ask() {
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
     if let Ok(e) = std::env::current_exe() {
@@ -201,7 +201,7 @@ const ROWS: usize = 4;
 enum Zone {
     Item(usize),
     Back,
-    Finder,
+    Files,
 }
 
 /// How many things stand side by side: a sheet that is a bit wider than high, until it is full.
@@ -258,7 +258,7 @@ impl View {
     fn zones(&self) -> Vec<(Zone, D2D_RECT_F)> {
         let (w, h) = sheet(self.items.len());
         let mut v: Vec<_> = self.seen().enumerate().map(|(k, i)| (Zone::Item(i), cell(self.cols(), k))).collect();
-        v.push((Zone::Finder, rect(w / 2.0 - 70.0, h - FOOT + 5.0, w / 2.0 + 70.0, h - 7.0)));
+        v.push((Zone::Files, rect(w / 2.0 - 70.0, h - FOOT + 5.0, w / 2.0 + 70.0, h - 7.0)));
         if self.deeper() {
             v.push((Zone::Back, rect(10.0, 7.0, 38.0, 35.0)));
         }
@@ -284,7 +284,7 @@ pub struct Stack {
 
 impl Stack {
     pub fn new(c: &crate::glass::Compose) -> Result<Rc<Self>> {
-        let hwnd = create(w!("mac-shell folder"), true)?;
+        let hwnd = create(w!("lumra folder"), true)?;
         let s = Rc::new(Self {
             hwnd,
             glass: Glass::new(c)?,
@@ -461,8 +461,8 @@ impl Stack {
                 self.close();
             }
             (Some(Zone::Back), _) => self.up(),
-            (Some(Zone::Finder), _) => {
-                finder(&dir);
+            (Some(Zone::Files), _) => {
+                browse(&dir);
                 self.close();
             }
             _ => {}
@@ -538,10 +538,10 @@ fn paint(l: &Look, v: &View, pics: &Pics, corner: f32) -> Result<()> {
             rt.FillRoundedRectangle(&round(rect(w - 8.5, y, w - 4.5, y + long), 2.0), &tone(0.25)?);
         }
         let foot = rect(w / 2.0 - 70.0, h - FOOT + 5.0, w / 2.0 + 70.0, h - 7.0);
-        if hot(Zone::Finder) {
+        if hot(Zone::Files) {
             rt.FillRoundedRectangle(&round(foot, 13.0), &tone(0.10)?);
         }
-        text(rt, &g.font(12.5 * s, 500)?, "Open in Finder", big(foot), &if hot(Zone::Finder) { ink } else { soft }, Align::Center);
+        text(rt, &g.font(12.5 * s, 500)?, "Open in Files", big(foot), &if hot(Zone::Files) { ink } else { soft }, Align::Center);
     }
     Ok(())
 }
@@ -622,7 +622,7 @@ mod tests {
             assert_eq!(f(&one.line()), Some(one.clone()));
             assert_eq!(path(&one.id()), Some("D:\\x".into()));
         }
-        assert_eq!((Folder { path: "D:\\".into(), order: Order::Name }.name(), path("mac-shell:apps")), ("D:\\".into(), None));
+        assert_eq!((Folder { path: "D:\\".into(), order: Order::Name }.name(), path("lumra:apps")), ("D:\\".into(), None));
     }
 
     #[test]
@@ -647,7 +647,7 @@ mod tests {
         assert_eq!((follow(0, 3, 7), follow(0, 28, 7), follow(5, 28, 7), follow(5, 0, 7)), (0, 1, 4, 0));
     }
 
-    /// Set MAC_SHELL_SHOTS to a folder to get a picture.
+    /// Set LUMRA_SHOTS to a folder to get a picture.
     #[test]
     fn the_sheet_can_be_drawn() {
         let (g, s) = (Gfx::new().unwrap(), 1.25);
@@ -662,14 +662,14 @@ mod tests {
             let (w, h) = ((w * s).ceil() as i32, (h * s).ceil() as i32);
             for light in [true, false] {
                 let p = g.sprite(w, h, |rt| {
-                    if std::env::var_os("MAC_SHELL_SHOTS").is_some() {
+                    if std::env::var_os("LUMRA_SHOTS").is_some() {
                         unsafe { rt.Clear(Some(&if light { rgba(0.86, 0.88, 0.93, 1.0) } else { rgba(0.16, 0.17, 0.22, 1.0) })) };
                     }
                     paint(&Look { g: &g, rt, s, light, active: true, solid: false, now: 0 }, &v, &pics, 25.0)
                 }).unwrap();
                 let (pw, ph, cover) = p.cover();
                 assert!(cover[(ph / 2 * pw + pw / 2) as usize] > 0, "the mouse meets it everywhere");
-                if let Some(d) = std::env::var_os("MAC_SHELL_SHOTS") {
+                if let Some(d) = std::env::var_os("LUMRA_SHOTS") {
                     let mut b = format!("P7\nWIDTH {pw}\nHEIGHT {ph}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n").into_bytes();
                     b.extend(p.pixels().iter().flat_map(|c| { let c = c.to_le_bytes(); [c[2], c[1], c[0], c[3]] }));
                     fs::write(Path::new(&d).join(format!("folder-{n}-{light}.pam")), b).unwrap();

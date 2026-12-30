@@ -1,7 +1,7 @@
 # Tests the installed, running copy: opens Calculator from search, uses its dock icon, closes it, and moves the volume by one step.
 $ErrorActionPreference = 'Stop'
-$dir = Join-Path $env:USERPROFILE '.config\mac-shell'; $exe = "$dir\mac-shell.exe"
-if (-not (Get-Process mac-shell -ErrorAction SilentlyContinue)) { 'mac-shell is not running'; exit 2 }
+$dir = Join-Path $env:USERPROFILE '.config\lumra'; $exe = "$dir\lumra.exe"
+if (-not (Get-Process lumra -ErrorAction SilentlyContinue)) { 'Lumra is not running'; exit 2 }
 if (Get-Process CalculatorApp -ErrorAction SilentlyContinue) { 'Calculator is already open, close it first'; exit 2 }
 Add-Type -TypeDefinition @"
 using System; using System.Runtime.InteropServices;
@@ -27,7 +27,7 @@ public static class L {
 [void][L]::SetProcessDpiAwarenessContext([IntPtr]::new(-4))
 $script:bad = 0
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
-function Win($n) { [L]::FindWindow('MacShellWindow', "mac-shell $n") }
+function Win($n) { [L]::FindWindow('LumraWindow', "Lumra $n") }
 function Tiles { & $exe dock-list; Start-Sleep -Milliseconds 400; @(Get-Content "$dir\dock.txt") }
 function Click-Tile($name) {
     $t = Tiles; $i = 0; while ($i -lt $t.Count -and $t[$i] -notlike "$name |*") { $i++ }

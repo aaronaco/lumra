@@ -145,7 +145,7 @@ fn left(right: i32) -> i32 {
 impl Control {
     pub fn new(c: &Compose) -> Result<Rc<Self>> {
         let m = Rc::new(Self {
-            hwnd: create(w!("mac-shell control"), true)?,
+            hwnd: create(w!("lumra control"), true)?,
             glass: Glass::new(c)?,
             surf: Default::default(),
             shown: Default::default(),

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Activity Monitor with a real mouse and real keys, inside the test VM of mac-signin. The PC itself is not touched.
+# Activity Monitor with a real mouse and real keys, inside the test VM of lumra-signin. The PC itself is not touched.
 # test-keys.sh new puts the program in there. It only stops programs that this test has started.
 cd "$(dirname "$0")/.." && . signin/vm/vm.sh
 D='C:\t\ms'; bad=0
@@ -12,10 +12,10 @@ click() { # the middle of a part of the window
   [ -n "$at" ] && powershell -NoProfile -File signin/vm/mouse.ps1 $at; sleep 1; t=$(told)
 }
 unlock || exit 1
-many() { r tasklist | grep -ci mac-shell; }
+many() { r tasklist | grep -ci Lumra; }
 before=$(many) # the settings may be open, too
-printf '%s\r\n' '@copy /y C:\Windows\System32\PING.EXE C:\t\dummy.exe >nul' '@start "" /b C:\t\dummy.exe -n 600 127.0.0.1' '@start "" /b C:\t\dummy.exe -n 600 127.0.0.1' '@start notepad' '@ping -n 8 127.0.0.1 >nul' '@start "" C:\t\ms\mac-shell.exe activity' > $H/act.cmd
-printf '%s\r\n' '@set MAC_SHELL_CONFIG=C:\t\ms\cfg' '@call C:\t\ms\act.cmd' '@ping -n 600 127.0.0.1 >nul' > $H/actrun.cmd
+printf '%s\r\n' '@copy /y C:\Windows\System32\PING.EXE C:\t\dummy.exe >nul' '@start "" /b C:\t\dummy.exe -n 600 127.0.0.1' '@start "" /b C:\t\dummy.exe -n 600 127.0.0.1' '@start notepad' '@ping -n 8 127.0.0.1 >nul' '@start "" C:\t\ms\lumra.exe activity' > $H/act.cmd
+printf '%s\r\n' '@set LUMRA_CONFIG=C:\t\ms\cfg' '@call C:\t\ms\act.cmd' '@ping -n 600 127.0.0.1 >nul' > $H/actrun.cmd
 for f in act.cmd actrun.cmd; do put "$W\\$f" $D | grep -i error; done
 r "explorer $D\\actrun.cmd"; sleep 22; t=$(told); shot activity-1-cpu
 [ "$(is active)" = true ] && [ "$(is all)" -gt 20 ]; check $? 'it opens in front with the programs' "($(is all) programs, $(is named) with a file, $(is cpu)% busy)"

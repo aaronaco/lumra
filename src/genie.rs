@@ -171,7 +171,7 @@ impl Picture {
     /// `host` shows the window already.
     fn of(host: HWND, size: SIZE) -> Result<Self> {
         unsafe {
-            let me = Self(win::create(w!("mac-shell picture"), false)?);
+            let me = Self(win::create(w!("lumra picture"), false)?);
             let dc = CreateCompatibleDC(None);
             let mut bits = std::ptr::null_mut();
             let info = BITMAPINFO {
@@ -318,8 +318,8 @@ pub struct Genie {
 
 impl Genie {
     pub fn new() -> Result<Rc<Self>> {
-        let hwnd = win::create_bare(w!("mac-shell genie"))?;
-        let g = Rc::new(Self { hwnd, host: win::create_bare(w!("mac-shell stand-in"))?, stage: OnceCell::new(), pace: Pace::new(hwnd, STEP), run: Default::default(), asked: Default::default(), places: Default::default(), said: Default::default() });
+        let hwnd = win::create_bare(w!("lumra genie"))?;
+        let g = Rc::new(Self { hwnd, host: win::create_bare(w!("lumra stand-in"))?, stage: OnceCell::new(), pace: Pace::new(hwnd, STEP), run: Default::default(), asked: Default::default(), places: Default::default(), said: Default::default() });
         win::attach(hwnd, g.clone());
         Ok(g)
     }

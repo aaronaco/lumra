@@ -3,8 +3,8 @@
 param([string]$Out = '')
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\guard.ps1"
-$exe = "$(Split-Path $PSScriptRoot)\target\release\mac-shell.exe"
-if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
+$exe = "$(Split-Path $PSScriptRoot)\target\release\lumra.exe"
+if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
 Add-Type -Namespace NC -Name W -MemberDefinition @"
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
@@ -16,14 +16,14 @@ Add-Type -Namespace NC -Name W -MemberDefinition @"
 public struct R { public int L, T, R2, B; }
 "@
 [void][NC.W]::SetProcessDpiAwarenessContext([IntPtr]::new(-4))
-$dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-center-$(Get-Date -Format yyyyMMddHHmmss)"
+$dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-center-$(Get-Date -Format yyyyMMddHHmmss)"
 New-Item -ItemType Directory $dir | Out-Null
 (Get-Content "$PSScriptRoot\..\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false') | Set-Content "$dir\config.toml"
 Copy-Item "$PSScriptRoot\sample-notes.txt" $dir
-$env:MAC_SHELL_CONFIG = $dir
+$env:LUMRA_CONFIG = $dir
 $log = [Collections.Generic.List[string]]::new()
 function Check($name, $ok, $more = '') { $log.Add(("{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more)); $log[-1] }
-function Win($n) { [NC.W]::FindWindow('MacShellWindow', "mac-shell $n") }
+function Win($n) { [NC.W]::FindWindow('LumraWindow', "Lumra $n") }
 function List { Remove-Item "$dir\center.txt" -ErrorAction SilentlyContinue; & $exe notifications-list; for ($i = 0; $i -lt 30 -and -not (Test-Path "$dir\center.txt"); $i++) { Start-Sleep -Milliseconds 40 }; Start-Sleep -Milliseconds 40; @(Get-Content "$dir\center.txt") }
 function Fact($n, $l = (List)) { if ($l[0] -match "$n=(\S+)") { $Matches[1] } }
 function Count($what, $l = (List)) { @($l -match "^$what").Count }
@@ -69,6 +69,6 @@ try {
 } catch { Check "stopped: $_" $false } finally {
     if ($added) { try { Toast remove } catch { } }
     & $exe quit; try { [void][NC.W]::SetForegroundWindow($front) } catch { }
-    for ($i = 0; $i -lt 50 -and (Get-Process mac-shell -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 100 }; Check 'no process left behind' (-not (Get-Process mac-shell -ErrorAction SilentlyContinue))
+    for ($i = 0; $i -lt 50 -and (Get-Process lumra -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 100 }; Check 'no process left behind' (-not (Get-Process lumra -ErrorAction SilentlyContinue))
     if ($Out) { $log | Set-Content $Out }
 }

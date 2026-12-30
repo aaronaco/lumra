@@ -46,7 +46,7 @@ fn version(name: &str, about: &str) -> Vec<u8> {
     let kind = if name.ends_with(".dll") { 2 } else { 1 };
     let fixed: Vec<u8> = [0xfeef04bd, 0x10000, number[0], number[1], number[0], number[1], 0x3f, 0, 0x40004, kind, 0, 0, 0].iter().flat_map(|n: &u32| n.to_le_bytes()).collect();
     let v = env::var("CARGO_PKG_VERSION").unwrap();
-    let texts = [("CompanyName", "Allyn Ralf Ledesma"), ("FileDescription", about), ("FileVersion", &v), ("InternalName", name), ("LegalCopyright", "MIT License"), ("OriginalFilename", name), ("ProductName", "mac-shell"), ("ProductVersion", &v)];
+    let texts = [("CompanyName", "Allyn Ralf Ledesma"), ("FileDescription", about), ("FileVersion", &v), ("InternalName", name), ("LegalCopyright", "MIT License"), ("OriginalFilename", name), ("ProductName", "Lumra"), ("ProductVersion", &v)];
     let texts: Vec<_> = texts.iter().map(|(k, v)| entry(k, &wide(v), true, &[])).collect();
     let language = entry("Translation", &[0x09, 0x04, 0xb0, 0x04], false, &[]);
     entry("VS_VERSION_INFO", &fixed, false, &[entry("StringFileInfo", &[], true, &[entry("040904b0", &[], true, &texts)]), entry("VarFileInfo", &[], true, &[language])])

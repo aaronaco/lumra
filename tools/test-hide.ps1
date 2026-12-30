@@ -2,8 +2,8 @@
 # With -Mouse it also moves the real mouse to the bottom edge for a second, but only when nobody is using the PC.
 param([string]$Shots = '', [switch]$Mouse)
 $ErrorActionPreference = 'Stop'
-$exe = "$PSScriptRoot\..\target\release\mac-shell.exe"
-if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
+$exe = "$PSScriptRoot\..\target\release\lumra.exe"
+if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
 Add-Type -Namespace H -Name W -MemberDefinition @"
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
@@ -18,11 +18,11 @@ Add-Type -Namespace H -Name W -MemberDefinition @"
 public struct R { public int Left, T, Rr, B; } public struct P { public int X, Y; } public struct L { public uint cb, t; }
 "@
 [void][H.W]::SetProcessDpiAwarenessContext([IntPtr]::new(-4))
-$dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-hide-$(Get-Date -Format yyyyMMddHHmmss)"
-New-Item -ItemType Directory $dir | Out-Null; $env:MAC_SHELL_CONFIG = $dir
+$dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-hide-$(Get-Date -Format yyyyMMddHHmmss)"
+New-Item -ItemType Directory $dir | Out-Null; $env:LUMRA_CONFIG = $dir
 $script:bad = 0
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
-function Win($n) { [H.W]::FindWindow('MacShellWindow', "mac-shell $n") }
+function Win($n) { [H.W]::FindWindow('LumraWindow', "Lumra $n") }
 function Desk { $p = [uint32]0; [void][H.W]::GetWindowThreadProcessId((Win main), [ref]$p); $p }
 function Shown { [H.W]::IsWindowVisible((Win dock)) }
 function Bottom { $r = New-Object H.W+R; [void][H.W]::SystemParametersInfo(0x30, 0, [ref]$r, 0); $r.B }
@@ -60,5 +60,5 @@ try {
     Check 'the other settings are untouched' (-not (Compare-Object ((Get-Content "$PSScriptRoot\..\config.default.toml") -replace '\s+$') ((Get-Content "$dir\config.toml") -replace '\s+$')))
     Check 'no crash happened' ($first -and (Desk) -eq $first) "process $first"
 } finally { & $exe quit; Start-Sleep 1 }
-Check 'no process left behind' (-not (Get-Process mac-shell -ErrorAction SilentlyContinue))
+Check 'no process left behind' (-not (Get-Process lumra -ErrorAction SilentlyContinue))
 if ($script:bad) { "$script:bad check(s) failed"; exit 1 } else { 'all checks passed' }

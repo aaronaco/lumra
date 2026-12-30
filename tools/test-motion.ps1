@@ -7,16 +7,16 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\guard.ps1"
 . "$PSScriptRoot\camera.ps1"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-$root = Split-Path $PSScriptRoot; $exe = "$root\target\release\mac-shell.exe"
-if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
+$root = Split-Path $PSScriptRoot; $exe = "$root\target\release\lumra.exe"
+if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
 if (Get-Process CalculatorApp -ErrorAction SilentlyContinue) { 'close the Calculator first'; exit 2 }
 Add-Type -Namespace MO -Name W -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h); public struct R { public int L, T, Rr, B; }'
 Real-Pixels
-$dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-motion-$(Get-Date -Format yyyyMMddHHmmss)"
+$dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-motion-$(Get-Date -Format yyyyMMddHHmmss)"
 New-Item -ItemType Directory $dir | Out-Null; if ($Shots) { New-Item -ItemType Directory -Force $Shots | Out-Null }
 (Get-Content "$root\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false').Replace('autohide = false', "autohide = $("$Hide".ToLower())") | Set-Content "$dir\config.toml" -NoNewline
 $calc = 'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App'; $calc | Set-Content "$dir\pins.txt"
-$env:MAC_SHELL_CONFIG = $dir; $bad = 0; $torn = 0; $taken = 0
+$env:LUMRA_CONFIG = $dir; $bad = 0; $torn = 0; $taken = 0
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
 function Ask($what) { Remove-Item "$dir\$what.txt" -ErrorAction SilentlyContinue; & $exe "$what-list"; for ($i = 0; $i -lt 60 -and -not (Test-Path "$dir\$what.txt"); $i++) { Start-Sleep -Milliseconds 10 }; Start-Sleep -Milliseconds 10; @(Get-Content "$dir\$what.txt" -Encoding utf8) }
 function Genie { $h = @{}; foreach ($l in Ask genie) { $k, $v = $l -split '=', 2; $h[$k] = $v }; $h }
@@ -33,7 +33,7 @@ function Way($v) { $m = @($v | Where-Object Wide); "($($m.Count) pictures, bent 
 $cover = $null; $was = New-Object GD.W+P; [void][GD.W]::GetCursorPos([ref]$was)
 try {
     $cover = Start-Cover "$root\assets\folds-dark.png" 60; [void][MO.W]::SetCursorPos(400, 500)
-    Start-Process $exe; Start-Sleep 3; $dock = [Camera]::Watch = [GD.W]::FindWindow('MacShellWindow', 'mac-shell dock')
+    Start-Process $exe; Start-Sleep 3; $dock = [Camera]::Watch = [GD.W]::FindWindow('LumraWindow', 'Lumra dock')
     $f = New-Object Windows.Forms.Form; $f.Text = 'test window'; $f.StartPosition = 'Manual'; $f.AutoScaleMode = 'None'; $f.BackColor = [Drawing.Color]::FromArgb(255, 220, 40); $f.SetBounds(1100, 220, 700, 500); $f.Show()
     foreach ($top in -1, -2) { [void][GD.W]::SetWindowPos($f.Handle, [IntPtr]$top, 0, 0, 0, 0, 0x13) }; $f.Activate()
     Wait-Ms 900; Assert-Covered 0 60 1900 1000 @{ Id = @($cover.Id, $PID) }
@@ -57,7 +57,7 @@ try {
     Check 'a window that fills the screen goes in and comes back as large' ($a -eq 'Minimized' -and $s.last -eq 'in' -and $f.WindowState -eq 'Maximized' -and (Same $f.Bounds $big)) "$($s.pictures) pictures in $($s.ms) ms"
     $f.WindowState = 'Normal'; Wait-Ms 500
     # without the camera, which slows everything down
-    $own = @(Get-Process mac-shell | Sort-Object WorkingSet64)[-1]; $own.Refresh(); $cpu = $own.TotalProcessorTime; $all = @(); foreach ($i in 1..6) { Click $icon; Wait-Ms 640; $all += , (Genie) }; $own.Refresh()
+    $own = @(Get-Process lumra | Sort-Object WorkingSet64)[-1]; $own.Refresh(); $cpu = $own.TotalProcessorTime; $all = @(); foreach ($i in 1..6) { Click $icon; Wait-Ms 640; $all += , (Genie) }; $own.Refresh()
     $ms = ($own.TotalProcessorTime - $cpu).TotalMilliseconds / 6; $n = ($all | ForEach-Object { [int]$_.pictures } | Measure-Object -Average).Average; $most = ($all | ForEach-Object { [int]$_.longest } | Measure-Object -Maximum).Maximum
     Check 'it moves smoothly' ($n -ge 18 -and $most -le 60) "$([Math]::Round($n)) pictures in $($all[0].ms) ms, the longest wait $most ms, $([Math]::Round($ms)) ms of processor time for one way"
     Check 'hardly a picture is torn' ($torn -le $taken * 0.06) "$torn of $taken"

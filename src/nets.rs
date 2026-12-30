@@ -1,5 +1,5 @@
 //! The Wi-Fi list in Control Center: the networks nearby, joining one that Windows already knows, and how the list looks.
-//! A new network with a password goes through Windows' own list, so mac-shell never sees a Wi-Fi password.
+//! A new network with a password goes through Windows' own list, so Lumra never sees a Wi-Fi password.
 use crate::{
     gfx::*,
     signs::{Sign, sign},
@@ -124,7 +124,7 @@ fn from_wide(w: &[u16]) -> String {
 /// Asks Windows to join a network that it knows. The answer only says whether it tries.
 pub fn join(n: &Near) -> bool {
     // A copy with its own settings folder is a test: it only writes down what it would have done.
-    if std::env::var_os("MAC_SHELL_CONFIG").is_some() {
+    if std::env::var_os("LUMRA_CONFIG").is_some() {
         return std::fs::write(crate::cfg::dir().join("wifi.txt"), &n.profile).is_ok();
     }
     let Some(w) = Wlan::open() else { return false };
@@ -135,7 +135,7 @@ pub fn join(n: &Near) -> bool {
 
 /// Networks for the tests, one per line: name, signal, then any of the words known, locked and here.
 fn made_up() -> Option<Vec<Near>> {
-    std::env::var_os("MAC_SHELL_CONFIG")?;
+    std::env::var_os("LUMRA_CONFIG")?;
     Some(parse(&std::fs::read_to_string(crate::cfg::dir().join("networks.txt")).ok()?))
 }
 fn parse(t: &str) -> Vec<Near> {
@@ -388,7 +388,7 @@ mod tests {
         assert_eq!(seen.len(), 40);
     }
 
-    /// With MAC_SHELL_NETS set, pictures of the list are written there (PPM): light and dark, and each state.
+    /// With LUMRA_NETS set, pictures of the list are written there (PPM): light and dark, and each state.
     #[test]
     fn every_state_can_be_drawn() {
         let g = Gfx::new().unwrap();
@@ -424,7 +424,7 @@ mod tests {
             })
             .unwrap();
         assert!(pic.pixels().iter().any(|p| *p != 0));
-        if let Some(p) = std::env::var_os("MAC_SHELL_NETS") {
+        if let Some(p) = std::env::var_os("LUMRA_NETS") {
             let mut out = format!("P6 {} {} 255\n", pic.width() as i32 + 2, pic.height() as i32 + 2).into_bytes();
             out.extend(pic.pixels().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
             std::fs::write(p, out).unwrap();

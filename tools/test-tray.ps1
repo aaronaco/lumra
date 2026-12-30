@@ -1,5 +1,5 @@
 # Meant for a virtual machine, where it ran on 26 December 2026. While it runs, all programs of this PC find a window of
-# mac-shell before the Windows taskbar, so a mistake there could take their icons away until Explorer starts again.
+# Lumra before the Windows taskbar, so a mistake there could take their icons away until Explorer starts again.
 # It tries the icons of other programs in the menu bar with a small program of its own (this file with -Program), with real
 # clicks on our own bar. With -Explorer it also ends Explorer once. With -Shots pictures of the bar are saved there.
 param([string]$Shots = '', [switch]$Explorer, [switch]$NotVirtual, [string]$Program = '')
@@ -34,8 +34,8 @@ if ($Program) { # the small program: one icon with a menu, more of them when it 
 $model = (Get-CimInstance Win32_ComputerSystem).Model
 if ($model -notmatch 'Virtual|VMware|KVM|QEMU' -and -not $NotVirtual) { "This is not a virtual machine ($model). Try it in one first. After that, -NotVirtual runs it here."; exit 2 }
 . "$PSScriptRoot\guard.ps1"
-$root = Split-Path $PSScriptRoot; $exe = "$root\target\release\mac-shell.exe"
-if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
+$root = Split-Path $PSScriptRoot; $exe = "$root\target\release\lumra.exe"
+if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace TT -Name W -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -48,11 +48,11 @@ Add-Type -Namespace TT -Name W -MemberDefinition @"
 [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct NID { public int cb; public IntPtr h; public uint id, flags, cbm; public IntPtr icon; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string tip; public uint state, mask; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=256)] public string info; public uint version; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=64)] public string title; public uint iflags; public Guid guid; public IntPtr balloon; }
 "@
 Real-Pixels
-$dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-tray-$(Get-Date -Format yyyyMMddHHmmss)"
+$dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-tray-$(Get-Date -Format yyyyMMddHHmmss)"
 New-Item -ItemType Directory $dir | Out-Null
 $config = (Get-Content "$root\config.default.toml" -Raw) -replace '(?m)^hide_windows_taskbar = true', 'hide_windows_taskbar = false' -replace '(?m)^tray = false', 'tray = true'
 function Save($t) { $t | Set-Content "$dir\config.toml" -NoNewline }
-Save $config; $env:MAC_SHELL_CONFIG = $dir; $script:bad = 0
+Save $config; $env:LUMRA_CONFIG = $dir; $script:bad = 0
 $allowed = $config -replace '(?m)^tray = true', "tray_test = true`ntray = true"
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
 function First { $h = [GD.W]::FindWindow('Shell_TrayWnd', [NullString]::Value); $p = [uint32]0; [void][GD.W]::GetWindowThreadProcessId($h, [ref]$p); if ($p) { (Get-Process -Id $p -ErrorAction SilentlyContinue).Name } }
@@ -87,7 +87,7 @@ try {
     Start-Process $exe; Start-Sleep 3
     Check 'a test copy alone does not take the icons' ((First) -eq 'explorer' -and (Test-Path "$dir\tray-test.txt") -and (State) -like 'wanted=true allowed=false on=false*')
     Save $allowed
-    Check 'with the second line it does' (Until { (First) -eq 'mac-shell' }) (State)
+    Check 'with the second line it does' (Until { (First) -eq 'lumra' }) (State)
     Check 'and nobody sees that window' (-not [GD.W]::IsWindowVisible([GD.W]::FindWindow('Shell_TrayWnd', [NullString]::Value)))
     Check 'the icon that was there before is in our bar' (Until { (Count) -eq 1 }) (One)
     $w = [Diagnostics.Stopwatch]::StartNew(); $now = Taskbar; Check 'other programs still get the place of the taskbar' ($now -eq $was) "$now in $($w.ElapsedMilliseconds) ms"
@@ -115,16 +115,16 @@ try {
     # what must stay as it was. Explorer has to know the icon of this script, which came while our window was in front
     $added = Icon 0; Check 'Explorer says yes to a new icon' $added
     & $exe quit; Check 'after quitting, programs find Explorer again' (Until { (First) -eq 'explorer' }) (First)
-    Check 'and it knows that icon' ((Icon 1) -and -not (Icon 0)); [void](Until { -not (Get-Process mac-shell -ErrorAction SilentlyContinue) })
+    Check 'and it knows that icon' ((Icon 1) -and -not (Icon 0)); [void](Until { -not (Get-Process lumra -ErrorAction SilentlyContinue) })
     Check 'the taskbar and the room for windows are as before' ((Taskbar) -eq $was -and (Until { (Area) -eq $area })) "$(Taskbar), $(Area)"
 
     # a crash, this time with the taskbar hidden
     Save ($allowed -replace '(?m)^hide_windows_taskbar = false', 'hide_windows_taskbar = true')
-    Start-Process $exe; [void](Until { (First) -eq 'mac-shell' }); Start-Sleep 1
-    $kid = Get-CimInstance Win32_Process -Filter "Name='mac-shell.exe'" | Where-Object { $_.CommandLine -notmatch 'icons' -and (Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue).ProcessName -eq 'mac-shell' }
+    Start-Process $exe; [void](Until { (First) -eq 'lumra' }); Start-Sleep 1
+    $kid = Get-CimInstance Win32_Process -Filter "Name='lumra.exe'" | Where-Object { $_.CommandLine -notmatch 'icons' -and (Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue).ProcessName -eq 'lumra' }
     Stop-Process -Id $kid.ProcessId -Force; $w.Restart(); $ok = Until { (First) -eq 'explorer' } 900; $ms = $w.ElapsedMilliseconds
     Check 'after a crash, programs find Explorer at once' ($ok -and (Icon 1)) "after $ms ms"
-    Check 'and mac-shell comes back with the icons' ((Until { (First) -eq 'mac-shell' } 20000) -and (Until { (Count) -eq 1 } 15000)) (State)
+    Check 'and Lumra comes back with the icons' ((Until { (First) -eq 'lumra' } 20000) -and (Until { (Count) -eq 1 } 15000)) (State)
     if ($Explorer) {
         $old = @(Get-Process explorer).Id; Stop-Process -Name explorer -Force
         Check 'Explorer starts again and has its taskbar' (Until { $e = @(Get-Process explorer -ErrorAction SilentlyContinue).Id; $e -and -not ($e | Where-Object { $old -contains $_ }) } 15000)

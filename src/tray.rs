@@ -34,7 +34,7 @@ use windows::{
 };
 
 const CLASS: PCWSTR = w!("Shell_TrayWnd");
-const MARK: PCWSTR = w!("mac-shell"); // on our window, so that the rest of mac-shell never takes it for the taskbar
+const MARK: PCWSTR = w!("lumra"); // on our window, so that the rest of Lumra never takes it for the taskbar
 const LOOK: u32 = WM_APP + 1; // to our thread: look again which windows there are
 const STOP: u32 = WM_APP + 2;
 
@@ -460,7 +460,7 @@ fn first() -> Option<HWND> {
     unsafe { FindWindowW(CLASS, None) }.ok().filter(|h| !h.is_invalid())
 }
 
-/// Whether this is a window of this file, also in another process of mac-shell.
+/// Whether this is a window of this file, also in another process of Lumra.
 pub fn is_ours(h: HWND) -> bool {
     !unsafe { GetPropW(h, MARK) }.is_invalid()
 }
@@ -817,7 +817,7 @@ fn serve(ready: Sender<u32>, is_real: fn(HWND) -> bool, tell: isize, size: (i32,
 }
 
 /// Switches this part on or off. `size` is that of the menu bar, `px` that of an icon. Off means that our window is gone
-/// when this returns, so what mac-shell asks the taskbar next, as when it quits, reaches Explorer directly.
+/// when this returns, so what Lumra asks the taskbar next, as when it quits, reaches Explorer directly.
 pub fn switch(on: bool, tell: HWND, size: (i32, i32), px: i32) {
     static ENDS: Mutex<Option<Receiver<u32>>> = Mutex::new(None);
     if on == self::on() {
@@ -1140,7 +1140,7 @@ mod tests {
     // and not that of Explorer. Copies of this program play Explorer and another program there.
 
     fn log() -> PathBuf {
-        std::env::var_os("TRAY_LOG").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join(format!("mac-shell-tray-{}.txt", std::process::id())))
+        std::env::var_os("TRAY_LOG").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join(format!("lumra-tray-{}.txt", std::process::id())))
     }
     fn say(t: String) {
         use std::io::Write;
@@ -1313,7 +1313,7 @@ mod tests {
     }
 
     fn between() {
-        let name = format!("mac-shell-test-{}", std::process::id());
+        let name = format!("lumra-test-{}", std::process::id());
         let desk = unsafe { CreateDesktopW(PCWSTR(wide(&name).as_ptr()), None, None, Default::default(), GENERIC_ALL.0, None) }.unwrap();
         unsafe { SetThreadDesktop(desk) }.unwrap();
         assert!(first().is_none()); // or this would reach the real one

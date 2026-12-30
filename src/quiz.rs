@@ -60,7 +60,7 @@ pub fn show(file: &str) -> Result<()> {
     close();
     let a = app();
     let s = a.scale;
-    let hwnd = create(w!("mac-shell quiz"), false)?;
+    let hwnd = create(w!("lumra quiz"), false)?;
     let (w, h) = ((W * s).ceil() as i32, (H * s).ceil() as i32);
     let gap = (10.0 * s) as i32;
     let pos = (a.right() - w - gap, a.bar.get().map_or(0, |b| b.bottom()) + gap);

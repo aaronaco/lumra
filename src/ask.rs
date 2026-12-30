@@ -68,7 +68,7 @@ pub struct Ask {
 impl Ask {
     pub fn new(c: &Compose) -> Result<Rc<Self>> {
         let m = Rc::new(Self {
-            hwnd: create(w!("mac-shell question"), true)?,
+            hwnd: create(w!("lumra question"), true)?,
             glass: Glass::new(c)?,
             surf: Default::default(),
             what: Default::default(),

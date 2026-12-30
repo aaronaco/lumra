@@ -4,12 +4,12 @@ param([int]$Times = 12)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\guard.ps1"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-$root = Split-Path $PSScriptRoot; $exe = "$root\target\release\mac-shell.exe"
-if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
-$cfg = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-glass-$(Get-Date -Format yyyyMMddHHmmss)"
+$root = Split-Path $PSScriptRoot; $exe = "$root\target\release\lumra.exe"
+if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
+$cfg = Join-Path ([IO.Path]::GetTempPath()) "lumra-glass-$(Get-Date -Format yyyyMMddHHmmss)"
 New-Item -ItemType Directory $cfg | Out-Null
 (Get-Content "$root\config.default.toml" -Raw).Replace('theme = "auto"', 'theme = "light"') | Set-Content "$cfg\config.toml"
-$env:MAC_SHELL_CONFIG = $cfg
+$env:LUMRA_CONFIG = $cfg
 Real-Pixels
 $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
 function Dot($x, $y) { $p = New-Object Drawing.Bitmap 1, 1; $g = [Drawing.Graphics]::FromImage($p); $g.CopyFromScreen($x, $y, 0, 0, $p.Size); $c = $p.GetPixel(0, 0); $g.Dispose(); $p.Dispose(); $c }

@@ -3,7 +3,7 @@
 # With "all" as a second word also "ours" for our page and "desktop", instead of "other".
 import sys
 from PIL import Image
-p = Image.open('D:/VMs/mac-signin/shots/' + sys.argv[1] + '.png').convert('RGB')
+p = Image.open('D:/VMs/lumra-signin/shots/' + sys.argv[1] + '.png').convert('RGB')
 def line(y0, y1, x0, x1, ok):  # a row where every tenth pixel is fine
     return any(all(ok(p.getpixel((x, y))) for x in range(x0, x1, 10)) for y in range(y0, y1))
 def part(box, ok):

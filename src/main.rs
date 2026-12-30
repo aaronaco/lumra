@@ -1,5 +1,5 @@
 #![windows_subsystem = "windows"]
-//! mac-shell: a light macOS-style menu bar, dock and search box for Windows 11.
+//! lumra: a light macOS-style menu bar, dock and search box for Windows 11.
 mod activity;
 mod app;
 mod appbar;
@@ -23,7 +23,7 @@ mod field;
 mod files;
 mod disk;
 mod find;
-mod finder;
+mod browse;
 mod folder;
 mod full;
 mod game;
@@ -88,8 +88,8 @@ pub const NOTES: u32 = WM_APP + 5;
 pub const MEDIA: u32 = WM_APP + 6;
 pub const SOUND: u32 = WM_APP + 7;
 pub const TRAY: u32 = WM_APP + 40;
-pub const COMMAND: u32 = WM_APP + 2; // sent by "mac-shell <command>"
-pub const MAIN: PCWSTR = w!("mac-shell main");
+pub const COMMAND: u32 = WM_APP + 2; // sent by "lumra <command>"
+pub const MAIN: PCWSTR = w!("lumra main");
 
 /// Exit code that asks the guard for a fresh start.
 const AGAIN: i32 = 3;
@@ -613,7 +613,7 @@ fn run() -> Result<i32> {
 fn guard() -> Result<()> {
     let mut crashes: Vec<std::time::Instant> = vec![];
     loop {
-        let run = std::env::current_exe().and_then(|e| std::process::Command::new(e).env("MAC_SHELL_CHILD", "1").status());
+        let run = std::env::current_exe().and_then(|e| std::process::Command::new(e).env("LUMRA_CHILD", "1").status());
         let code = run.map(|s| s.code());
         if matches!(code, Ok(Some(ALREADY))) {
             return Ok(()); // started twice: leave the running one and its hidden taskbar alone
@@ -655,7 +655,7 @@ fn main() -> Result<()> {
             Some("lock-restore") => return lock::restore(),
             Some("activity") => return activity::run(args.get(1).and_then(|p| p.parse().ok()).unwrap_or(0)),
             Some("preview") => return preview::run(args.get(1).map(String::as_str)),
-            Some("finder") => return finder::run(args.get(1).map(Into::into)),
+            Some("files") => return browse::run(args.get(1).map(Into::into)),
             Some("settings") => return settings::run(args.get(1).and_then(|p| p.parse().ok()).unwrap_or(0)),
             Some("/s" | "/S") => return curtain::run(), // Windows starts a screen saver like this
             _ => {}
@@ -702,7 +702,7 @@ fn main() -> Result<()> {
                 "quiz-list" => 67,
                 "timer" => 24, // with a number of seconds, 0 stops it
                 "tray-list" => 40,
-                "settings-list" | "activity-list" | "preview-list" | "finder-list" => 0, // these go to the window itself, see below
+                "settings-list" | "activity-list" | "preview-list" | "files-list" => 0, // these go to the window itself, see below
                 _ => return Ok(()),
             };
             if let Some(o) = own::ALL.iter().find(|o| c.strip_suffix("-list") == Some(o.word)) {
@@ -710,13 +710,13 @@ fn main() -> Result<()> {
                 return PostMessageW(Some(h), COMMAND, WPARAM(0), LPARAM(0));
             }
             let arg = args.get(1).and_then(|a| a.parse().ok()).unwrap_or((c == "lock-try") as isize);
-            let Ok(h) = FindWindowW(w!("MacShellWindow"), MAIN) else { return Ok(()) };
+            let Ok(h) = FindWindowW(w!("LumraWindow"), MAIN) else { return Ok(()) };
             return PostMessageW(Some(h), COMMAND, WPARAM(n), LPARAM(arg));
         }
-        if std::env::var_os("MAC_SHELL_CHILD").is_none() {
+        if std::env::var_os("LUMRA_CHILD").is_none() {
             return guard();
         }
-        let _one = CreateMutexW(None, false, w!("mac-shell-single"))?;
+        let _one = CreateMutexW(None, false, w!("lumra-single"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             std::process::exit(ALREADY);
         }

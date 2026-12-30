@@ -791,7 +791,7 @@ impl Win for Shell {
     }
 }
 
-/// The whole program behind "mac-shell activity".
+/// The whole program behind "lumra activity".
 pub fn run(page: usize) -> Result<()> {
     if ACTIVITY.already(page) {
         return Ok(());
@@ -877,7 +877,7 @@ mod tests {
         }
     }
 
-    /// With MAC_SHELL_ACTIVITY set, a picture of the window is written there (PPM): each page and the question, light and dark.
+    /// With LUMRA_ACTIVITY set, a picture of the window is written there (PPM): each page and the question, light and dark.
     #[test]
     fn every_state_can_be_drawn() {
         let g = Gfx::new().unwrap();
@@ -905,7 +905,7 @@ mod tests {
             })
             .unwrap();
         assert!(pic.pixels().iter().any(|p| *p != 0));
-        if let Some(p) = std::env::var_os("MAC_SHELL_ACTIVITY") {
+        if let Some(p) = std::env::var_os("LUMRA_ACTIVITY") {
             let mut out = format!("P6 {} {} 255\n", pic.width() as i32 + 2, pic.height() as i32 + 2).into_bytes();
             out.extend(pic.pixels().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
             std::fs::write(p, out).unwrap();

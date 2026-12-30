@@ -2,8 +2,8 @@
 # -Shots <folder> also photographs the strip over our own wallpaper.
 param([string]$Shots = '', [ValidateSet('dark', 'light')][string]$Mode = 'dark')
 $ErrorActionPreference = 'Stop'
-$exe = (Resolve-Path "$PSScriptRoot\..\target\release\mac-shell.exe").Path
-if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
+$exe = (Resolve-Path "$PSScriptRoot\..\target\release\lumra.exe").Path
+if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
 . "$PSScriptRoot\guard.ps1"
 Add-Type -Namespace T -Name W -MemberDefinition @"
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
@@ -31,7 +31,7 @@ class Test : Form, IMessageFilter {
   [DllImport("user32.dll")] static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
   bool full; Rectangle old; Timer end = new Timer();
   Test(int x) {
-    Text = "mac-shell switch test"; StartPosition = FormStartPosition.Manual; Bounds = new Rectangle(x, 160, 300, 200);
+    Text = "Lumra switch test"; StartPosition = FormStartPosition.Manual; Bounds = new Rectangle(x, 160, 300, 200);
     Menu = new MainMenu(new[] { new MenuItem("&File", new[] { new MenuItem("&Nothing") }) });
     end.Interval = 60000; end.Tick += delegate { Close(); }; end.Start(); Application.AddMessageFilter(this);
   }
@@ -48,27 +48,27 @@ class Test : Form, IMessageFilter {
   [STAThread] static void Main(string[] a) { Application.Run(new Test(int.Parse(a[0]))); }
 }
 '@
-$dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-switch-$(Get-Date -Format yyyyMMddHHmmss)"
+$dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-switch-$(Get-Date -Format yyyyMMddHHmmss)"
 New-Item -ItemType Directory $dir | Out-Null
 $config = (Get-Content "$PSScriptRoot\..\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false').Replace('theme = "auto"', "theme = `"$Mode`"")
-$config | Set-Content "$dir\config.toml"; $env:MAC_SHELL_CONFIG = $dir
+$config | Set-Content "$dir\config.toml"; $env:LUMRA_CONFIG = $dir
 $script:bad = 0; $script:stray = ''; $script:t = @(); $mine = @(); $ids = @(); $all = @(); $first = 0; $clock = [Diagnostics.Stopwatch]::StartNew(); $before = [T.W]::GetForegroundWindow()
 $ALT = 0x12; $SHIFT = 0x10; $TAB = 9; $ESC = 0x1B; $LEFT = 0x25; $RIGHT = 0x27; $NOTHING = 0xE8
 # Titles tell when a window got a Tab or opened its menu. The first step after which one did is remembered.
-function Look($after) { if (-not $script:stray) { $n = 0; $script:stray = @($all | ForEach-Object { $n++; $t = Title $_; if ($t -match 'TAB|MENU') { "window $n after '$after':$($t -replace 'mac-shell switch test')" } }) -join '; ' } }
+function Look($after) { if (-not $script:stray) { $n = 0; $script:stray = @($all | ForEach-Object { $n++; $t = Title $_; if ($t -match 'TAB|MENU') { "window $n after '$after':$($t -replace 'Lumra switch test')" } }) -join '; ' } }
 function Check($name, $ok, $more = '') { Look $name; if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
 function Wait-For($what, $ms = 1500) { $t = [Diagnostics.Stopwatch]::StartNew(); while (-not (& $what)) { if ($t.ElapsedMilliseconds -gt $ms) { return $false }; Start-Sleep -Milliseconds 20 }; $true }
-function Desk { $p = [uint32]0; [void][T.W]::GetWindowThreadProcessId([T.W]::FindWindow('MacShellWindow', 'mac-shell main'), [ref]$p); $p }
+function Desk { $p = [uint32]0; [void][T.W]::GetWindowThreadProcessId([T.W]::FindWindow('LumraWindow', 'Lumra main'), [ref]$p); $p }
 function Front { [T.W]::GetForegroundWindow() }
-function Strip { [T.W]::FindWindow('MacShellWindow', 'mac-shell switcher') }
-function Bar-On-Top { ([T.W]::GetWindowLong([T.W]::FindWindow('MacShellWindow', 'mac-shell bar'), -20) -band 8) -ne 0 }
+function Strip { [T.W]::FindWindow('LumraWindow', 'Lumra switcher') }
+function Bar-On-Top { ([T.W]::GetWindowLong([T.W]::FindWindow('LumraWindow', 'Lumra bar'), -20) -band 8) -ne 0 }
 function Shown { [T.W]::IsWindowVisible((Strip)) }
 function Title($h) { $s = [Text.StringBuilder]::new(200); [void][T.W]::GetWindowText($h, $s, 200); "$s" }
 function Send($k, $up) { [T.W]::keybd_event($k, 0, [uint32]([int]($k -in $LEFT, $RIGHT) + 2 * [int]$up), [UIntPtr]::Zero); Start-Sleep -Milliseconds 15 }
 function State {
     Remove-Item "$dir\switch.txt" -ErrorAction SilentlyContinue; & $exe switch-list
     [void](Wait-For { $script:t = try { @(Get-Content "$dir\switch.txt" -ErrorAction Stop) } catch { @() }; $script:t.Count -and $script:t[0] -match 'icon=' })
-    if (-not $script:t.Count) { throw 'mac-shell does not answer' }
+    if (-not $script:t.Count) { throw 'Lumra does not answer' }
     $s = @{ rows = @($script:t | Select-Object -Skip 1 | Where-Object { $_ -match '^(.*) \| .* \| windows=([\d,]+) \| at=(-?\d+),(-?\d+)$' } | ForEach-Object {
         @{ name = $Matches[1]; wins = @($Matches[2] -split ',' | ForEach-Object { [IntPtr][int64]$_ }); x = [int]$Matches[3]; y = [int]$Matches[4] } }) }
     foreach ($m in [regex]::Matches($script:t[0], '(\w+)=(\S+)')) { $s[$m.Groups[1].Value] = $m.Groups[2].Value }
@@ -100,7 +100,7 @@ try {
     $said = & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /nowarn:1701 /target:winexe "/out:$dir\SwitchOne.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "$dir\test.cs"
     if (-not (Test-Path "$dir\SwitchOne.exe")) { throw "the test window could not be made: $said" }
     foreach ($n in 'SwitchTwo', 'SwitchThree') { Copy-Item "$dir\SwitchOne.exe" "$dir\$n.exe" }
-    Start-Process $exe; if (-not (Wait-For { (Desk) -ne 0 } 6000)) { throw 'mac-shell did not start' }
+    Start-Process $exe; if (-not (Wait-For { (Desk) -ne 0 } 6000)) { throw 'Lumra did not start' }
     foreach ($n in @('SwitchOne', 60), @('SwitchTwo', 380), @('SwitchTwo', 700), @('SwitchThree', 1020)) { $mine += Start-Process "$dir\$($n[0]).exe" $n[1] -PassThru }
     $ids = @($mine.Id)
     foreach ($p in $mine) { if (-not (Wait-For { $p.Refresh(); $p.MainWindowHandle -ne 0 } 8000)) { throw 'a test window did not open' }; $all += $p.MainWindowHandle }
@@ -165,15 +165,15 @@ try {
     Bring $twoB; Bring $three; Tap; Check 'and switches afterwards' (In-Front $twoB)
     Check 'still no Tab and no menu in any window' (-not $script:stray) $script:stray
     Check 'no crash happened' ($first -and (Desk) -eq $first)
-    Get-Process mac-shell | ForEach-Object { "      memory: private $([math]::Round($_.PrivateMemorySize64/1MB,1)) MB" }
+    Get-Process lumra | ForEach-Object { "      memory: private $([math]::Round($_.PrivateMemorySize64/1MB,1)) MB" }
 } catch { Check 'the test ran to its end' $false "$_ (line $($_.InvocationInfo.ScriptLineNumber))" } finally {
     foreach ($k in $ALT, $SHIFT, $TAB) { try { [T.W]::keybd_event($k, 0, 2, [UIntPtr]::Zero) } catch { "could not release key $k" } }
-    try { & $exe quit; [void](Wait-For { -not (Get-Process mac-shell -ErrorAction SilentlyContinue) } 3000) } catch { "quit: $_" }
-    try { Get-Process mac-shell -ErrorAction SilentlyContinue | Where-Object Path -eq $exe | Stop-Process -Force } catch { "stop: $_" }
+    try { & $exe quit; [void](Wait-For { -not (Get-Process lumra -ErrorAction SilentlyContinue) } 3000) } catch { "quit: $_" }
+    try { Get-Process lumra -ErrorAction SilentlyContinue | Where-Object Path -eq $exe | Stop-Process -Force } catch { "stop: $_" }
     foreach ($p in $mine) { try { if (-not $p.HasExited) { $p.Kill(); [void]$p.WaitForExit(2000) } } catch { "window: $_" } }
     try { Remove-Item $dir -Recurse -Force } catch { "folder: $_" }
     try { [T.W]::mouse_event(0, 0, 0, 0, [UIntPtr]::Zero); [void][T.W]::SetForegroundWindow($before) } catch { "front: $_" }
 }
-Check 'no process left behind' (-not (Get-Process mac-shell -ErrorAction SilentlyContinue))
+Check 'no process left behind' (-not (Get-Process lumra -ErrorAction SilentlyContinue))
 "      took $([int]$clock.Elapsed.TotalSeconds) seconds"
 if ($script:bad) { "$script:bad check(s) failed"; exit 1 } else { 'all checks passed' }

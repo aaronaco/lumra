@@ -291,7 +291,7 @@ mod tests {
     fn it_can_be_searched() {
         let (mut c, t) = (Clips::default(), Instant::now());
         c.add(text("Buy milk\r\n  and   bread"), "Notepad".into(), String::new(), t);
-        c.add(What::Files(vec!["C:\\a\\Holiday.jpg".into(), "C:\\a\\b.png".into()]), "Finder".into(), String::new(), t);
+        c.add(What::Files(vec!["C:\\a\\Holiday.jpg".into(), "C:\\a\\b.png".into()]), "Files".into(), String::new(), t);
         assert_eq!(titles(&c.find("")), ["Holiday.jpg and 1 more", "Buy milk and bread"]);
         assert_eq!(titles(&c.find("bread MILK")), ["Buy milk and bread"]);
         assert_eq!(titles(&c.find("b.png")), ["Holiday.jpg and 1 more"]);

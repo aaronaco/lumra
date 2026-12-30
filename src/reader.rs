@@ -490,11 +490,11 @@ pub mod tests {
 
     /// Runs a test that draws pages in a program of its own, because of what `end` says.
     pub fn apart(name: &str, test: impl FnOnce()) {
-        if std::env::var_os("MAC_SHELL_APART").is_some_and(|n| n == name) {
+        if std::env::var_os("LUMRA_APART").is_some_and(|n| n == name) {
             end(panic::catch_unwind(panic::AssertUnwindSafe(test)).is_err() as u32);
         }
         let me = std::env::current_exe().unwrap();
-        let o = std::process::Command::new(me).args([name, "--exact", "--nocapture"]).env("MAC_SHELL_APART", name).creation_flags(0x0800_0000).output().unwrap(); // without a console
+        let o = std::process::Command::new(me).args([name, "--exact", "--nocapture"]).env("LUMRA_APART", name).creation_flags(0x0800_0000).output().unwrap(); // without a console
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     }
 
@@ -502,7 +502,7 @@ pub mod tests {
     pub struct Folder(pub PathBuf);
     impl Folder {
         pub fn new(name: &str) -> Self {
-            let p = std::env::temp_dir().join(format!("mac-shell-{name}-{}", std::process::id()));
+            let p = std::env::temp_dir().join(format!("lumra-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&p);
             fs::create_dir_all(&p).unwrap();
             Self(p)

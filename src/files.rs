@@ -1,4 +1,4 @@
-//! What Finder knows about files: what is in a folder, its order, what is chosen and where one has been. No window here.
+//! What Files knows about files: what is in a folder, its order, what is chosen and where one has been. No window here.
 use crate::{apps, dates, win::wide};
 use std::{
     cmp::Ordering,
@@ -636,7 +636,7 @@ pub mod tests {
     pub struct Temp(pub PathBuf);
     impl Temp {
         pub fn new(name: &str) -> Self {
-            let p = std::env::temp_dir().join(format!("mac-shell-test-{name}-{}-{}", std::process::id(), now()));
+            let p = std::env::temp_dir().join(format!("lumra-test-{name}-{}-{}", std::process::id(), now()));
             fs::create_dir_all(&p).unwrap();
             Self(p)
         }

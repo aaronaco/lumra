@@ -1,7 +1,7 @@
 # Puts the pictures of one try next to each other: sheet.py <name>
 import sys, glob
 from PIL import Image
-d = 'D:/VMs/mac-signin/shots/'
+d = 'D:/VMs/lumra-signin/shots/'
 f = sorted(glob.glob(d + sys.argv[1] + '-[0-9]-*.png'))
 s = Image.new('RGB', (len(f) * 620, 465))
 for k, n in enumerate(f):

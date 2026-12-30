@@ -173,7 +173,7 @@ mod tests {
     /// Windows' list is a file that stays open while it is written. The time of such a file has to be seen too.
     #[test]
     fn a_file_that_stays_open_shows_a_new_time() {
-        let p = std::env::temp_dir().join(format!("mac-shell-open-{}.txt", std::process::id()));
+        let p = std::env::temp_dir().join(format!("lumra-open-{}.txt", std::process::id()));
         let time = || fs::metadata(&p).unwrap().modified().unwrap();
         let mut f = fs::File::create(&p).unwrap();
         f.write_all(b"1").unwrap();

@@ -23,7 +23,7 @@ use windows::{
 };
 
 const NONE: u32 = u32::MAX;
-const HEAD: &[u8] = b"mac-shell files 1\n";
+const HEAD: &[u8] = b"lumra files 1\n";
 /// A list of this drive is good for so many minutes when the drive has no journal.
 const GOOD_FOR: u32 = 10;
 
@@ -528,7 +528,7 @@ mod tests {
     struct Temp(PathBuf);
     impl Temp {
         fn new(name: &str) -> Self {
-            let p = std::env::temp_dir().join(format!("mac-shell-{name}-{}", std::process::id()));
+            let p = std::env::temp_dir().join(format!("lumra-{name}-{}", std::process::id()));
             fs::create_dir_all(&p).unwrap();
             Self(p)
         }

@@ -1,4 +1,4 @@
-//! What our own windows have in common. Each is a program of its own ("mac-shell settings"): closed it costs nothing, and
+//! What our own windows have in common. Each is a program of its own ("lumra settings"): closed it costs nothing, and
 //! for the dock and Alt+Tab it is an app like any other.
 use crate::{
     app::{self, App},
@@ -27,18 +27,18 @@ use windows_numerics::Vector2;
 pub struct Own {
     pub id: &'static str, // how the dock and the list of apps know it
     pub name: &'static str,
-    pub word: &'static str, // starts it: mac-shell settings
+    pub word: &'static str, // starts it: lumra settings
     pub many: bool,         // a window for each file, with its name as the title, and not one that is opened once
 }
 
-pub const SETTINGS: Own = Own { id: "mac-shell:settings", name: "Desktop Settings", word: "settings", many: false };
-pub const ACTIVITY: Own = Own { id: "mac-shell:activity", name: "Activity Monitor", word: "activity", many: false };
-pub const PREVIEW: Own = Own { id: "mac-shell:preview", name: "Preview", word: "preview", many: true };
-pub const FINDER: Own = Own { id: "mac-shell:finder", name: "Finder", word: "finder", many: true };
-pub const ALL: [&Own; 4] = [&SETTINGS, &ACTIVITY, &PREVIEW, &FINDER];
+pub const SETTINGS: Own = Own { id: "lumra:settings", name: "Desktop Settings", word: "settings", many: false };
+pub const ACTIVITY: Own = Own { id: "lumra:activity", name: "Activity Monitor", word: "activity", many: false };
+pub const PREVIEW: Own = Own { id: "lumra:preview", name: "Preview", word: "preview", many: true };
+pub const FILES: Own = Own { id: "lumra:files", name: "Files", word: "files", many: true };
+pub const ALL: [&Own; 4] = [&SETTINGS, &ACTIVITY, &PREVIEW, &FILES];
 
 /// Says on each of our windows which one of ALL it is, counted from 1, because the title can be the name of a file.
-const MARK: PCWSTR = w!("mac-shell own");
+const MARK: PCWSTR = w!("lumra own");
 
 pub fn by_id(id: &str) -> Option<&'static Own> {
     ALL.into_iter().find(|o| o.id == id)
@@ -101,7 +101,7 @@ pub fn front(h: HWND) {
 fn hand(what: usize, h: HWND) -> bool {
     unsafe {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
-        FindWindowW(w!("MacShellWindow"), crate::MAIN).is_ok_and(|m| PostMessageW(Some(m), crate::COMMAND, WPARAM(what), LPARAM(h.0 as isize)).is_ok())
+        FindWindowW(w!("LumraWindow"), crate::MAIN).is_ok_and(|m| PostMessageW(Some(m), crate::COMMAND, WPARAM(what), LPARAM(h.0 as isize)).is_ok())
     }
 }
 
@@ -447,6 +447,6 @@ mod tests {
             assert!(by_id(o.id).is_some_and(|b| b.word == o.word));
             assert!(ALL[i + 1..].iter().all(|b| b.id != o.id && b.word != o.word && b.name != o.name));
         }
-        assert!(by_id("mac-shell:none").is_none() && of(HWND::default()).is_none());
+        assert!(by_id("lumra:none").is_none() && of(HWND::default()).is_none());
     }
 }

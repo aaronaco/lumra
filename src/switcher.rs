@@ -526,7 +526,7 @@ struct Switcher {
 
 impl Switcher {
     fn new() -> Result<Rc<Self>> {
-        let hwnd = create(w!("mac-shell switcher"), false)?;
+        let hwnd = create(w!("lumra switcher"), false)?;
         let s = Rc::new(Self {
             hwnd,
             glass: Default::default(),

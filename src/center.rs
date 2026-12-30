@@ -185,7 +185,7 @@ pub fn ease(t: f32) -> f32 {
 
 impl Center {
     pub fn new(c: &Compose) -> Result<Rc<Self>> {
-        let hwnd = create(w!("mac-shell center"), true)?;
+        let hwnd = create(w!("lumra center"), true)?;
         let m = Rc::new(Self {
             hwnd,
             glass: Glass::new(c)?,

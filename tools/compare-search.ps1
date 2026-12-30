@@ -1,5 +1,5 @@
-# Times Windows' own file search with the same words as mac-shell's: cargo test --release how_fast -- --ignored --nocapture
-# Prints only numbers, no names of files. "anywhere" is the kind mac-shell does, "beginnings" is the kind Windows' index is made for.
+# Times Windows' own file search with the same words as Lumra's: cargo test --release how_fast -- --ignored --nocapture
+# Prints only numbers, no names of files. "anywhere" is the kind Lumra does, "beginnings" is the kind Windows' index is made for.
 param([int]$Times = 10)
 $c = New-Object -ComObject ADODB.Connection; $c.Open("Provider=Search.CollatorDSO;Extended Properties='Application=Windows';")
 function Middle($sql) {

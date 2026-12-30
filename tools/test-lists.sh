@@ -1,5 +1,5 @@
 #!/bin/bash
-# The lists under the menu bar with a real mouse, inside the test VM of mac-signin. The mouse of the PC itself is not used.
+# The lists under the menu bar with a real mouse, inside the test VM of lumra-signin. The mouse of the PC itself is not used.
 # test-keys.sh new puts the program in there.
 cd "$(dirname "$0")/.." && . signin/vm/vm.sh
 D='C:\t\ms'; bad=0

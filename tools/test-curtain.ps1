@@ -5,8 +5,8 @@ param([string]$Out, [switch]$Live)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\guard.ps1"
 Real-Pixels
-$exe = "$PSScriptRoot\..\target\release\mac-shell.exe"
-if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
+$exe = "$PSScriptRoot\..\target\release\lumra.exe"
+if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
 Add-Type -ReferencedAssemblies System.Drawing.Common, System.Drawing.Primitives -Namespace C -Name W -MemberDefinition @"
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
@@ -33,7 +33,7 @@ public static class There {
       IntPtr d = OpenInputDesktop(0, false, 0x1FF); if (d == IntPtr.Zero) { o = "no access"; return; }
       var s = new StringBuilder(256); int n; GetUserObjectInformation(d, 2, s, 512, out n);
       if (!SetThreadDesktop(d)) { o = s + " cannot go there"; return; }
-      IntPtr h = FindWindow("MacShellWindow", "mac-shell lock screen");
+      IntPtr h = FindWindow("LumraWindow", "Lumra lock screen");
       o = s + (h == IntPtr.Zero ? " nothing" : (IsWindowVisible(h) ? " visible" : " hidden") + (GetForegroundWindow() == h ? " in front" : " behind"));
       if (key && h != IntPtr.Zero) PostMessage(h, 0x100, (IntPtr)0x20, (IntPtr)1);
     });
@@ -41,12 +41,12 @@ public static class There {
   }
 }
 "@
-$dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-curtain-$(Get-Date -Format yyyyMMddHHmmss)"
-New-Item -ItemType Directory $dir | Out-Null; $env:MAC_SHELL_CONFIG = $dir; $script:bad = 0
+$dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-curtain-$(Get-Date -Format yyyyMMddHHmmss)"
+New-Item -ItemType Directory $dir | Out-Null; $env:LUMRA_CONFIG = $dir; $script:bad = 0
 $default = (Get-Content "$PSScriptRoot\..\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false')
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1}{2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $(if ($more) { " ($more)" }) }
 function Until($f, $ms = 3000) { for ($i = 0; $i -lt $ms / 50; $i++) { if (& $f) { return $true }; Start-Sleep -Milliseconds 50 }; $false }
-function Curtain { [C.W]::FindWindow('MacShellWindow', 'mac-shell lock screen') }
+function Curtain { [C.W]::FindWindow('LumraWindow', 'Lumra lock screen') }
 function Tell($m, $w, $l = 0) { [void][C.W]::PostMessage((Curtain), $m, [IntPtr]$w, [IntPtr]$l) }
 function Gone { (Curtain) -eq [IntPtr]::Zero }
 $key = 'HKCU:\Control Panel\Desktop'
@@ -75,8 +75,8 @@ try {
     Check 'a click ends it, but not the one that started it' ($early -and (Until { Gone }) -and $p.WaitForExit(2000))
 
     # The menu and the shortcut. A copy with its own settings folder only writes down how it would have locked.
-    $note = "$dir\locked.txt"; Start-Process $exe; [void](Until { [C.W]::FindWindow('MacShellWindow', 'mac-shell bar') -ne [IntPtr]::Zero } 5000); $main = [C.W]::FindWindow('MacShellWindow', 'mac-shell main')
-    $page = Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{5B0E6C52-7C1D-4F0A-9A53-1F6F0F6F7A11}' # mac-signin is on
+    $note = "$dir\locked.txt"; Start-Process $exe; [void](Until { [C.W]::FindWindow('LumraWindow', 'Lumra bar') -ne [IntPtr]::Zero } 5000); $main = [C.W]::FindWindow('LumraWindow', 'Lumra main')
+    $page = Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{5B0E6C52-7C1D-4F0A-9A53-1F6F0F6F7A11}' # Lumra Sign-in is on
     & $exe lock; Check "Lock Screen uses $(if ($page) { 'the sign-in page' } else { 'our screen' })" ((Until { Test-Path $note }) -and (Get-Content $note -Raw) -eq $(if ($page) { 'the sign-in page' } else { 'our own screen' }))
     Remove-Item $note; [void][C.W]::PostMessage($main, 0x312, [IntPtr]3, [IntPtr]0); Check 'so does the shortcut' ((Until { Test-Path $note }) -and "$(Get-Content "$dir\hotkey.txt")" -match 'ctrl\+alt\+q: ready')
     if ($Live) {
@@ -84,20 +84,20 @@ try {
         Check 'Windows starts it as a screen saver, in front' (Until { $script:see = [There]::Look($false); $script:see -like '*visible in front' } 5000) "$($script:see), $($sw.ElapsedMilliseconds) ms"
         $during = Saver; Start-Sleep -Milliseconds 700
         Check 'a key ends it there too' (Until { [void][There]::Look($true); [There]::Look($false) -like 'Default nothing' })
-        Check 'mac-shell saw it, and nothing was locked' ((Until { Test-Path "$dir\lock-try.txt" } 5000) -and (Get-Content "$dir\lock-try.txt" -Raw) -match 'Ok\(true\)[\s\S]*locked: false')
+        Check 'Lumra saw it, and nothing was locked' ((Until { Test-Path "$dir\lock-try.txt" } 5000) -and (Get-Content "$dir\lock-try.txt" -Raw) -match 'Ok\(true\)[\s\S]*locked: false')
         Check 'the settings only held while it was there' ((Saver) -eq $was -and $during -ne $was) $during
         # Stopped half way: the next start clears up.
         & $exe lock-try; [void](Until { [There]::Look($false) -like '*visible*' } 5000); & $exe quit; Start-Sleep -Milliseconds 500; $left = Saver
-        [void][There]::Look($true); [void](Until { -not (Get-Process mac-shell -ErrorAction SilentlyContinue) }); Start-Process $exe
+        [void][There]::Look($true); [void](Until { -not (Get-Process lumra -ErrorAction SilentlyContinue) }); Start-Process $exe
         Check 'after being stopped half way the next start clears up' ($left -ne $was -and (Until { (Saver) -eq $was } 5000))
-        [void](Until { [C.W]::FindWindow('MacShellWindow', 'mac-shell bar') -ne [IntPtr]::Zero } 5000)
+        [void](Until { [C.W]::FindWindow('LumraWindow', 'Lumra bar') -ne [IntPtr]::Zero } 5000)
     }
-    & $exe quit; [void](Until { -not (Get-Process mac-shell -ErrorAction SilentlyContinue) }); Remove-Item $note
-    $default.Replace('mac_style = true ', 'mac_style = false') | Set-Content "$dir\config.toml"; Start-Process $exe; [void](Until { [C.W]::FindWindow('MacShellWindow', 'mac-shell bar') -ne [IntPtr]::Zero } 5000)
+    & $exe quit; [void](Until { -not (Get-Process lumra -ErrorAction SilentlyContinue) }); Remove-Item $note
+    $default.Replace('mac_style = true ', 'mac_style = false') | Set-Content "$dir\config.toml"; Start-Process $exe; [void](Until { [C.W]::FindWindow('LumraWindow', 'Lumra bar') -ne [IntPtr]::Zero } 5000)
     & $exe lock; Check "mac_style = false uses Windows' own" ((Until { Test-Path $note }) -and (Get-Content $note -Raw) -eq "Windows' lock screen")
     Check 'the screen saver settings are as before' ((Saver) -eq $was) $was
 } finally {
-    & $exe quit; if (-not (Gone)) { Tell 0x10 0 }; [void](Until { -not (Get-Process mac-shell -ErrorAction SilentlyContinue) })
+    & $exe quit; if (-not (Gone)) { Tell 0x10 0 }; [void](Until { -not (Get-Process lumra -ErrorAction SilentlyContinue) })
     Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
 }
 if ($script:bad) { "$script:bad check(s) failed"; exit 1 } else { 'all checks passed' }

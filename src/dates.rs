@@ -1,4 +1,4 @@
-//! Calendar sums, and dates in the user's own language. The sign-in page (mac-signin) shares this file.
+//! Calendar sums, and dates in the user's own language. The sign-in page (lumra-signin) shares this file.
 use crate::win::wide;
 use windows::{
     Win32::{Foundation::SYSTEMTIME, Globalization::*},

@@ -1,5 +1,5 @@
 #!/bin/bash
-# The Windows key, Windows+Tab and Mission Control with real keys and a real mouse, inside the test VM of mac-signin. The
+# The Windows key, Windows+Tab and Overview with real keys and a real mouse, inside the test VM of lumra-signin. The
 # keys never reach the PC itself. "new" puts the program in there first. Pictures go to the shots folder of the VM.
 cd "$(dirname "$0")/.." && . signin/vm/vm.sh
 D='C:\t\ms'; bad=0
@@ -12,14 +12,14 @@ unlock || exit 1
 if [ "$1" = new ]; then
   r "$D\\go.cmd quit & ping -n 3 127.0.0.1 >nul & md $D\\cfg 2>nul" >/dev/null
   sed 's/\r$//' config.default.toml > $H/config.toml
-  printf '%s\r\n' '@set MAC_SHELL_CONFIG=C:\t\ms\cfg' '@C:\t\ms\mac-shell.exe %*' > $H/go.cmd
-  printf '%s\r\n' '@set MAC_SHELL_CONFIG=C:\t\ms\cfg' '@start "" C:\t\ms\mac-shell.exe' > $H/desk.cmd
+  printf '%s\r\n' '@set LUMRA_CONFIG=C:\t\ms\cfg' '@C:\t\ms\lumra.exe %*' > $H/go.cmd
+  printf '%s\r\n' '@set LUMRA_CONFIG=C:\t\ms\cfg' '@start "" C:\t\ms\lumra.exe' > $H/desk.cmd
   printf '%s\r\n' '@start notepad' '@start mspaint' '@start "" explorer C:\t' > $H/apps.cmd
-  for f in 'D:\codes\mac-shell\target\release\mac-shell.exe' 'D:\codes\mac-shell\assets\Inter.ttf' "$W\\go.cmd" "$W\\desk.cmd" "$W\\apps.cmd"; do put "$f" $D | grep -i error; done
+  for f in 'D:\codes\lumra\target\release\lumra.exe' 'D:\codes\lumra\assets\Inter.ttf' "$W\\go.cmd" "$W\\desk.cmd" "$W\\apps.cmd"; do put "$f" $D | grep -i error; done
   put "$W\\config.toml" "$D\\cfg" | grep -i error
 fi
 # The desktop of the VM starts them, because what this connection starts ends with it.
-r tasklist | grep -qi mac-shell || { r "explorer $D\\desk.cmd"; sleep 8; }
+r tasklist | grep -qi Lumra || { r "explorer $D\\desk.cmd"; sleep 8; }
 [ "$1" = new ] && { r "explorer $D\\apps.cmd"; sleep 14; for i in $(seq 10); do [ "$(r tasklist | grep -ciE 'notepad|mspaint')" -ge 2 ] && break; sleep 3; done; sleep 4; }
 shot keys-1-windows
 tab; sleep 2; shot keys-2-overview; t=$(told); echo "$t"

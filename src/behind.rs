@@ -14,7 +14,7 @@ use windows::Win32::Foundation::HWND;
 /// These run for many programs or for Windows itself, so that one of them runs says nothing about an app.
 const SHARED: [&str; 26] = [
     "explorer.exe", "applicationframehost.exe", "systemsettings.exe", "svchost.exe", "dllhost.exe", "rundll32.exe", "mmc.exe", "conhost.exe", "openconsole.exe", "cmd.exe", "powershell.exe", "pwsh.exe",
-    "bash.exe", "wsl.exe", "python.exe", "pythonw.exe", "java.exe", "javaw.exe", "node.exe", "wscript.exe", "cscript.exe", "mshta.exe", "msiexec.exe", "update.exe", "msedgewebview2.exe", "mac-shell.exe",
+    "bash.exe", "wsl.exe", "python.exe", "pythonw.exe", "java.exe", "javaw.exe", "node.exe", "wscript.exe", "cscript.exe", "mshta.exe", "msiexec.exe", "update.exe", "msedgewebview2.exe", "lumra.exe",
 ];
 
 fn file(path: &str) -> &str {
@@ -133,7 +133,7 @@ mod tests {
         let seen = HashMap::from([("chat".to_string(), set(&["c:\\chat\\app-2\\chat.exe"])), ("calc".into(), set(&["c:\\windows\\system32\\applicationframehost.exe"]))]);
         assert_eq!(programs(&app("chat", "C:\\chat\\Update.exe"), &seen), set(&["c:\\chat\\app-2\\chat.exe", "c:\\chat\\*\\chat.exe"]), "the updater starts it, but is not it");
         assert_eq!(programs(&app("mail", "c:\\mail\\Mail.exe"), &seen), set(&["c:\\mail\\mail.exe"]));
-        for (id, target) in [("calc", ""), ("files", "c:\\windows\\explorer.exe"), ("store!app", ""), (APPS, ""), (BIN, ""), (own::FINDER.id, "c:\\x\\finder.exe"), ("manual", "c:\\x\\manual.pdf")] {
+        for (id, target) in [("calc", ""), ("files", "c:\\windows\\explorer.exe"), ("store!app", ""), (APPS, ""), (BIN, ""), (own::FILES.id, "c:\\x\\files.exe"), ("manual", "c:\\x\\manual.pdf")] {
             assert!(programs(&app(id, target), &seen).is_empty(), "{id}");
         }
     }

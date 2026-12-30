@@ -5,8 +5,8 @@
 param([string]$Out = '', [switch]$Mouse)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\guard.ps1"
-$root = Split-Path $PSScriptRoot; $exe = "$root\target\release\mac-shell.exe"
-if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
+$root = Split-Path $PSScriptRoot; $exe = "$root\target\release\lumra.exe"
+if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
 Add-Type -Namespace CC -Name W -MemberDefinition @"
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
@@ -38,10 +38,10 @@ public static class Vol {
 }
 "@
 [void][CC.W]::SetProcessDpiAwarenessContext([IntPtr]::new(-4))
-$dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-control-$(Get-Date -Format yyyyMMddHHmmss)"
+$dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-control-$(Get-Date -Format yyyyMMddHHmmss)"
 New-Item -ItemType Directory $dir | Out-Null
 (Get-Content "$root\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false') | Set-Content "$dir\config.toml"
-$env:MAC_SHELL_CONFIG = $dir
+$env:LUMRA_CONFIG = $dir
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
 $log = [Collections.Generic.List[string]]::new()
 function Check($name, $ok, $more = '') { $log.Add(("{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more)); $log[-1] }
@@ -49,7 +49,7 @@ function List { Remove-Item "$dir\control.txt" -ErrorAction SilentlyContinue; & 
 function Fact($n) { if ((List)[0] -match "$n=(Some\(\{?\(?)?([^)\s,]+)") { $Matches[2] } }
 function Radio($n) { if ((List)[0] -match "$n`: (Some\((true|false)\)|None)") { $Matches[2] } }
 function Spot($part, $fx = 0.5, $fy = 0.5) { $r = ((List) -match "^$part ")[0].Split(' '); , @([int]([int]$r[1] + ([int]$r[3] - [int]$r[1]) * $fx), [int]([int]$r[2] + ([int]$r[4] - [int]$r[2]) * $fy)) }
-function Win($n) { [CC.W]::FindWindow('MacShellWindow', "mac-shell $n") }
+function Win($n) { [CC.W]::FindWindow('LumraWindow', "Lumra $n") }
 # A message to our own window, at a place on the screen.
 function Send($m, $w = 0) {
     $h = if ($script:spot[1] -lt 34) { Win 'bar' } else { Win 'control' }
@@ -76,7 +76,7 @@ $was = $null
 try {
     Start-Process $exe; Start-Sleep 3
     $was = @{ theme = Theme; screen = Screen; sound = [Vol]::Level; muted = [Vol]::Muted }
-    Click (Spot 'Icon'); Start-Sleep -Milliseconds 500; $panel = [CC.W]::FindWindow('MacShellWindow', 'mac-shell control')
+    Click (Spot 'Icon'); Start-Sleep -Milliseconds 500; $panel = [CC.W]::FindWindow('LumraWindow', 'Lumra control')
     Check 'a click on the icon opens it, with the keyboard' ((Seen) -and [CC.W]::GetForegroundWindow() -eq $panel)
     for ($i = 0; $i -lt 24 -and (Fact 'waiting') -ne 'false'; $i++) { Start-Sleep -Milliseconds 200 }; $was.wifi = Radio 'wifi'; $was.bluetooth = Radio 'bluetooth'
     Check 'shows the real state' ((Fact 'screen') -eq $was.screen -and (Fact 'sound') -eq $was.sound -and $was.wifi -and $was.bluetooth) (List)[0]
@@ -127,7 +127,7 @@ try {
     for ($i = 0; $i -lt 9 -and (Fact 'focus') -notmatch 'Display'; $i++) { Key 0x28 }; $a = [int](Fact 'screen'); Key 0x25; Check 'arrow keys move a slider' ((Fact 'focus') -match 'Display' -and [int](Fact 'screen') -eq $a - 5) "$a% to $(Fact 'screen')%"
     Key 0x1B; Check 'Esc closes it' (-not (Seen))
     $i = Spot 'Icon'; Click $i; Start-Sleep -Milliseconds 300; $o = Seen; Click $i; Start-Sleep -Milliseconds 300; Check 'a second click on the icon closes it' ($o -and -not (Seen))
-    Click $i; Start-Sleep -Milliseconds 300; $o = Seen; Click @(30, 15); Start-Sleep -Milliseconds 300; Check 'clicking a menu title swaps it for the menu' ($o -and -not (Seen) -and [CC.W]::IsWindowVisible([CC.W]::FindWindow('MacShellWindow', 'mac-shell menu')))
+    Click $i; Start-Sleep -Milliseconds 300; $o = Seen; Click @(30, 15); Start-Sleep -Milliseconds 300; Check 'clicking a menu title swaps it for the menu' ($o -and -not (Seen) -and [CC.W]::IsWindowVisible([CC.W]::FindWindow('LumraWindow', 'Lumra menu')))
     if (-not $Mouse) { [void][CC.W]::PostMessage((Win 'menu'), 0x100, [IntPtr]0x1B, [IntPtr]0) } else { Key 0x1B }
     Click $i; Start-Sleep -Milliseconds 300; $o = Seen; & $exe search; Start-Sleep -Milliseconds 500; Check 'it closes when something else comes to the front' ($o -and -not (Seen)); & $exe search
 } catch { Check "stopped: $_" $false } finally {
@@ -145,6 +145,6 @@ try {
         }
     }
     & $exe quit; Safely { [void][CC.W]::SetCursorPos($place.X, $place.Y); [void][CC.W]::SetForegroundWindow($front) }
-    Start-Sleep 1; Check 'no process left behind' (-not (Get-Process mac-shell -ErrorAction SilentlyContinue))
+    Start-Sleep 1; Check 'no process left behind' (-not (Get-Process lumra -ErrorAction SilentlyContinue))
     if ($Out) { $log | Set-Content $Out }
 }

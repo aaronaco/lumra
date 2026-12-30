@@ -48,7 +48,7 @@ const KEY: f32 = 34.0; // a button in the bar
 const STEP: u32 = WM_APP + 32; // the next screen refresh, see pace.rs
 const REST: usize = 1; // the size has not changed for a moment, so everything is read in that size
 const LATE: usize = 2; // opening takes long
-const FILE: PCWSTR = w!("mac-shell file"); // on the window: which file it shows
+const FILE: PCWSTR = w!("lumra file"); // on the window: which file it shows
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Zone {
@@ -569,7 +569,7 @@ impl Inside for Preview {
 
 /// A copy with its own settings folder is a test: it only writes down what it would have done.
 fn only_said(what: &str) -> bool {
-    let test = std::env::var_os("MAC_SHELL_CONFIG").is_some();
+    let test = std::env::var_os("LUMRA_CONFIG").is_some();
     if test {
         let _ = std::fs::write(cfg::dir().join("preview-did.txt"), what);
     }
@@ -1130,7 +1130,7 @@ impl Win for Shell {
     }
 }
 
-/// The whole program behind "mac-shell preview". Without a file it asks for one.
+/// The whole program behind "lumra preview". Without a file it asks for one.
 pub fn run(file: Option<&str>) -> Result<()> {
     unsafe { OleInitialize(None)? };
     let Some(p) = file.map(PathBuf::from).or_else(ask) else { return Ok(()) };
@@ -1286,7 +1286,7 @@ mod tests {
         }
     }
 
-    /// With MAC_SHELL_PREVIEW set, a picture of the window is written there (PPM): photos, PDFs and messages, light and dark.
+    /// With LUMRA_PREVIEW set, a picture of the window is written there (PPM): photos, PDFs and messages, light and dark.
     #[test]
     fn every_state_can_be_drawn() {
         apart("preview::tests::every_state_can_be_drawn", draw);
@@ -1350,7 +1350,7 @@ mod tests {
             })
             .unwrap();
         assert!(pic.pixels().iter().any(|p| *p != 0));
-        if let Some(p) = std::env::var_os("MAC_SHELL_PREVIEW") {
+        if let Some(p) = std::env::var_os("LUMRA_PREVIEW") {
             let mut out = format!("P6 {} {} 255\n", pic.width() as i32 + 2, pic.height() as i32 + 2).into_bytes();
             out.extend(pic.pixels().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
             std::fs::write(p, out).unwrap();

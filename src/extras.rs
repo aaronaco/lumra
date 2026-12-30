@@ -1,4 +1,4 @@
-//! The icons of other programs in the menu bar, between the Dynamic Island and our own symbols, as menu bar extras on a
+//! The icons of other programs in the menu bar, between the Island and our own symbols, as menu bar extras on a
 //! Mac. A chevron shows and hides the ones that are not always there. Where they come from: tray.rs.
 use crate::{
     app::app,
@@ -101,7 +101,7 @@ fn wanted(c: &Cfg, test: bool) -> (bool, bool) {
 /// Follows the settings. Also a good moment to look whether our window is still in front.
 pub fn layout() {
     let a = app();
-    let (want, may) = wanted(&a.cfg(), std::env::var_os("MAC_SHELL_CONFIG").is_some());
+    let (want, may) = wanted(&a.cfg(), std::env::var_os("LUMRA_CONFIG").is_some());
     if want && !may {
         let _ = std::fs::write(cfg::dir().join("tray-test.txt"), "This copy is a test. It would have taken the icons of all programs. For that it needs \"tray_test = true\" below [bar].\n");
     }
@@ -362,7 +362,7 @@ impl Extras {
     /// What is shown and where, for the tests. No texts of programs.
     pub fn describe(&self, top: i32, bottom: i32) -> String {
         let (c, hide) = (app().cfg(), behind(&app().cfg()));
-        let (want, may) = wanted(&c, std::env::var_os("MAC_SHELL_CONFIG").is_some());
+        let (want, may) = wanted(&c, std::env::var_os("LUMRA_CONFIG").is_some());
         let p = self.plan.borrow();
         let tip = self.tip.borrow().as_ref().and_then(|t| t.place());
         let mut t = format!("wanted={want} allowed={may} on={} front={} open={} rest={} tip={tip:?}\n", tray::on(), tray::in_front(), self.open.get(), p.rest);
@@ -474,7 +474,7 @@ impl Win for Quiet {
 
 impl Tip {
     fn new() -> Result<Self> {
-        let hwnd = create(w!("mac-shell tip"), false)?;
+        let hwnd = create(w!("lumra tip"), false)?;
         attach(hwnd, Rc::new(Quiet));
         Ok(Self { hwnd, surf: Default::default(), text: Default::default(), open: Default::default() })
     }
@@ -660,7 +660,7 @@ mod tests {
         (0..12).map(one).collect()
     }
 
-    /// With MAC_SHELL_TRAY set, a picture of the right half of the bar is written there (PPM), with 0, 3 and 12 icons, the
+    /// With LUMRA_TRAY set, a picture of the right half of the bar is written there (PPM), with 0, 3 and 12 icons, the
     /// chevron closed and open, on a dark and on a light wallpaper, and the texts below them.
     #[test]
     fn every_state_can_be_drawn() {
@@ -717,7 +717,7 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        if let Some(p) = std::env::var_os("MAC_SHELL_TRAY") {
+        if let Some(p) = std::env::var_os("LUMRA_TRAY") {
             let mut out = format!("P6 {} {} 255\n", pic.width() as i32 + 2, pic.height() as i32 + 2).into_bytes();
             out.extend(pic.pixels().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
             std::fs::write(p, out).unwrap();

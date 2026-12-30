@@ -2,8 +2,8 @@
 # It uses mouse messages sent only to our own window. With -Mouse it also drags once with the real mouse, when nobody is using the PC.
 param([string]$Shots = '', [switch]$Mouse)
 $ErrorActionPreference = 'Stop'
-$exe = "$PSScriptRoot\..\target\release\mac-shell.exe"
-if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
+$exe = "$PSScriptRoot\..\target\release\lumra.exe"
+if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
 if (Get-Process charmap -ErrorAction SilentlyContinue) { 'Character Map is open, close it first'; exit 2 }
 if ($Mouse -or $Shots) { . "$PSScriptRoot\guard.ps1" }
 Add-Type -Namespace G -Name W -MemberDefinition @"
@@ -23,12 +23,12 @@ public struct R { public int L, T, Rr, B; } public struct P { public int X, Y; }
 [void][G.W]::SetProcessDpiAwarenessContext([IntPtr]::new(-4))
 $script:bad = 0; $script:down = $false; $clock = [Diagnostics.Stopwatch]::StartNew(); $began = Get-Date
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
-function Win($n) { [G.W]::FindWindow('MacShellWindow', "mac-shell $n") }
+function Win($n) { [G.W]::FindWindow('LumraWindow', "Lumra $n") }
 function Desk { $p = [uint32]0; [void][G.W]::GetWindowThreadProcessId((Win main), [ref]$p); $p }
 function Ghost { [G.W]::IsWindowVisible((Win 'lifted icon')) }
 function Dock { $r = New-Object G.W+R; [void][G.W]::GetWindowRect((Win dock), [ref]$r); $r }
 function Wait($what, $most = 2500) { $t = [Diagnostics.Stopwatch]::StartNew(); while (-not (& $what) -and $t.ElapsedMilliseconds -lt $most) { Start-Sleep -Milliseconds 20 }; $t.ElapsedMilliseconds }
-# One line for every icon, from "mac-shell dock-list".
+# One line for every icon, from "Lumra dock-list".
 function Tiles {
     Remove-Item "$dir\dock.txt" -ErrorAction SilentlyContinue; [void][G.W]::PostMessage((Win main), 0x8002, [IntPtr]5, [IntPtr]0)
     [void](Wait { (Test-Path "$dir\dock.txt") -and (Get-Item "$dir\dock.txt").Length })
@@ -51,9 +51,9 @@ function Let-Go { Send 0x202 $script:hx $script:hy; [void](Wait { -not (Ghost) }
 function Idle { $l = New-Object G.W+L; $l.cb = 8; [void][G.W]::GetLastInputInfo([ref]$l); [Environment]::TickCount - $l.t }
 function Shot($name) { if ($Shots) { Assert-Covered 300 800 1320 400 $cover; & "$PSScriptRoot\shot.ps1" -X 300 -Y 800 -W 1320 -H 400 -Out "$Shots\drag-$name.png" } }
 
-$start = New-Object G.W+P; [void][G.W]::GetCursorPos([ref]$start); $map = $null; $cover = $null; $cfg0 = $env:MAC_SHELL_CONFIG
-$dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-drag-$(Get-Date -Format yyyyMMddHHmmss)"
-New-Item -ItemType Directory $dir | Out-Null; $env:MAC_SHELL_CONFIG = $dir
+$start = New-Object G.W+P; [void][G.W]::GetCursorPos([ref]$start); $map = $null; $cover = $null; $cfg0 = $env:LUMRA_CONFIG
+$dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-drag-$(Get-Date -Format yyyyMMddHHmmss)"
+New-Item -ItemType Directory $dir | Out-Null; $env:LUMRA_CONFIG = $dir
 (Get-Content "$PSScriptRoot\..\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false') | Set-Content "$dir\config.toml"
 $names = 'winver', 'msinfo32', 'dxdiag', 'mstsc'
 Set-Content "$dir\pins.txt" (($names | ForEach-Object { "C:\Windows\System32\$_.exe" }) + 'NotInstalled!App')  # the last one cannot be shown but must stay in the list
@@ -121,10 +121,10 @@ try {
     try { if ($Mouse) { [void][G.W]::SetCursorPos($start.X, $start.Y) } } catch { "could not put the mouse back: $_" }
     try { if ($map -and -not $map.HasExited) { $map.Kill() } } catch { "could not close Character Map: $_" }
     try { if ($cover) { Stop-Process $cover -ErrorAction SilentlyContinue } } catch { }
-    try { & $exe quit; [void](Wait { -not (Get-Process mac-shell -ErrorAction SilentlyContinue) } 4000) } catch { "could not quit: $_" }
-    try { Get-Process mac-shell -ErrorAction SilentlyContinue | Sort-Object StartTime | Stop-Process -Force; & $exe restore } catch { "could not stop it: $_" }
-    try { $env:MAC_SHELL_CONFIG = $cfg0; Remove-Item $dir -Recurse -Force } catch { "could not delete $dir" }
+    try { & $exe quit; [void](Wait { -not (Get-Process lumra -ErrorAction SilentlyContinue) } 4000) } catch { "could not quit: $_" }
+    try { Get-Process lumra -ErrorAction SilentlyContinue | Sort-Object StartTime | Stop-Process -Force; & $exe restore } catch { "could not stop it: $_" }
+    try { $env:LUMRA_CONFIG = $cfg0; Remove-Item $dir -Recurse -Force } catch { "could not delete $dir" }
 }
 $opened = @(Get-Process $names -ErrorAction SilentlyContinue | Where-Object StartTime -gt $began); Check 'no drag opened an app' (-not $opened) "$($opened.Name)"
-Check 'no process left behind' (-not (Get-Process mac-shell -ErrorAction SilentlyContinue)) ("after {0:n0} seconds" -f $clock.Elapsed.TotalSeconds)
+Check 'no process left behind' (-not (Get-Process lumra -ErrorAction SilentlyContinue)) ("after {0:n0} seconds" -f $clock.Elapsed.TotalSeconds)
 if ($script:bad) { "$script:bad check(s) failed"; exit 1 } else { 'all checks passed' }

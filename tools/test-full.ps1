@@ -1,7 +1,7 @@
 # Screen recording against real full-screen apps: a frame that lets the mouse through must not send the dock away.
-param([string]$Exe = "$PSScriptRoot\..\target\release\mac-shell.exe")
+param([string]$Exe = "$PSScriptRoot\..\target\release\lumra.exe")
 $ErrorActionPreference = 'Stop'
-if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
+if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
 Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing, System.Drawing.Primitives, System.Windows.Forms.Primitives, System.ComponentModel.Primitives -TypeDefinition @"
 using System; using System.Drawing; using System.Runtime.InteropServices; using System.Windows.Forms;
 public class Cover : Form { // Frame: like Snipping Tool's while it records. Otherwise: like a game or a video.
@@ -22,11 +22,11 @@ public static class F {
 }
 "@
 [void][F]::SetThreadDpiAwarenessContext([IntPtr]-4)
-$dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-full-$(Get-Date -Format yyyyMMddHHmmss)"
-New-Item -ItemType Directory $dir | Out-Null; $env:MAC_SHELL_CONFIG = $dir
+$dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-full-$(Get-Date -Format yyyyMMddHHmmss)"
+New-Item -ItemType Directory $dir | Out-Null; $env:LUMRA_CONFIG = $dir
 $script:bad = 0
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
-function Win($n) { [F]::FindWindow('MacShellWindow', "mac-shell $n") }
+function Win($n) { [F]::FindWindow('LumraWindow', "Lumra $n") }
 function Dock { [F]::IsWindowVisible((Win dock)) }
 function Edge { [F]::IsWindowVisible((Win edge)) }
 function Bar { ([F]::GetWindowLong((Win bar), -20) -band 8) -ne 0 }
@@ -60,5 +60,5 @@ try {
     & $Exe dock-edge 0; Rest 1800
     Check 'and goes again' (-not (Dock))
 } finally { [void][F]::SetCursorPos($was.X, $was.Y); foreach ($f in $game, $frame) { if ($f) { $f.Close() } }; & $Exe quit; Start-Sleep 2 }
-Check 'no process left behind' (-not (Get-Process mac-shell -ErrorAction SilentlyContinue))
+Check 'no process left behind' (-not (Get-Process lumra -ErrorAction SilentlyContinue))
 if ($script:bad) { "$script:bad check(s) failed"; exit 1 } else { 'all checks passed' }

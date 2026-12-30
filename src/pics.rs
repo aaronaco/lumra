@@ -1,4 +1,4 @@
-//! The pictures of files in Finder: small copies of images, the icons Windows has, and our own drawing of a folder. Only what
+//! The pictures of files in Files: small copies of images, the icons Windows has, and our own drawing of a folder. Only what
 //! is near the part one looks at is kept, and only that is read.
 use crate::{app::App, apps::Pixels, files::Item, gfx::*, icons, signs::{self, Sign, To, sign}};
 use std::{

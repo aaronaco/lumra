@@ -1,8 +1,8 @@
 #!/bin/bash
 # Makes the test VM. Everything is in one folder; nothing here touches another VM.
-# Remove it all: VBoxManage unregistervm mac-signin --delete, then delete the folder.
+# Remove it all: VBoxManage unregistervm lumra-signin --delete, then delete the folder.
 set -e
-V="/c/Program Files/Oracle/VirtualBox/VBoxManage.exe"; N=mac-signin; D='D:\VMs\mac-signin'
+V="/c/Program Files/Oracle/VirtualBox/VBoxManage.exe"; N=lumra-signin; D='D:\VMs\lumra-signin'
 "$V" createvm --name $N --ostype Windows11_64 --basefolder "$D" --register
 # One processor: VirtualBox runs on top of Windows' own hypervisor on this PC. With four, Windows hung for an hour with all
 # of them busy, and with two even the firmware hung while it started the second one (VirtualBox 7.2.6).

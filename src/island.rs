@@ -1,4 +1,4 @@
-//! The Dynamic Island: a small black pill in the middle of the menu bar that grows to show what is happening,
+//! The island: a small black pill in the middle of the menu bar that grows to show what is happening,
 //! such as the song that is playing, a timer, the volume while it changes, or the charger. A click opens it: for the
 //! player, for the timer that runs, or for quick timers and the battery. Everything is drawn here, by us.
 use crate::{
@@ -292,7 +292,7 @@ fn bars(t: f32) -> [f32; 4] {
 impl Island {
     fn new() -> Result<Rc<Self>> {
         // On the bar, or every click there would put the bar in front, and it would take the clicks meant for the pill.
-        let hwnd = create_on(w!("mac-shell island"), false, app().bar.get().map(|b| b.hwnd))?;
+        let hwnd = create_on(w!("lumra island"), false, app().bar.get().map(|b| b.hwnd))?;
         let now = Instant::now();
         let o = Rc::new(Self {
             hwnd,
@@ -324,7 +324,7 @@ impl Island {
             beats: Default::default(),
             started: now,
         });
-        // A timer goes on when mac-shell is started again. One that ended some minutes ago is still told about.
+        // A timer goes on when Lumra is started again. One that ended some minutes ago is still told about.
         let t = std::fs::read_to_string(cfg::dir().join("timer.txt")).ok().and_then(|s| Countdown::read(&s));
         o.timer.set(t);
         if t.is_some_and(|t| t.end != 0 && t.end + STAYS * 1000 < self::now()) {
@@ -1064,7 +1064,7 @@ impl Island {
         if !v.is_empty() {
             v.push(Item::line());
         }
-        v.push(Item::new("Dynamic Island Settings...", || settings::open(settings::ISLAND)));
+        v.push(Item::new("Island Settings...", || settings::open(settings::ISLAND)));
         let (x, y) = ((a.sw as f32 - W * a.scale) / 2.0 + b.left, a.bar.get().map_or(0, |b| b.top()) as f32 + b.bottom + 6.0 * a.scale);
         let _ = a.menu().show(At::Below(x as i32, y as i32), v);
     }

@@ -1,4 +1,4 @@
-What is inside mac-shell and the sign-in page besides their own code.
+What is inside Lumra and the sign-in page besides their own code.
 
 1. windows-rs, the crates "windows" and "windows-*" by Microsoft (https://github.com/microsoft/windows-rs),
    under the MIT License or the Apache License 2.0:

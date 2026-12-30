@@ -1,4 +1,4 @@
-"""Draws assets/mac-shell.ico: the same coloured dots as the Apps icon in the dock."""
+"""Draws assets/lumra.ico: the same coloured dots as the Apps icon in the dock."""
 from PIL import Image, ImageDraw
 n = 1024
 tile = Image.new("RGBA", (n, n))
@@ -14,4 +14,4 @@ colours = [(1, .27, .23), (1, .62, .04), (.2, .78, .35), (.04, .52, 1), (.69, .3
 for i, c in enumerate(colours):
     x, y, q = n * (.27 + .23 * (i % 3)), n * (.27 + .23 * (i // 3)), n * .08
     d.rounded_rectangle((x - q, y - q, x + q, y + q), q * .55, tuple(round(255 * v) for v in c) + (255,))
-tile.resize((256, 256), Image.LANCZOS).save("assets/mac-shell.ico", sizes=[(s, s) for s in (16, 20, 24, 32, 40, 48, 64, 128, 256)])
+tile.resize((256, 256), Image.LANCZOS).save("assets/lumra.ico", sizes=[(s, s) for s in (16, 20, 24, 32, 40, 48, 64, 128, 256)])

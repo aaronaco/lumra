@@ -4,8 +4,8 @@ param([string]$Shots = '')
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\guard.ps1"; . "$PSScriptRoot\camera.ps1"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-$root = Split-Path $PSScriptRoot; $exe = "$root\target\release\mac-shell.exe"
-if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
+$root = Split-Path $PSScriptRoot; $exe = "$root\target\release\lumra.exe"
+if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
 Add-Type -Namespace TA -Name W -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
@@ -19,9 +19,9 @@ public static System.Collections.Generic.List<IntPtr> All() { var v = new System
 public struct R { public int L, T, Rr, B; }
 "@
 Real-Pixels
-$dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-apps-$(Get-Date -Format yyyyMMddHHmmss)"; New-Item -ItemType Directory $dir, "$dir\edge", "$dir\code" | Out-Null; if ($Shots) { New-Item -ItemType Directory -Force $Shots | Out-Null }
+$dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-apps-$(Get-Date -Format yyyyMMddHHmmss)"; New-Item -ItemType Directory $dir, "$dir\edge", "$dir\code" | Out-Null; if ($Shots) { New-Item -ItemType Directory -Force $Shots | Out-Null }
 (Get-Content "$root\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false') | Set-Content "$dir\config.toml" -NoNewline
-$env:MAC_SHELL_CONFIG = $dir; $bad = 0
+$env:LUMRA_CONFIG = $dir; $bad = 0
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
 function Ask($what) { Remove-Item "$dir\$what.txt" -ErrorAction SilentlyContinue; & $exe "$what-list"; for ($i = 0; $i -lt 60 -and -not (Test-Path "$dir\$what.txt"); $i++) { Start-Sleep -Milliseconds 10 }; Start-Sleep -Milliseconds 10; @(Get-Content "$dir\$what.txt" -Encoding utf8) }
 function Genie { $h = @{}; foreach ($l in Ask genie) { $k, $v = $l -split '=', 2; $h[$k] = $v }; $h }
@@ -41,7 +41,7 @@ $apps = @(
 $cover = $null; $began = Get-Date; $mine = @(); $was = New-Object GD.W+P; [void][GD.W]::GetCursorPos([ref]$was)
 try {
     $cover = Start-Cover "$root\assets\folds-dark.png" 100; [void][TA.W]::SetCursorPos(100, 500)
-    Start-Process $exe; Start-Sleep 3; $dock = [GD.W]::FindWindow('MacShellWindow', 'mac-shell dock'); $n = 0
+    Start-Process $exe; Start-Sleep 3; $dock = [GD.W]::FindWindow('LumraWindow', 'Lumra dock'); $n = 0
     foreach ($a in $apps) {
         $n++; if ($a.Contains('Need') -and -not $a.Need) { "      $($a.Name) is not installed, left out"; continue }
         if ($a.Busy -and (Get-Process $a.Busy -ErrorAction SilentlyContinue)) { "      $($a.Name) is already open, left out"; continue }

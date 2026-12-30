@@ -138,7 +138,7 @@ impl Drop for Glass {
 impl Glass {
     pub fn new(c: &Compose) -> Result<Self> {
         unsafe {
-            let class = w!("MacShellGlass");
+            let class = w!("LumraGlass");
             let hi = register(class, Some(proc))?;
             let hwnd = CreateWindowExW(
                 WS_EX_NOREDIRECTIONBITMAP
@@ -147,7 +147,7 @@ impl Glass {
                     | WS_EX_TRANSPARENT
                     | WS_EX_TOPMOST,
                 class,
-                w!("mac-shell glass"),
+                w!("lumra glass"),
                 WS_POPUP,
                 0,
                 0,

@@ -234,7 +234,7 @@ fn description(path: &str) -> Option<String> {
 }
 
 /// Windows itself, and this desktop.
-pub const ALWAYS: [&str; 13] = ["explorer.exe", "svchost.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe", "lsass.exe", "smss.exe", "dwm.exe", "fontdrvhost.exe", "logonui.exe", "sihost.exe", "mac-shell.exe"];
+pub const ALWAYS: [&str; 13] = ["explorer.exe", "svchost.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe", "lsass.exe", "smss.exe", "dwm.exe", "fontdrvhost.exe", "logonui.exe", "sihost.exe", "lumra.exe"];
 
 /// Whether Windows cannot do without it, or it is this desktop itself. These cannot be stopped here.
 pub fn needed(g: &Group) -> bool {
@@ -399,9 +399,9 @@ mod tests {
     /// Only ends a program that this test has started itself.
     #[test]
     fn force_quit_ends_all_of_one_program() {
-        let dir = std::env::temp_dir().join(format!("mac-shell-force-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lumra-force-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let exe = dir.join(format!("mac-shell-dummy-{}.exe", std::process::id()));
+        let exe = dir.join(format!("lumra-dummy-{}.exe", std::process::id()));
         std::fs::copy(std::env::var("SystemRoot").unwrap() + "\\System32\\ping.exe", &exe).unwrap();
         let mut two: Vec<_> = (0..2).map(|_| std::process::Command::new(&exe).args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap()).collect();
         let key = exe.file_name().unwrap().to_string_lossy().to_lowercase();

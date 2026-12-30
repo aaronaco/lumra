@@ -60,7 +60,7 @@ struct One {
 
 impl One {
     fn new(card: Card) -> Result<Rc<Self>> {
-        let hwnd = create(w!("mac-shell widget"), false)?;
+        let hwnd = create(w!("lumra widget"), false)?;
         let text = if card.kind == Kind::Notes { note::load(&note::file(card.no)) } else { Default::default() };
         let one = Rc::new(Self {
             hwnd,
@@ -957,7 +957,7 @@ fn what(h: HWND) -> Option<Is> {
 
 impl Outline {
     fn new() -> Result<Rc<Self>> {
-        let hwnd = create(w!("mac-shell widget place"), false)?;
+        let hwnd = create(w!("lumra widget place"), false)?;
         let o = Rc::new(Self { hwnd, pace: Pace::new(hwnd, STEP) });
         attach(hwnd, o.clone());
         Ok(o)
@@ -1108,7 +1108,7 @@ mod tests {
         }
     }
 
-    /// With MAC_SHELL_WIDGETS set, a picture is written there (PPM): all widgets in both sizes, more states of them, and the
+    /// With LUMRA_WIDGETS set, a picture is written there (PPM): all widgets in both sizes, more states of them, and the
     /// gallery, light and dark.
     #[test]
     fn every_state_can_be_drawn() {
@@ -1176,7 +1176,7 @@ mod tests {
             .unwrap();
         assert!(pic.pixels().iter().filter(|p| **p >> 24 == 255).count() > (wide * high) as usize * 9 / 10);
         assert_ne!(App::ink_on(true, 1.0).r, App::ink_on(false, 1.0).r);
-        if let Some(p) = std::env::var_os("MAC_SHELL_WIDGETS") {
+        if let Some(p) = std::env::var_os("LUMRA_WIDGETS") {
             let mut out = format!("P6 {} {} 255\n", pic.width() as i32 + 2, pic.height() as i32 + 2).into_bytes();
             out.extend(pic.pixels().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
             std::fs::write(p, out).unwrap();

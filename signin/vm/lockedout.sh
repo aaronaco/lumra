@@ -3,7 +3,7 @@
 # switches the page off in the Start menu. The VM normally signs in by itself after a start, so that is off for this.
 cd "$(dirname "$0")/.." && . vm/vm.sh
 check() { if [ "$2" = "$3" ]; then echo "PASS  $1"; else echo "FAIL  $1 (is $2, not $3)"; fi; }
-where() { shot where; python D:/codes/mac-shell/signin/vm/where.py where | tr -d '\r'; }
+where() { shot where; python D:/codes/lumra/signin/vm/where.py where | tr -d '\r'; }
 own() { for i in $(seq ${1:-15}); do case $(where) in p*) echo yes; return;; esac; [ $((i % 4)) = 3 ] && space; sleep 1; done; echo no; }
 WL='HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
 # Cutting the power loses what Windows has not written to the disk yet, so this waits for it and looks.
@@ -14,7 +14,7 @@ step2() { local w; for i in $(seq 30); do w=$(where); case $w in p*) break;; esa
   shot l-2-after-the-start; check "after the start Windows' own sign-in is there ($w)" "${w:0:1}" p; }
 step3() { unlock; for i in $(seq 20); do open 2>/dev/null && break; sleep 3; done; check 'it lets us in' "$(open && echo open)" open
   check 'the language bar stays hidden, also after losing the power right after installing' "$(root 'reg query HKU\.DEFAULT\Software\Microsoft\CTF\LangBar /v ShowStatus' | grep -ao '0x[0-9]*')" 0x3; glog | tr -d '\000' | tail -3; }
-step4() { keys e0 5b e0 db; sleep 4; typetext 'Mac sign-in'; sleep 5; shot l-3-start-menu; enter; sleep 20
+step4() { keys e0 5b e0 db; sleep 4; typetext 'Lumra Sign-in'; sleep 5; shot l-3-start-menu; enter; sleep 20
   question || { echo 'pressing Enter once more'; enter; sleep 20; }; shot l-4-question; }
 # A click, because the question can open behind what has the keyboard when the VM is busy.
 step5() { powershell -NoProfile -File vm/mouse.ps1 584 450; yes_box; for i in 1 2 3 4 5 6 7 8; do sleep 2; [ "$(gcmd "$O\\signin.exe status" | cut -d: -f1)" = off ] && break; done; sleep 2; shot l-5-done; enter; check 'it is off' "$(gcmd "$O\\signin.exe status" | cut -d: -f1)" off; }

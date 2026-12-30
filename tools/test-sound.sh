@@ -1,19 +1,19 @@
 #!/bin/bash
-# Sound devices that go and come back while the desktop runs, inside the test VM of mac-signin (it needs a sound card there:
-# VBoxManage modifyvm mac-signin --audio-driver null --audio-controller hda --audio-enabled on). Another program can be
-# given to compare: tools/test-sound.sh 'D:\old\mac-shell.exe'.
+# Sound devices that go and come back while the desktop runs, inside the test VM of lumra-signin (it needs a sound card there:
+# VBoxManage modifyvm lumra-signin --audio-driver null --audio-controller hda --audio-enabled on). Another program can be
+# given to compare: tools/test-sound.sh 'D:\old\lumra.exe'.
 cd "$(dirname "$0")/.." && . signin/vm/vm.sh
-D='C:\t\ms'; bad=0; exe=${1:-'D:\codes\mac-shell\target\release\mac-shell.exe'}
+D='C:\t\ms'; bad=0; exe=${1:-'D:\codes\lumra\target\release\lumra.exe'}
 r() { gcmd "$1" 2>/dev/null; }
 check() { if [ "$1" = 0 ]; then echo "PASS $2 ${3:-}"; else echo "FAIL $2 ${3:-}"; bad=$((bad + 1)); fi; }
-ids() { r 'tasklist /fo csv /nh' | grep -i '^"mac-shell.exe"' | cut -d'"' -f4 | sort -n | tr '\n' ' '; }
-crashes() { r 'wevtutil qe Application /c:200 /rd:true /f:text /q:*[System[(EventID=1000)]]' | grep -ci 'faulting application name: mac-shell'; }
+ids() { r 'tasklist /fo csv /nh' | grep -i '^"lumra.exe"' | cut -d'"' -f4 | sort -n | tr '\n' ' '; }
+crashes() { r 'wevtutil qe Application /c:200 /rd:true /f:text /q:*[System[(EventID=1000)]]' | grep -ci 'faulting application name: Lumra'; }
 unlock || exit 1
-r "$D\\go.cmd quit & ping -n 3 127.0.0.1 >nul & taskkill /f /im mac-shell.exe & md $D\\cfg" >/dev/null
+r "$D\\go.cmd quit & ping -n 3 127.0.0.1 >nul & taskkill /f /im lumra.exe & md $D\\cfg" >/dev/null
 sed 's/\r$//' config.default.toml > $H/config.toml
-printf '%s\r\n' '@set MAC_SHELL_CONFIG=C:\t\ms\cfg' '@C:\t\ms\mac-shell.exe %*' > $H/go.cmd
-printf '%s\r\n' '@set MAC_SHELL_CONFIG=C:\t\ms\cfg' '@start "" C:\t\ms\mac-shell.exe' > $H/desk.cmd
-for f in "$exe" 'D:\codes\mac-shell\assets\Inter.ttf' "$W\\go.cmd" "$W\\desk.cmd"; do put "$f" $D | grep -i error; done
+printf '%s\r\n' '@set LUMRA_CONFIG=C:\t\ms\cfg' '@C:\t\ms\lumra.exe %*' > $H/go.cmd
+printf '%s\r\n' '@set LUMRA_CONFIG=C:\t\ms\cfg' '@start "" C:\t\ms\lumra.exe' > $H/desk.cmd
+for f in "$exe" 'D:\codes\lumra\assets\Inter.ttf' "$W\\go.cmd" "$W\\desk.cmd"; do put "$f" $D | grep -i error; done
 put "$W\\config.toml" "$D\\cfg" | grep -i error
 dev=$(root 'pnputil /enum-devices /class MEDIA /connected' | sed -n 's/^Instance ID: *//p' | head -1)
 [ -n "$dev" ]; check $? 'the VM has a sound card'; [ -n "$dev" ] || exit 1

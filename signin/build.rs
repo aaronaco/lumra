@@ -9,6 +9,6 @@ fn main() {
     println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
     println!("cargo:rustc-link-arg-bins=/MANIFESTINPUT:{dir}\\signin.manifest");
     println!("cargo:rustc-link-arg-bins=/MANIFESTUAC:NO"); // it is in there already
-    version::put("bins", "signin.exe", "Mac sign-in setup", Some("../assets/mac-shell.ico"));
-    version::put("cdylib", "mac_signin.dll", "Mac sign-in page", None);
+    version::put("bins", "signin.exe", "Lumra Sign-in setup", Some("../assets/lumra.ico"));
+    version::put("cdylib", "lumra_signin.dll", "Lumra sign-in page", None);
 }

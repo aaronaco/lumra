@@ -23,7 +23,7 @@ struct Seen {
     fills: bool,   // covers the whole screen
     through: bool, // the mouse goes through it
     above: bool,   // always on top, like a small toolbar
-    ours: bool,    // Mission Control
+    ours: bool,    // Overview
 }
 
 /// Windows says there is a full-screen app. False when that is only a frame with ordinary windows behind it.

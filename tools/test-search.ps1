@@ -2,8 +2,8 @@
 param([string]$Shots = '')
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\guard.ps1"
-$exe = "$PSScriptRoot\..\target\release\mac-shell.exe"
-if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
+$exe = "$PSScriptRoot\..\target\release\lumra.exe"
+if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
 Add-Type -Namespace S -Name W -MemberDefinition @"
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
@@ -12,13 +12,13 @@ Add-Type -Namespace S -Name W -MemberDefinition @"
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
 [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
 "@
-$dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-search-$(Get-Date -Format yyyyMMddHHmmss)"
+$dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-search-$(Get-Date -Format yyyyMMddHHmmss)"
 New-Item -ItemType Directory $dir | Out-Null
 (Get-Content "$PSScriptRoot\..\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false') | Set-Content "$dir\config.toml"
-$env:MAC_SHELL_CONFIG = $dir
+$env:LUMRA_CONFIG = $dir
 $script:bad = 0
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
-function Desk { $p = [uint32]0; [void][S.W]::GetWindowThreadProcessId([S.W]::FindWindow('MacShellWindow', 'mac-shell main'), [ref]$p); $p }
+function Desk { $p = [uint32]0; [void][S.W]::GetWindowThreadProcessId([S.W]::FindWindow('LumraWindow', 'Lumra main'), [ref]$p); $p }
 function Enter-Text($t) { foreach ($c in $t.ToCharArray()) { [void][S.W]::PostMessage($w, 0x102, [IntPtr][int]$c, [IntPtr]0) } }
 function Key($k) { [void][S.W]::PostMessage($w, 0x100, [IntPtr]$k, [IntPtr]0) }
 function List { & $exe search-list; Start-Sleep -Milliseconds 350; Get-Content "$dir\search.txt" }
@@ -26,7 +26,7 @@ function Shot($n) { if ($Shots) { Assert-Covered 440 120 1040 830 $back; & "$PSS
 $back = Start-Cover -Seconds 75
 try {
     Start-Process $exe; Start-Sleep 4; $first = Desk
-    $w = [S.W]::FindWindow('MacShellWindow', 'mac-shell search')
+    $w = [S.W]::FindWindow('LumraWindow', 'Lumra search')
     $hk = @(Get-Content "$dir\hotkey.txt"); Check 'all three shortcuts registered' (@($hk -match 'ready').Count -eq 3) ($hk -join ', ')
     # the real shortcut, Alt+Space
     foreach ($e in @(0x12, 0), @(0x20, 0), @(0x20, 2), @(0x12, 2)) { [S.W]::keybd_event($e[0], 0, $e[1], [UIntPtr]::Zero) }
@@ -45,11 +45,11 @@ try {
     $made = @()
     foreach ($d in Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3 AND FileSystem='NTFS'") {
         $at = if ($d.DeviceID -eq $env:SystemDrive) { [Environment]::GetFolderPath('MyDocuments') } else { "$($d.DeviceID)\" }
-        $f = Join-Path $at "macshelltest$PID$($d.DeviceID[0]).txt"
+        $f = Join-Path $at "lumratest$PID$($d.DeviceID[0]).txt"
         try { Set-Content $f 'made by test-search.ps1' -ErrorAction Stop; $made += $f } catch { "      cannot write to $($d.DeviceID), left out" }
     }
     try {
-        Key 0x1B; Key 0x1B; Start-Sleep 1; & $exe search; Start-Sleep 1; Enter-Text "macshelltest$PID"; Start-Sleep 1; $l = (List) -join "`n"
+        Key 0x1B; Key 0x1B; Start-Sleep 1; & $exe search; Start-Sleep 1; Enter-Text "lumratest$PID"; Start-Sleep 1; $l = (List) -join "`n"
         foreach ($f in $made) { Check "finds a file that was just made on $($f.Substring(0, 2))" ($l.Contains($f.Replace('\', '\\')) -or $l.Contains($f)) }
     } finally { $made | ForEach-Object { Remove-Item -LiteralPath $_ } }
     Key 0x1B; Enter-Text "a b&c"; Start-Sleep -Milliseconds 500; $l = List; Check 'web search is last and encoded' ($l[-1] -match 'a%20b%26c')
@@ -64,7 +64,7 @@ try {
     & $exe apps; Start-Sleep 3; $l = List; Check 'the app grid fills' ($l[0] -match 'grid=true.*results=(\d+)' -and [int]$Matches[1] -gt 20) $l[0]; Shot 'search2'
     & $exe apps; Start-Sleep -Milliseconds 400; Check 'closes again' (-not [S.W]::IsWindowVisible($w))
     Check 'no crash happened' ($first -and (Desk) -eq $first)
-    Get-Process mac-shell | ForEach-Object { "      memory: private $([math]::Round($_.PrivateMemorySize64/1MB,1)) MB, working set $([math]::Round($_.WorkingSet64/1MB,1)) MB" }
+    Get-Process lumra | ForEach-Object { "      memory: private $([math]::Round($_.PrivateMemorySize64/1MB,1)) MB, working set $([math]::Round($_.WorkingSet64/1MB,1)) MB" }
 } finally { & $exe quit; Start-Sleep 1; if (-not $back.HasExited) { Stop-Process $back -ErrorAction SilentlyContinue } }
-Check 'no process left behind' (-not (Get-Process mac-shell -ErrorAction SilentlyContinue))
+Check 'no process left behind' (-not (Get-Process lumra -ErrorAction SilentlyContinue))
 if ($script:bad) { "$script:bad check(s) failed"; exit 1 } else { 'all checks passed' }

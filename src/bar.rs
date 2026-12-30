@@ -71,7 +71,7 @@ pub struct Bar {
 impl Bar {
     pub fn new() -> Result<Rc<Self>> {
         let b = Rc::new(Self {
-            hwnd: create(w!("mac-shell bar"), false)?,
+            hwnd: create(w!("lumra bar"), false)?,
             surf: Default::default(),
             zones: Default::default(),
             opened: Cell::new(None),
@@ -428,7 +428,7 @@ pub fn ask(restart: bool) -> Result<()> {
 
 fn shutdown(args: &str) {
     // A copy with its own settings folder is a test: it only writes down what it would have done.
-    if std::env::var_os("MAC_SHELL_CONFIG").is_some() {
+    if std::env::var_os("LUMRA_CONFIG").is_some() {
         let _ = std::fs::write(crate::cfg::dir().join("shutdown.txt"), args);
         return;
     }
@@ -457,8 +457,8 @@ fn logo_items() -> Vec<Item> {
         Item::new("Restart...", || { let _ = ask(true); }),
         Item::new("Shut Down...", || { let _ = ask(false); }),
         Item::line(),
-        Item::new("Restart mac-shell", crate::restart),
-        Item::new("Quit mac-shell", || unsafe { PostQuitMessage(0) }),
+        Item::new("Restart Lumra", crate::restart),
+        Item::new("Quit Lumra", || unsafe { PostQuitMessage(0) }),
     ]
 }
 

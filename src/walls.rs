@@ -111,7 +111,7 @@ pub fn remember(p: &Path) {
 /// Makes this the picture of the desktop, filling the screen. Windows fades it in, and that takes a moment.
 fn set(p: &Path) -> Result<()> {
     // A copy with its own settings folder is a test: it only writes down what it would have done.
-    if std::env::var_os("MAC_SHELL_CONFIG").is_some() {
+    if std::env::var_os("LUMRA_CONFIG").is_some() {
         return Ok(fs::write(cfg::dir().join("wallpaper.txt"), p.display().to_string())?);
     }
     unsafe {

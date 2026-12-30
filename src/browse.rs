@@ -1,4 +1,4 @@
-//! Finder: a light window for files, for those who like the look. File Explorer stays as it is.
+//! Files: a light window for files, for those who like the look. File Explorer stays as it is.
 use crate::{
     app::app,
     apps, cfg,
@@ -9,7 +9,7 @@ use crate::{
     folder::*,
     icons,
     menu::{At, Item as Entry},
-    own::{self, FINDER, Frame, Inside},
+    own::{self, FILES, Frame, Inside},
     pace::Pace,
     peek::Peek,
     pics::{Pics, is_image, wishes},
@@ -30,7 +30,7 @@ use windows::{
     core::*,
 };
 
-/// "Open in Preview" in the menu, for pictures and PDFs. It needs "mac-shell preview <file>".
+/// "Open in Preview" in the menu, for pictures and PDFs. It needs "lumra preview <file>".
 const PREVIEW: bool = true;
 
 const LIST: u32 = WM_APP + 21; // the reader has something
@@ -65,7 +65,7 @@ struct Then {
     rename: bool, // a new folder wants a name
 }
 
-struct Finder {
+struct Browse {
     frame: Frame,
     view: RefCell<View>,
     pics: Pics,
@@ -120,10 +120,10 @@ impl Past {
 }
 
 fn past_file() -> PathBuf {
-    cfg::dir().join("finder-view.txt")
+    cfg::dir().join("files-view.txt")
 }
 fn added_file() -> PathBuf {
-    cfg::dir().join("finder-sidebar.txt")
+    cfg::dir().join("files-sidebar.txt")
 }
 /// The folders that the user put into the sidebar.
 fn added() -> Vec<PathBuf> {
@@ -134,7 +134,7 @@ fn down(k: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(k.0 as i32) < 0 }
 }
 
-impl Inside for Finder {
+impl Inside for Browse {
     fn frame(&self) -> &Frame {
         &self.frame
     }
@@ -191,7 +191,7 @@ impl Inside for Finder {
     }
 }
 
-impl Finder {
+impl Browse {
     fn hwnd(&self) -> HWND {
         self.frame.hwnd
     }
@@ -1243,7 +1243,7 @@ impl Finder {
 
     /// What is shown and where everything is on the screen, for the tests. Names only when it is a test, with files of its own.
     fn describe(&self) -> String {
-        let test = std::env::var_os("MAC_SHELL_CONFIG").is_some();
+        let test = std::env::var_os("LUMRA_CONFIG").is_some();
         let (s, p, v) = (app().scale, self.frame.corner(), self.view.borrow());
         let name = |i: usize| if test { v.items[i].name() } else { String::new() };
         let (n, bytes) = self.pics.size();
@@ -1276,7 +1276,7 @@ impl Finder {
 }
 
 /// The side of the window that files are dragged to.
-struct Hand(Rc<Finder>);
+struct Hand(Rc<Browse>);
 
 impl Drops for Hand {
     fn over(&self, _: &[PathBuf], x: i32, y: i32) -> Option<Goal> {
@@ -1323,11 +1323,11 @@ impl Drops for Hand {
     }
 }
 
-/// Another window of Finder.
+/// Another window of Files.
 fn window(dir: Option<&Path>) {
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
     if let Ok(e) = std::env::current_exe() {
-        let _ = std::process::Command::new(e).arg(FINDER.word).args(dir).spawn();
+        let _ = std::process::Command::new(e).arg(FILES.word).args(dir).spawn();
     }
 }
 
@@ -1342,7 +1342,7 @@ fn preview(p: &Path) {
     }
 }
 
-struct Shell(Rc<Finder>);
+struct Shell(Rc<Browse>);
 
 impl Win for Shell {
     fn msg(&self, h: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
@@ -1496,7 +1496,7 @@ impl Win for Shell {
                         let _ = ShowWindow(h, SW_HIDE);
                     }
                 }
-                crate::COMMAND if w.0 == 0 => drop(std::fs::write(cfg::dir().join("finder-list.txt"), me.describe())),
+                crate::COMMAND if w.0 == 0 => drop(std::fs::write(cfg::dir().join("files-list.txt"), me.describe())),
                 crate::COMMAND => {}
                 _ => return None,
             }
@@ -1505,15 +1505,15 @@ impl Win for Shell {
     }
 }
 
-/// The whole program behind "mac-shell finder [folder]". A file is shown in its folder.
+/// The whole program behind "lumra files [folder]". A file is shown in its folder.
 pub fn run(what: Option<PathBuf>) -> Result<()> {
     let past = Past::read(&std::fs::read_to_string(past_file()).unwrap_or_default());
     let s = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() } as f32 / 96.0;
     let room = |i| unsafe { GetSystemMetrics(i) } as f32 / s;
     let size = (past.size.0.min(room(SM_CXSCREEN) - 40.0).max(LEAST.0), past.size.1.min(room(SM_CYSCREEN) - 120.0).max(LEAST.1));
-    let frame = Frame::new(&FINDER, size.0, size.1, Some(LEAST))?;
+    let frame = Frame::new(&FILES, size.0, size.1, Some(LEAST))?;
     let h = frame.hwnd;
-    let me = Rc::new(Finder {
+    let me = Rc::new(Browse {
         view: RefCell::new(View { size: frame.size(), mode: past.mode, sort: past.sort, hidden: past.hidden, usual: usual(), ..Default::default() }),
         pics: Pics::new(h, IMAGE),
         reader: Reader::new(h, LIST, CHANGED),

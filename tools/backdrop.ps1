@@ -4,7 +4,7 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace N -Name D -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c);'
 [void][N.D]::SetProcessDpiAwarenessContext([IntPtr]::new(-4))
 $f = New-Object Windows.Forms.Form
-$f.FormBorderStyle = 'None'; $f.StartPosition = 'Manual'; $f.Text = 'mac-shell test backdrop'
+$f.FormBorderStyle = 'None'; $f.StartPosition = 'Manual'; $f.Text = 'Lumra test backdrop'
 $f.ShowInTaskbar = $false  # so it does not get an icon in the dock
 $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
 $f.SetBounds(0, 0, $b.Width, $b.Height - 2)  # not quite full screen, so it is not treated as a game

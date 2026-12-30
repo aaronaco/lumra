@@ -4,8 +4,8 @@ param([string]$Shots = '')
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\guard.ps1"
 Add-Type -AssemblyName System.Windows.Forms
-$exe = (Resolve-Path "$PSScriptRoot\..\target\release\mac-shell.exe").Path
-if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
+$exe = (Resolve-Path "$PSScriptRoot\..\target\release\lumra.exe").Path
+if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
 Add-Type -Namespace T -Name W -MemberDefinition @"
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -17,12 +17,12 @@ Add-Type -Namespace T -Name W -MemberDefinition @"
 [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
 "@
 Real-Pixels
-$dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-clips-$(Get-Date -Format yyyyMMddHHmmss)"; New-Item -ItemType Directory $dir | Out-Null
+$dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-clips-$(Get-Date -Format yyyyMMddHHmmss)"; New-Item -ItemType Directory $dir | Out-Null
 (Get-Content "$PSScriptRoot\..\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false').Replace('clipboard = false', 'clipboard = true') | Set-Content "$dir\config.toml"
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe "/out:$dir\typing.exe" "$PSScriptRoot\testapp.cs" | Out-Null
-$env:MAC_SHELL_CONFIG = $dir; $script:bad = 0
+$env:LUMRA_CONFIG = $dir; $script:bad = 0
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
-function Win($n) { [T.W]::FindWindow('MacShellWindow', "mac-shell $n") }
+function Win($n) { [T.W]::FindWindow('LumraWindow', "Lumra $n") }
 function Desk { $p = [uint32]0; [void][T.W]::GetWindowThreadProcessId((Win main), [ref]$p); $p }
 function Ask($what, $file) { Remove-Item "$dir\$file" -ErrorAction SilentlyContinue; & $exe $what; for ($i = 0; $i -lt 60 -and -not ((Test-Path "$dir\$file") -and (Get-Item "$dir\$file").Length); $i++) { Start-Sleep -Milliseconds 25 }; Start-Sleep -Milliseconds 30; @(Get-Content "$dir\$file") }
 function List { Ask 'search-list' 'search.txt' }
@@ -73,5 +73,5 @@ try {
     & $exe quit; Start-Sleep 1; foreach ($q in $back, $app) { if ($q -and -not $q.HasExited) { Stop-Process $q -ErrorAction SilentlyContinue } }
     if ($n) { [Windows.Forms.Clipboard]::SetDataObject($mine, $true, 10, 100) } else { [Windows.Forms.Clipboard]::Clear() }
 }
-Check 'no process left behind' (-not (Get-Process mac-shell -ErrorAction SilentlyContinue))
+Check 'no process left behind' (-not (Get-Process lumra -ErrorAction SilentlyContinue))
 if ($script:bad) { "$script:bad check(s) failed"; exit 1 } else { 'all checks passed' }

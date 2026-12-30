@@ -1,5 +1,5 @@
-//! What a Finder window shows: where everything is, what lies under the mouse and how it looks. The window that brings it to
-//! life is in finder.rs.
+//! What a Files window shows: where everything is, what lies under the mouse and how it looks. The window that brings it to
+//! life is in browse.rs.
 use crate::{
     app::App,
     explorer::Goal,
@@ -1183,7 +1183,7 @@ mod tests {
         assert!((1..9).contains(&spot(&g, 12.0, &f, r, 125.0)));
     }
 
-    /// With MAC_SHELL_FINDER set, a picture of each state is written there (PPM), light on the left and dark on the right.
+    /// With LUMRA_FILES set, a picture of each state is written there (PPM), light on the left and dark on the right.
     #[test]
     fn every_state_can_be_drawn() {
         let g = Gfx::new().unwrap();
@@ -1251,7 +1251,7 @@ mod tests {
             })
             .unwrap();
         assert!(pic.pixels().iter().any(|p| *p != 0));
-        if let Some(p) = std::env::var_os("MAC_SHELL_FINDER") {
+        if let Some(p) = std::env::var_os("LUMRA_FILES") {
             let mut out = format!("P6 {} {} 255\n", pic.width() as i32 + 2, pic.height() as i32 + 2).into_bytes();
             out.extend(pic.pixels().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
             std::fs::write(p, out).unwrap();

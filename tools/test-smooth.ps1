@@ -1,7 +1,7 @@
 # Measures how smoothly the dock follows the mouse, and whether the icons shake: a scripted sweep from end to end and back, 125 positions per second like a normal mouse.
-param([string]$Exe = "$PSScriptRoot\..\target\release\mac-shell.exe", [int]$Sweeps = 4, [string]$Keep = '')
+param([string]$Exe = "$PSScriptRoot\..\target\release\lumra.exe", [int]$Sweeps = 4, [string]$Keep = '')
 $ErrorActionPreference = 'Stop'
-if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
+if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
 Add-Type -TypeDefinition @"
 using System; using System.Diagnostics; using System.Runtime.InteropServices; using System.Threading;
 public static class Sweep {
@@ -10,7 +10,7 @@ public static class Sweep {
   [DllImport("kernel32.dll")] public static extern bool QueryProcessCycleTime(IntPtr h, out ulong c);
   [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint p);
   [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint p);
-  static void To(int x) { PostMessage(FindWindow("MacShellWindow", "mac-shell main"), 0x8002, (IntPtr)10, (IntPtr)x); }
+  static void To(int x) { PostMessage(FindWindow("LumraWindow", "Lumra main"), 0x8002, (IntPtr)10, (IntPtr)x); }
   public static void Run(int from, int to, int sweeps) {
     timeBeginPeriod(1); var sw = Stopwatch.StartNew(); int n = 0;
     for (int s = 0; s < sweeps; s++) for (int i = 0; i <= 125; i++) {       // one second from one end to the other
@@ -22,14 +22,14 @@ public static class Sweep {
   }
 }
 "@
-$dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-smooth-$(Get-Date -Format yyyyMMddHHmmss)"
+$dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-smooth-$(Get-Date -Format yyyyMMddHHmmss)"
 New-Item -ItemType Directory $dir | Out-Null
-$pins = Join-Path $env:USERPROFILE '.config\mac-shell\pins.txt'
+$pins = Join-Path $env:USERPROFILE '.config\lumra\pins.txt'
 if (Test-Path $pins) { Copy-Item $pins $dir }  # the same icons as in daily use
-$env:MAC_SHELL_CONFIG = $dir; $env:MAC_SHELL_TRACE = '1'
+$env:LUMRA_CONFIG = $dir; $env:LUMRA_TRACE = '1'
 try {
     Start-Process $Exe; Start-Sleep 5
-    $p = Get-Process mac-shell | Sort-Object StartTime | Select-Object -Last 1
+    $p = Get-Process lumra | Sort-Object StartTime | Select-Object -Last 1
     $mhz = (Get-CimInstance Win32_Processor).MaxClockSpeed; $a = $b = [uint64]0
     [void][Sweep]::QueryProcessCycleTime($p.Handle, [ref]$a); $t = [Diagnostics.Stopwatch]::StartNew()
     [Sweep]::Run(440, 1480, $Sweeps); $ms = $t.ElapsedMilliseconds

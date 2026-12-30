@@ -18,7 +18,7 @@ fresh() { [ "$(see)" = desktop ] || in_ >/dev/null; [ "$(see)" = desktop ] || { 
 restart() { gcmd 'shutdown /r /t 0' >/dev/null; until_ other 30 >/dev/null; sleep 10; }
 clean() { sleep 1; keys 0e 8e 0e 8e 0e 8e; sleep 1; }
 t_setup() { [ "$(see)" = desktop ] || in_ >/dev/null; idle; root "reg add \"$WL\" /v AutoAdminLogon /d 0 /f" >/dev/null; pack; root 'C:\t\pack\signin.exe install pin --straight' | tail -1; root "del $O\\alone.txt" >/dev/null
-  check 'the new page is in the VM' "$(root "certutil -hashfile $O\\mac_signin.dll SHA256" | grep -aoE '^[0-9a-f]{64}')" "$(sha256sum target/pack/mac_signin.dll | cut -c1-64)"; }
+  check 'the new page is in the VM' "$(root "certutil -hashfile $O\\lumra_signin.dll SHA256" | grep -aoE '^[0-9a-f]{64}')" "$(sha256sum target/pack/lumra_signin.dll | cut -c1-64)"; }
 t_start() { fresh; restart; check 'after a start our page is there' $(until_ ours) ours; clean; shot n-start; typefile wrong.txt; enter; sleep 4; idle; check 'a wrong PIN is refused, and the page stays' $(see) ours; check 'the right one signs in' $(in_) desktop; idle
   check 'with the wallpaper' $(has 'wallpaper true') 1; check 'and Windows said no once' $(has 'says c000006d') 1; check 'and no note stays' $(alone) gone; }
 t_signout() { fresh; keys e0 5b 13 93 e0 db; sleep 4; typetext 'shutdown /l'; sleep 1; enter; sleep 8; check 'after signing out our page is there' $(until_ ours) ours; check 'and the PIN signs in' $(in_) desktop; idle; check 'with nobody signed in before' $(has 'may come: true') 1; check 'and no note stays' $(alone) gone; }

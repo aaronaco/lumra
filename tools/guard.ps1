@@ -1,4 +1,4 @@
-# Keeps the tests away from the user's own windows: real clicks and keys only go to the copy of mac-shell under test,
+# Keeps the tests away from the user's own windows: real clicks and keys only go to the copy of Lumra under test,
 # and pictures are only taken while nothing but our own wallpaper and windows can be in them.
 Add-Type -Namespace GD -Name W -MemberDefinition @"
 [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(P p);
@@ -16,7 +16,7 @@ function Test-Ours([IntPtr]$h, [int[]]$more = @()) {
     $p = [uint32]0; [void][GD.W]::GetWindowThreadProcessId([GD.W]::GetAncestor($h, 2), [ref]$p)
     if ($more -contains $p) { return $true }
     $q = Get-Process -Id $p -ErrorAction SilentlyContinue
-    [bool]($q -and $q.Name -eq 'mac-shell' -and $q.Path -like '*\target\release\mac-shell.exe')
+    [bool]($q -and $q.Name -eq 'lumra' -and $q.Path -like '*\target\release\lumra.exe')
 }
 function Real-Pixels { [void][GD.W]::SetThreadDpiAwarenessContext([IntPtr]::new(-4)) }
 function Assert-Ours([int[]]$more = @()) {
@@ -30,7 +30,7 @@ function Start-Cover([string]$Picture = '', [int]$Seconds = 30) {
     $more = if ($Picture) { "-Picture `"$Picture`"" } else { '' }
     $b = Start-Process (Get-Process -Id $PID).Path -ArgumentList "-NoProfile -WindowStyle Hidden -File `"$PSScriptRoot\backdrop.ps1`" -Seconds $Seconds $more" -PassThru -WindowStyle Hidden
     for ($i = 0; $i -lt 200; $i++) {
-        $h = [GD.W]::FindWindow([NullString]::Value, 'mac-shell test backdrop')
+        $h = [GD.W]::FindWindow([NullString]::Value, 'Lumra test backdrop')
         if ($h -ne [IntPtr]::Zero -and [GD.W]::IsWindowVisible($h)) {
             foreach ($top in -1, -2) { [void][GD.W]::SetWindowPos($h, [IntPtr]$top, 0, 0, 0, 0, 0x13) } # above all normal windows, without taking the keyboard
             Start-Sleep -Milliseconds 400; return $b

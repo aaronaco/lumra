@@ -4,8 +4,8 @@
 # With -Shots it also takes pictures, over a cover with our own wallpaper.
 param([string]$Shots = '')
 $ErrorActionPreference = 'Stop'
-$root = Split-Path $PSScriptRoot; $exe = "$root\target\release\mac-shell.exe"
-if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
+$root = Split-Path $PSScriptRoot; $exe = "$root\target\release\lumra.exe"
+if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
 . "$PSScriptRoot\guard.ps1"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -Namespace DS -Name W -MemberDefinition @"
@@ -22,7 +22,7 @@ public struct R { public int L, T, Rr, B; }
 Real-Pixels
 $script:bad = 0; $clock = [Diagnostics.Stopwatch]::StartNew(); $sw = [DS.W]::GetSystemMetrics(0); $sh = [DS.W]::GetSystemMetrics(1); $k = [DS.W]::GetDpiForSystem() / 96
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
-function Win($n) { [DS.W]::FindWindow('MacShellWindow', "mac-shell $n") }
+function Win($n) { [DS.W]::FindWindow('LumraWindow', "Lumra $n") }
 function Desk { $p = [uint32]0; [void][DS.W]::GetWindowThreadProcessId((Win main), [ref]$p); $p }
 function Seen($n) { [DS.W]::IsWindowVisible((Win $n)) }
 function Place($n) { $r = New-Object DS.W+R; [void][DS.W]::GetWindowRect((Win $n), [ref]$r); $r }
@@ -51,9 +51,9 @@ function Shot($name, $x, $y, $w, $h) {
     Assert-Covered $x $y $w $h @{ Id = @($cover.Id, $PID) }
     $b = New-Object Drawing.Bitmap $w, $h; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($x, $y, 0, 0, $b.Size); $b.Save("$Shots\side-$name.png"); $g.Dispose(); $b.Dispose() }
 
-$cover = $null; $form = $null; $cfg0 = $env:MAC_SHELL_CONFIG
-$dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-side-$(Get-Date -Format yyyyMMddHHmmss)"
-New-Item -ItemType Directory $dir | Out-Null; $env:MAC_SHELL_CONFIG = $dir; if ($Shots) { New-Item -ItemType Directory -Force $Shots | Out-Null }
+$cover = $null; $form = $null; $cfg0 = $env:LUMRA_CONFIG
+$dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-side-$(Get-Date -Format yyyyMMddHHmmss)"
+New-Item -ItemType Directory $dir | Out-Null; $env:LUMRA_CONFIG = $dir; if ($Shots) { New-Item -ItemType Directory -Force $Shots | Out-Null }
 (Get-Content "$root\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false') | Set-Content "$dir\config.toml" -NoNewline
 Set-Content "$dir\pins.txt" ('winver', 'msinfo32', 'dxdiag', 'mstsc' | ForEach-Object { "C:\Windows\System32\$_.exe" })
 try {
@@ -107,11 +107,11 @@ try {
     # Every step stands on its own, so one that fails does not keep the others from cleaning up.
     try { [void][DS.W]::PostMessage((Win dock), 0x312, [IntPtr]1, [IntPtr]0) } catch { "could not end the drag: $_" }
     try { if ($form) { $form.Close() } } catch { "could not close the test window: $_" }
-    try { & $exe quit; [void](Wait { -not (Get-Process mac-shell -ErrorAction SilentlyContinue) } 4000) } catch { "could not quit: $_" }
-    try { Get-Process mac-shell -ErrorAction SilentlyContinue | Sort-Object StartTime | Stop-Process -Force; & $exe restore } catch { "could not stop it: $_" }
+    try { & $exe quit; [void](Wait { -not (Get-Process lumra -ErrorAction SilentlyContinue) } 4000) } catch { "could not quit: $_" }
+    try { Get-Process lumra -ErrorAction SilentlyContinue | Sort-Object StartTime | Stop-Process -Force; & $exe restore } catch { "could not stop it: $_" }
     try { if ($cover) { Stop-Process $cover -ErrorAction SilentlyContinue } } catch { }
-    try { $env:MAC_SHELL_CONFIG = $cfg0; Remove-Item $dir -Recurse -Force } catch { "could not delete $dir" }
+    try { $env:LUMRA_CONFIG = $cfg0; Remove-Item $dir -Recurse -Force } catch { "could not delete $dir" }
 }
-[void](Wait { -not (Get-Process mac-shell -ErrorAction SilentlyContinue) } 5000)
-Check 'no process left behind' (-not (Get-Process mac-shell -ErrorAction SilentlyContinue)) ("after {0:n0} seconds" -f $clock.Elapsed.TotalSeconds)
+[void](Wait { -not (Get-Process lumra -ErrorAction SilentlyContinue) } 5000)
+Check 'no process left behind' (-not (Get-Process lumra -ErrorAction SilentlyContinue)) ("after {0:n0} seconds" -f $clock.Elapsed.TotalSeconds)
 if ($script:bad) { "$script:bad check(s) failed"; exit 1 } else { 'all checks passed' }

@@ -1,12 +1,12 @@
 //! Locking the PC, in two parts.
 //!
 //! "Lock Screen" shows our own screen (curtain.rs) as a screen saver with a password. Windows starts it, locks the PC and asks
-//! for the password, so mac-shell never sees that one. When our screen does not appear, or ends before Windows has locked,
+//! for the password, so Lumra never sees that one. When our screen does not appear, or ends before Windows has locked,
 //! the PC is locked in the normal way. The settings for the screen saver only hold while it runs.
 //!
-//! With the sign-in page of mac-signin on, "Lock Screen" locks at once, and Windows shows that page.
+//! With the sign-in page of lumra-signin on, "Lock Screen" locks at once, and Windows shows that page.
 //!
-//! Windows' own lock screen (Win+L) shows the wallpaper. That is set by a short-lived process of its own (mac-shell
+//! Windows' own lock screen (Win+L) shows the wallpaper. That is set by a short-lived process of its own (lumra
 //! lock-picture), so the parts of Windows it needs do not stay in memory. Its clock and the password box belong to Windows.
 use crate::{app::app, cfg, curtain, win::wide};
 use std::{
@@ -59,14 +59,14 @@ fn write(name: &str, value: Option<&str>) {
     }
 }
 
-/// What these settings were before. Ours, left behind when mac-shell was stopped half way, count as nothing.
+/// What these settings were before. Ours, left behind when Lumra was stopped half way, count as nothing.
 fn earlier(old: [Option<String>; 3]) -> [Option<String>; 3] {
-    let left = old[0].as_deref().is_some_and(|s| s.to_lowercase().ends_with("\\mac-shell.exe"));
+    let left = old[0].as_deref().is_some_and(|s| s.to_lowercase().ends_with("\\lumra.exe"));
     let [saver, secure, active] = old;
     if left { [None, None, active] } else { [saver, secure, active] }
 }
 
-/// Removes what is left when mac-shell was stopped while our screen was there.
+/// Removes what is left when Lumra was stopped while our screen was there.
 pub fn tidy() {
     unsafe {
         if let Ok(alive) = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, curtain::ALIVE) {
@@ -130,7 +130,7 @@ fn show_ours(main: HWND, secure: bool) -> Result<bool> {
     }
 }
 
-/// The sign-in page that looks like ours (mac-signin, a program of its own) is on. Then Windows shows that one by itself,
+/// The sign-in page that looks like ours (lumra-signin, a program of its own) is on. Then Windows shows that one by itself,
 /// and ours before it would only be the same screen twice.
 fn page() -> bool {
     let key = wide("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\Credential Providers\\{5B0E6C52-7C1D-4F0A-9A53-1F6F0F6F7A11}");
@@ -141,7 +141,7 @@ fn page() -> bool {
 pub fn lock() {
     let ours = app().cfg().b("lock.mac_style", true) && !page();
     // A copy with its own settings folder is a test: it never locks the PC.
-    if std::env::var_os("MAC_SHELL_CONFIG").is_some() {
+    if std::env::var_os("LUMRA_CONFIG").is_some() {
         let _ = fs::write(cfg::dir().join("locked.txt"), if ours { "our own screen" } else if page() { "the sign-in page" } else { "Windows' lock screen" });
         return;
     }
@@ -158,7 +158,7 @@ pub fn lock() {
     });
 }
 
-/// mac-shell lock-try: the same screen, started by Windows in the same way, but without locking anything.
+/// lumra lock-try: the same screen, started by Windows in the same way, but without locking anything.
 pub fn try_out() {
     if BUSY.swap(true, Ordering::SeqCst) {
         return;
@@ -202,7 +202,7 @@ pub fn follow() {
         return;
     }
     // A copy with its own settings folder is a test: it only writes down what it would have done.
-    if std::env::var_os("MAC_SHELL_CONFIG").is_some() {
+    if std::env::var_os("LUMRA_CONFIG").is_some() {
         let _ = fs::write(note(), now);
     } else if let Ok(e) = std::env::current_exe() {
         let _ = std::process::Command::new(e).arg("lock-picture").spawn();
@@ -220,7 +220,7 @@ fn path(u: &Uri) -> Result<PathBuf> {
     Ok(s.trim_start_matches('/').replace('/', "\\").into())
 }
 
-/// mac-shell lock-picture
+/// lumra lock-picture
 pub fn set() -> Result<()> {
     let Some(p) = wallpaper() else { return Ok(()) };
     if !before().exists() {
@@ -231,7 +231,7 @@ pub fn set() -> Result<()> {
     Ok(fs::write(note(), stamp(&p))?)
 }
 
-/// mac-shell lock-restore: puts the earlier picture back, or Windows' own when that one is gone.
+/// lumra lock-restore: puts the earlier picture back, or Windows' own when that one is gone.
 pub fn restore() -> Result<()> {
     tidy();
     let Ok(old) = fs::read_to_string(before()) else { return Ok(()) };
@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn a_new_picture_in_the_same_file_counts() {
-        let f = std::env::temp_dir().join(format!("mac-shell-lock-{}.txt", std::process::id()));
+        let f = std::env::temp_dir().join(format!("lumra-lock-{}.txt", std::process::id()));
         fs::write(&f, "a").unwrap();
         let a = stamp(&f);
         assert_eq!(a, stamp(&f));
@@ -263,7 +263,7 @@ mod tests {
     fn settings_left_by_a_crash_are_not_kept() {
         let s = |v: &str| Some(v.to_string());
         assert_eq!(earlier([None, None, s("1")]), [None, None, s("1")]);
-        assert_eq!(earlier([s(r"c:\A\Mac-Shell.exe"), s("1"), s("1")]), [None, None, s("1")]);
+        assert_eq!(earlier([s(r"c:\A\Lumra.exe"), s("1"), s("1")]), [None, None, s("1")]);
         assert_eq!(earlier([s(r"C:\Windows\bubbles.scr"), s("0"), s("0")]), [s(r"C:\Windows\bubbles.scr"), s("0"), s("0")]);
     }
 

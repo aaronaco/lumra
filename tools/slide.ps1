@@ -1,6 +1,6 @@
 # Moves the mouse of the test VM, never the real one: a click at the first place, then in a straight line to the second one.
 param([int]$X, [int]$Y, [int]$ToX, [int]$ToY, [int]$Steps = 12, [int]$Pause = 12, [switch]$NoClick)
-$m = (New-Object -ComObject VirtualBox.VirtualBox).FindMachine('mac-signin'); $s = New-Object -ComObject VirtualBox.Session
+$m = (New-Object -ComObject VirtualBox.VirtualBox).FindMachine('lumra-signin'); $s = New-Object -ComObject VirtualBox.Session
 $m.LockMachine($s, 1)
 try {
     $mouse = $s.Console.Mouse

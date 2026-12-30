@@ -74,7 +74,7 @@ pub struct Search {
 
 impl Search {
     pub fn new(c: &crate::glass::Compose) -> Result<Rc<Self>> {
-        let hwnd = create(w!("mac-shell search"), true)?;
+        let hwnd = create(w!("lumra search"), true)?;
         let s = Rc::new(Self {
             hwnd,
             glass: Glass::new(c)?,
@@ -536,7 +536,7 @@ impl Search {
     pub fn describe(&self) -> String {
         let h = self.hits.borrow();
         // What was copied never goes to the disk, except in a test.
-        let most = if self.clips.get() && std::env::var_os("MAC_SHELL_CONFIG").is_none() { 0 } else { 12 };
+        let most = if self.clips.get() && std::env::var_os("LUMRA_CONFIG").is_none() { 0 } else { 12 };
         format!("open={} grid={} typed={:?} results={} clips={}\n", self.open.get(), self.grid.get(), self.text(), h.len(), self.clips.get())
             + &h.iter().take(most).map(|h| format!("{} | {} | {:?}", h.title, h.detail, h.act)).collect::<Vec<_>>().join("\n")
     }

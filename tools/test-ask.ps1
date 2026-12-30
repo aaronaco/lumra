@@ -4,8 +4,8 @@
 param([switch]$Mouse, [string]$Out = '')
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\guard.ps1"
-$root = Split-Path $PSScriptRoot; $exe = "$root\target\release\mac-shell.exe"
-if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
+$root = Split-Path $PSScriptRoot; $exe = "$root\target\release\lumra.exe"
+if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
 Add-Type -Namespace QA -Name W -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
@@ -15,12 +15,12 @@ Add-Type -Namespace QA -Name W -MemberDefinition @"
 public struct R { public int L, T, R2, B; }
 "@
 Real-Pixels
-$dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-ask-$(Get-Date -Format yyyyMMddHHmmss)"
+$dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-ask-$(Get-Date -Format yyyyMMddHHmmss)"
 New-Item -ItemType Directory $dir | Out-Null; if ($Out) { New-Item -ItemType Directory $Out -Force | Out-Null }
-$env:MAC_SHELL_CONFIG = $dir
+$env:LUMRA_CONFIG = $dir
 $fail = 0; $cover = $null
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:fail++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
-function Win($n) { [GD.W]::FindWindow('MacShellWindow', "mac-shell $n") }
+function Win($n) { [GD.W]::FindWindow('LumraWindow', "Lumra $n") }
 function Until($f, $ms = 1500) { for ($i = 0; $i -lt $ms / 25; $i++) { if (& $f) { return $true }; Start-Sleep -Milliseconds 25 }; $false }
 # What the question says. The answer comes from our own folder, so it also proves which copy is talking.
 function State {
@@ -42,10 +42,10 @@ function Press($p, $to = $p) { Send 0x200 0 $p; Send 0x201 1 $p; Send 0x202 0 $t
 function Start-Copy($theme) {
     (Get-Content "$root\config.default.toml" -Raw).Replace('theme = "auto"', "theme = `"$theme`"").Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false') | Set-Content "$dir\config.toml"
     Start-Process $exe
-    if (-not (Until { (Win 'question') -ne [IntPtr]::Zero -or [GD.W]::IsWindowVisible((Win 'bar')) } 6000)) { throw 'mac-shell did not start' }
+    if (-not (Until { (Win 'question') -ne [IntPtr]::Zero -or [GD.W]::IsWindowVisible((Win 'bar')) } 6000)) { throw 'Lumra did not start' }
     Start-Sleep -Milliseconds 500; if ((State).open -ne 'false') { throw 'unexpected question' }
 }
-function Stop-Copy { & $exe quit; [void](Until { -not (Get-Process mac-shell -ErrorAction SilentlyContinue) } 4000) }
+function Stop-Copy { & $exe quit; [void](Until { -not (Get-Process lumra -ErrorAction SilentlyContinue) } 4000) }
 function Picture($n) { if ($Out) { Start-Sleep -Milliseconds 250; Assert-Covered 660 300 600 420 $cover; & "$PSScriptRoot\shot.ps1" -X 660 -Y 300 -W 600 -H 420 -Out "$Out\$n.png" } }
 $home0 = New-Object GD.W+P; [void][GD.W]::GetCursorPos([ref]$home0)
 try {
@@ -69,7 +69,7 @@ try {
     foreach ($k in 0x26, 0x26, 0x26, 0x0D) { [void][QA.W]::PostMessage($m, 0x100, [IntPtr]$k, [IntPtr]0) }
     [void](Until { (State).open -eq 'true' }); $s = State
     Check 'the menu item opens it, in front and with the keyboard' ($s.title -like '*shut down*' -and [GD.W]::GetForegroundWindow() -eq (Win 'question') -and -not [GD.W]::IsWindowVisible($m)); Key 0x1B; [void](Closed)
-    $id = (Get-Process mac-shell | Sort-Object PrivateMemorySize64 | Select-Object -Last 1).Id
+    $id = (Get-Process lumra | Sort-Object PrivateMemorySize64 | Select-Object -Last 1).Id
     $a = (Get-Process -Id $id).PrivateMemorySize64; foreach ($i in 1..25) { & $exe ask 0; Start-Sleep -Milliseconds 40; Key 0x1B; Start-Sleep -Milliseconds 25 }; Start-Sleep -Milliseconds 400
     $g = [math]::Round(((Get-Process -Id $id).PrivateMemorySize64 - $a) / 1KB); Check '25 questions leave nothing behind in memory' ($g -lt 800 -and (State).open -eq 'false' -and (Would) -eq 'nothing') "$g KB"
     if ($Mouse -or $Out) { $cover = Start-Cover "$root\assets\folds-dark.png" 40 }

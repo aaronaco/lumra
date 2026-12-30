@@ -77,7 +77,7 @@ fn size(s: f32, image: Option<(u32, u32)>) -> (i32, i32) {
 
 impl Peek {
     pub fn new(owner: HWND) -> Result<Rc<Self>> {
-        let p = Rc::new(Self { hwnd: create_on(w!("mac-shell look"), false, Some(owner))?, glass: Glass::new(&app().compose)?, surf: Default::default(), shown: Default::default(), open: Default::default(), hot: Default::default() });
+        let p = Rc::new(Self { hwnd: create_on(w!("lumra look"), false, Some(owner))?, glass: Glass::new(&app().compose)?, surf: Default::default(), shown: Default::default(), open: Default::default(), hot: Default::default() });
         attach(p.hwnd, p.clone());
         Ok(p)
     }
@@ -230,7 +230,7 @@ mod tests {
         assert_eq!(size(1.0, Some((20, 10))), (300, 160), "a tiny picture gets some room");
     }
 
-    /// With MAC_SHELL_PEEK set, a picture is written there (PPM): a file, a long name, an image, light and dark.
+    /// With LUMRA_PEEK set, a picture is written there (PPM): a file, a long name, an image, light and dark.
     #[test]
     fn it_can_be_drawn() {
         let g = Gfx::new().unwrap();
@@ -253,7 +253,7 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        if let Some(p) = std::env::var_os("MAC_SHELL_PEEK") {
+        if let Some(p) = std::env::var_os("LUMRA_PEEK") {
             let mut out = format!("P6 {} {} 255\n", pic.width() as i32 + 2, pic.height() as i32 + 2).into_bytes();
             out.extend(pic.pixels().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
             std::fs::write(p, out).unwrap();

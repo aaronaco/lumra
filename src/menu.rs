@@ -138,7 +138,7 @@ fn paint(g: &Gfx, rt: &ID2D1RenderTarget, (w, h): (f32, f32), s: f32, corner: f3
 impl Menu {
     pub fn new(c: &crate::glass::Compose) -> Result<Rc<Self>> {
         let m = Rc::new(Self {
-            hwnd: create(w!("mac-shell menu"), true)?,
+            hwnd: create(w!("lumra menu"), true)?,
             glass: Glass::new(c)?,
             surf: RefCell::new(None),
             items: Default::default(),

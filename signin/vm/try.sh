@@ -1,6 +1,6 @@
 #!/bin/bash
 # One try inside the VM: lock it, look, type, look again. try.sh <mode> <files with what to type, a+b> <name>
-# Pictures go to D:\VMs\mac-signin\shots, the steps are in log.txt inside the VM.
+# Pictures go to D:\VMs\lumra-signin\shots, the steps are in log.txt inside the VM.
 . "$(dirname "$0")/vm.sh"
 mode=$1 what=$2 name=$3
 open || { echo 'the VM is locked, sign in first'; exit 1; }

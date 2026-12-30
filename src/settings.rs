@@ -163,12 +163,12 @@ static PAGES: [Page; 9] = [
         ],
     },
     Page {
-        name: "Dynamic Island",
+        name: "Island",
         sign: Sign::Island,
         colour: [0.13, 0.13, 0.15],
         groups: &[
             &[
-                row("island.enabled", "Dynamic Island", Switch(true)),
+                row("island.enabled", "Island", Switch(true)),
                 Row { key: "island.idle", label: "Show it when nothing happens", note: "", kind: Switch(true), needs: "island.enabled" },
             ],
             &[
@@ -214,7 +214,7 @@ static PAGES: [Page; 9] = [
         groups: &[
             &[
                 Row { key: "switcher.enabled", label: "Alt + Tab switches apps as on a Mac", note: "Hold Alt to see them all", kind: Switch(true), needs: "" },
-                Row { key: "overview.enabled", label: "Windows + Tab shows all windows", note: "Like Mission Control, with your desktops at the top", kind: Switch(true), needs: "" },
+                Row { key: "overview.enabled", label: "Windows + Tab shows all windows", note: "With your desktops at the top", kind: Switch(true), needs: "" },
                 row("search.windows_key", "The Windows key opens", Pick("apps", &[("apps", "All apps"), ("search", "Search"), ("start", "Windows' Start menu")])),
             ],
             &[Row { key: "switcher.fullscreen", label: "In full-screen apps and games too", note: "Anti-cheat programs may not like the keyboard hook it needs", kind: Switch(false), needs: "" }],
@@ -366,7 +366,7 @@ pub fn open(page: usize) {
 /// Tells the desktop about a value that is being tried out ("dock.size=44"), or with "" that the file has changed.
 fn tell(what: &str) {
     unsafe {
-        let Ok(h) = FindWindowW(w!("MacShellWindow"), crate::MAIN) else { return };
+        let Ok(h) = FindWindowW(w!("LumraWindow"), crate::MAIN) else { return };
         let d = COPYDATASTRUCT { dwData: 0, cbData: what.len() as u32, lpData: what.as_ptr() as *mut _ };
         let _ = SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&d as *const _ as isize), SMTO_ABORTIFHUNG, 300, None);
     }
@@ -990,7 +990,7 @@ impl Win for Shell {
     }
 }
 
-/// The whole program behind "mac-shell settings".
+/// The whole program behind "lumra settings".
 pub fn run(page: usize) -> Result<()> {
     if SETTINGS.already(page) {
         return Ok(());
@@ -1027,7 +1027,7 @@ mod tests {
 
     #[test]
     fn pages_are_where_others_look_for_them() {
-        assert_eq!([PAGES[WALLPAPER].name, PAGES[DOCK].name, PAGES[ISLAND].name], ["Wallpaper", "Dock", "Dynamic Island"]);
+        assert_eq!([PAGES[WALLPAPER].name, PAGES[DOCK].name, PAGES[ISLAND].name], ["Wallpaper", "Dock", "Island"]);
         let r = rect(SIDE + M, 0.0, W - M, 400.0);
         assert!(shot(&r, COLS - 1).right <= r.right - 13.0 && shot(&r, COLS).left == r.left + 14.0);
     }

@@ -3,10 +3,10 @@
 # nothing when there is one already.
 $ErrorActionPreference = 'Stop'
 if ((Get-CimInstance Win32_ComputerSystem).Model -ne 'VirtualBox') { 'this only runs in a virtual machine'; exit 2 }
-$exe = "$(Split-Path $PSScriptRoot)\target\release\mac-shell.exe"; $dir = "$env:USERPROFILE\.config\mac-shell"
-if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
+$exe = "$(Split-Path $PSScriptRoot)\target\release\lumra.exe"; $dir = "$env:USERPROFILE\.config\lumra"
+if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
 if (Test-Path $dir) { "$dir is there already"; exit 2 }
-Remove-Item Env:MAC_SHELL_CONFIG -ErrorAction SilentlyContinue
+Remove-Item Env:LUMRA_CONFIG -ErrorAction SilentlyContinue
 Add-Type -Namespace HU -Name W -MemberDefinition @"
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr after, string c, string t);
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder b, int n);
@@ -23,7 +23,7 @@ function Ghost { $k = 0; $a = [byte]255; $f = 0; [HU.W]::GetLayeredWindowAttribu
 function Look-Of { '{0:x}' -f [int64][HU.W]::GetLong((Window), -20) }
 # Whether somebody can see it.
 function Theirs { (Any 'Windows.UI.Core.CoreWindow' 'New notification') -and -not (Ghost) }
-function Ours { Any 'MacShellWindow' 'mac-shell banner' }
+function Ours { Any 'LumraWindow' 'Lumra banner' }
 [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
 [void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType = WindowsRuntime]
 $one = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'; $two = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\cmd.exe'; $sys = 'Windows.SystemToast.SecurityAndMaintenance'
@@ -52,15 +52,15 @@ try {
     Check 'and afterwards the window is a ghost again' (Ghost)
     Get-Process ShellExperienceHost | Stop-Process -Force; Start-Sleep 4
     Toast $one 'A new window'; $r = Watch-For 8; Check 'also after that part of Windows has started anew' ($r -eq 'windows=False ours=True') "$r, window $(Window)"; Drop $one; Gone
-    $kid = Get-CimInstance Win32_Process -Filter "Name='mac-shell.exe'" | Where-Object { (Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue).ProcessName -eq 'mac-shell' }
+    $kid = Get-CimInstance Win32_Process -Filter "Name='lumra.exe'" | Where-Object { (Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue).ProcessName -eq 'lumra' }
     $w = [Diagnostics.Stopwatch]::StartNew(); Stop-Process -Id $kid.ProcessId -Force; while ((Ghost) -and $w.ElapsedMilliseconds -lt 3000) { }; Check 'after a crash it can be seen at once' (-not (Ghost)) "after $($w.ElapsedMilliseconds) ms"
     Start-Sleep 9; Check 'and with the new start it is a ghost again' (Ghost)
-    & $exe quit; for ($i = 0; $i -lt 80 -and (Get-Process mac-shell -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 100 }
+    & $exe quit; for ($i = 0; $i -lt 80 -and (Get-Process lumra -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 100 }
     Check 'after quitting the window is as it was' ((Look-Of) -eq $look -and -not (Ghost)) "$look, now $(Look-Of)"
     Check 'and no switch of an app has changed' ((Switch-Of $one) -eq $was -and -not @($all -split "`n" | Where-Object { $_ -and (All) -notlike "*$([WildcardPattern]::Escape($_))*" }).Count)
     Toast $one 'After'; $r = Watch-For 6; Check 'Windows shows its own banner again' ($r -eq 'windows=True ours=False') $r
 } catch { Check "stopped: $_ at line $($_.InvocationInfo.ScriptLineNumber)" $false } finally {
-    if (Get-Process mac-shell -ErrorAction SilentlyContinue) { & $exe quit; Start-Sleep 3 }
+    if (Get-Process lumra -ErrorAction SilentlyContinue) { & $exe quit; Start-Sleep 3 }
     Drop $one; Drop $two; Drop $sys; if ($exe -and (Test-Path $dir)) { Remove-Item $dir -Recurse -Force }
 }
 if ($script:bad) { "$script:bad check(s) failed"; exit 1 } else { 'all checks passed' }

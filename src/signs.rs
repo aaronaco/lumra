@@ -32,7 +32,7 @@ pub enum Sign {
     /// To the song before, or to the next one.
     Skip(bool),
     Note,
-    /// The Dynamic Island on a screen.
+    /// The Island on a screen.
     Island,
     /// A stopwatch.
     Timer,
@@ -57,7 +57,7 @@ pub enum Sign {
     Arrow(bool),
     /// Out of this window into another program.
     Out,
-    // for Finder
+    // for Files
     Home,
     Page,
     /// An arrow that points down, in a circle.
@@ -523,7 +523,7 @@ pub fn draw_battery(rt: &ID2D1RenderTarget, x: f32, cy: f32, s: f32, b: sys::Bat
 mod tests {
     use super::*;
 
-    /// Draws every symbol large and in its real size. With MAC_SHELL_SHEET set, the sheet is written there as a picture (PPM).
+    /// Draws every symbol large and in its real size. With LUMRA_SHEET set, the sheet is written there as a picture (PPM).
     #[test]
     fn every_symbol_can_be_drawn() {
         let g = Gfx::new().unwrap();
@@ -560,7 +560,7 @@ mod tests {
             let n = (0..80 * 80).filter(|p| cover[(p / 80 + 1) * cw as usize + i * 80 + p % 80 + 1] == 255).count();
             assert_eq!(n, 80 * 80, "the ground is solid everywhere");
         }
-        if let Some(p) = std::env::var_os("MAC_SHELL_SHEET") {
+        if let Some(p) = std::env::var_os("LUMRA_SHEET") {
             let mut out = format!("P6 {} {} 255\n", s.width() as i32 + 2, s.height() as i32 + 2).into_bytes();
             out.extend(s.pixels().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
             std::fs::write(p, out).unwrap();

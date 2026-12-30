@@ -234,7 +234,7 @@ fn top() -> f32 {
 
 impl Pane {
     fn new(key: usize) -> Result<Rc<Self>> {
-        let hwnd = create(w!("mac-shell banner"), false)?;
+        let hwnd = create(w!("lumra banner"), false)?;
         let glass = Glass::new(&app().compose).inspect_err(|_| destroy(hwnd))?;
         let p = Rc::new(Self { key, hwnd, glass, icons: Icons::new(hwnd), asked: Default::default(), surf: Default::default(), at: Default::default(), hover: Default::default(), press: Default::default(), wheel: Default::default() });
         attach(hwnd, p.clone());
@@ -396,7 +396,7 @@ impl Host {
         if let Some(h) = HOST.with_borrow(|h| h.clone()) {
             return Ok(h);
         }
-        let hwnd = create(w!("mac-shell banners"), false)?;
+        let hwnd = create(w!("lumra banners"), false)?;
         let h = Rc::new(Self { hwnd, pace: Pace::new(hwnd, STEP), queue: Default::default(), panes: Default::default(), last: Cell::new(Instant::now()) });
         attach(hwnd, h.clone());
         HOST.set(Some(h.clone()));
@@ -857,7 +857,7 @@ mod tests {
         }
         let c = crate::glass::Compose::new().unwrap();
         for _ in 0..3 {
-            let h = create(w!("mac-shell test"), false).unwrap();
+            let h = create(w!("lumra test"), false).unwrap();
             let glass = Glass::new(&c).unwrap();
             let (g, o) = (glass.hwnd, Rc::new(One(glass, Pace::new(h, STEP))));
             let weak = Rc::downgrade(&o);
@@ -869,7 +869,7 @@ mod tests {
         }
     }
 
-    /// With MAC_SHELL_BANNERS set, a picture of the banners is written there (PPM), light and dark: three, one with others
+    /// With LUMRA_BANNERS set, a picture of the banners is written there (PPM), light and dark: three, one with others
     /// below it and one with a long text; without a picture, with the mouse on it, and on the cross; one alone.
     #[test]
     fn every_state_can_be_drawn() {
@@ -951,7 +951,7 @@ mod tests {
             .unwrap();
         });
         assert!(surf.pixels().iter().any(|p| *p != 0));
-        if let Some(p) = std::env::var_os("MAC_SHELL_BANNERS") {
+        if let Some(p) = std::env::var_os("LUMRA_BANNERS") {
             let mut out = format!("P6 {} {} 255\n", surf.w, surf.h).into_bytes();
             out.extend(surf.pixels().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
             std::fs::write(p, out).unwrap();

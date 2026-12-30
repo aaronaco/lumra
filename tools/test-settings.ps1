@@ -3,8 +3,8 @@
 param([string]$Shots = '', [string]$Theme = 'light')
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\guard.ps1"
-$root = Split-Path $PSScriptRoot; $exe = "$root\target\release\mac-shell.exe"
-if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
+$root = Split-Path $PSScriptRoot; $exe = "$root\target\release\lumra.exe"
+if (Get-Process lumra -ErrorAction SilentlyContinue) { 'Lumra is already running, quit it first'; exit 2 }
 Add-Type -Namespace ST -Name W -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
@@ -14,14 +14,14 @@ Add-Type -Namespace ST -Name W -MemberDefinition @"
 public struct R { public int L, T, R2, B; }
 "@
 Real-Pixels
-$dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-settings-$(Get-Date -Format yyyyMMddHHmmss)"
+$dir = Join-Path ([IO.Path]::GetTempPath()) "lumra-settings-$(Get-Date -Format yyyyMMddHHmmss)"
 New-Item -ItemType Directory $dir | Out-Null
 $default = (Get-Content "$root\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false').Replace('theme = "auto"', "theme = `"$Theme`"")
 $default | Set-Content "$dir\config.toml" -NoNewline
-$env:MAC_SHELL_CONFIG = $dir
+$env:LUMRA_CONFIG = $dir
 $bad = 0
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
-function Win { [GD.W]::FindWindow('MacShellWindow', 'Desktop Settings') }
+function Win { [GD.W]::FindWindow('LumraWindow', 'Desktop Settings') }
 function Told($cmd, $file) { Remove-Item "$dir\$file" -ErrorAction SilentlyContinue; & $exe $cmd; for ($i = 0; $i -lt 40 -and -not (Test-Path "$dir\$file"); $i++) { Start-Sleep -Milliseconds 25 }; Start-Sleep -Milliseconds 25; @(Get-Content "$dir\$file" -ErrorAction SilentlyContinue) }
 function List { Told 'settings-list' 'settings.txt' }
 function Shown($key) { if ((@(List) -match "^$([regex]::Escape($key))=")[0] -match '=([^|]*) \|') { $Matches[1] } }
@@ -41,10 +41,10 @@ try {
     $t = [Diagnostics.Stopwatch]::StartNew(); & $exe settings 2
     for ($i = 0; $i -lt 60 -and -not ([GD.W]::IsWindowVisible((Win))); $i++) { Start-Sleep -Milliseconds 25 }; $ms = $t.ElapsedMilliseconds; Start-Sleep -Milliseconds 400
     Check 'it opens at the Dock page' ((List)[0] -match 'page=Dock') "after $ms ms"
-    $me = Get-CimInstance Win32_Process -Filter "Name='mac-shell.exe'" | Where-Object CommandLine -match 'settings'
+    $me = Get-CimInstance Win32_Process -Filter "Name='lumra.exe'" | Where-Object CommandLine -match 'settings'
     Check 'the dock shows it as an app' ((Told 'dock-list' 'dock.txt') -match '^Desktop Settings \| .*windows=1')
     & $exe settings 2; Start-Sleep -Milliseconds 300
-    Check 'opening it again brings no second one' (@(Get-CimInstance Win32_Process -Filter "Name='mac-shell.exe'" | Where-Object CommandLine -match 'settings').Count -eq 1)
+    Check 'opening it again brings no second one' (@(Get-CimInstance Win32_Process -Filter "Name='lumra.exe'" | Where-Object CommandLine -match 'settings').Count -eq 1)
     # a slider: the dock changes while it moves, the file only when it is let go
     $a = Wide; Send 0x200 (Spot 'dock.size'); Send 0x201 (Spot 'dock.size' 0.3); Send 0x200 (Spot 'dock.size' 0.6) (Win) 1; $b = Wide; $file = Saved 'dock.size'; $now = Shown 'dock.size'
     Check 'the dock grows while the slider moves' ($b -gt $a + 40 -and $file -eq '40') "$a to $b pixels wide, file still $file"
@@ -92,15 +92,15 @@ try {
     if ($Shots) {
         New-Item -ItemType Directory -Force $Shots | Out-Null
         $r = New-Object ST.W+R; [void][ST.W]::GetWindowRect((Win), [ref]$r); $x = $r.L - 40; $y = $r.T - 40; $w = $r.R2 - $r.L + 80; $h = $r.B - $r.T + 80
-        foreach ($p in 'Appearance', 'Wallpaper', 'Dock', 'Menu Bar', 'Dynamic Island', 'Search', 'Keyboard', 'Lock Screen', 'Game Mode') { Click (Spot "page=$p"); Send 0x200 @(($r.L + 400), ($r.T + 20)); Assert-Covered $x $y $w $h $cover; & "$PSScriptRoot\shot.ps1" -X $x -Y $y -W $w -H $h -Out "$Shots\$Theme-$($p.Replace(' ', '').ToLower()).png" }
+        foreach ($p in 'Appearance', 'Wallpaper', 'Dock', 'Menu Bar', 'Island', 'Search', 'Keyboard', 'Lock Screen', 'Game Mode') { Click (Spot "page=$p"); Send 0x200 @(($r.L + 400), ($r.T + 20)); Assert-Covered $x $y $w $h $cover; & "$PSScriptRoot\shot.ps1" -X $x -Y $y -W $w -H $h -Out "$Shots\$Theme-$($p.Replace(' ', '').ToLower()).png" }
     }
     $m = Get-Process -Id $me.ProcessId; "      memory while it is open: private {0:n1} MB, working set {1:n1} MB" -f ($m.PrivateMemorySize64 / 1MB), ($m.WorkingSet64 / 1MB)
     Click (Spot 'Mini'); Start-Sleep -Milliseconds 400; $i = [ST.W]::IsIconic((Win)); Check 'the yellow button puts it away' $i
     & $exe settings 7; Start-Sleep -Milliseconds 900; Check 'and it comes back, at another page' (-not [ST.W]::IsIconic((Win)) -and (List)[0] -match 'page=Lock Screen active=true') (List)[0]
     Click (Spot 'Close'); Start-Sleep -Milliseconds 500; Check 'the red button closes it and its process' (-not (Get-Process -Id $me.ProcessId -ErrorAction SilentlyContinue))
-    & $exe settings; Start-Sleep -Milliseconds 900; $o = [GD.W]::IsWindowVisible((Win)); & $exe quit; Start-Sleep 2; Check 'it closes with the desktop' ($o -and -not (Get-Process mac-shell -ErrorAction SilentlyContinue))
+    & $exe settings; Start-Sleep -Milliseconds 900; $o = [GD.W]::IsWindowVisible((Win)); & $exe quit; Start-Sleep 2; Check 'it closes with the desktop' ($o -and -not (Get-Process lumra -ErrorAction SilentlyContinue))
 } catch { Check "stopped: $_ at line $($_.InvocationInfo.ScriptLineNumber)" $false } finally {
-    if (Get-Process mac-shell -ErrorAction SilentlyContinue) { & $exe quit; Start-Sleep 2 }
+    if (Get-Process lumra -ErrorAction SilentlyContinue) { & $exe quit; Start-Sleep 2 }
     if ($cover) { Stop-Process $cover -ErrorAction SilentlyContinue }
     [void][ST.W]::SetForegroundWindow($front)
 }

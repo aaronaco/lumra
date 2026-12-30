@@ -1,7 +1,7 @@
-# Makes the lock screen quieter, as on a Mac: no widgets, no tips, no changing pictures. The picture itself comes from mac-shell.
+# Makes the lock screen quieter, as on a Mac: no widgets, no tips, no changing pictures. The picture itself comes from Lumra.
 # -ClearSignIn also takes away the blur behind the password box. That one holds for all users and needs an administrator.
 # -Undo puts everything back, with -ClearSignIn only the blur. To keep your own picture after that, set wallpaper = false
-# under [lock] in config.toml, or mac-shell shows the wallpaper again when it starts.
+# under [lock] in config.toml, or Lumra shows the wallpaper again when it starts.
 param([switch]$ClearSignIn, [switch]$Undo)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"

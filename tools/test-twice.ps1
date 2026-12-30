@@ -1,11 +1,11 @@
-# Real clicks on the menu bar of the mac-shell that is running: a title opens its panel, and a second click closes it, after
+# Real clicks on the menu bar of the Lumra that is running: a title opens its panel, and a second click closes it, after
 # any pause. Messages instead of clicks do not show what a click does to the window in front. It moves the mouse for about
-# 20 seconds and puts it back. Every click only happens over a window of mac-shell.
-param([string]$Exe = "$env:USERPROFILE\.config\mac-shell\mac-shell.exe", [string]$Dir = "$env:USERPROFILE\.config\mac-shell")
+# 20 seconds and puts it back. Every click only happens over a window of Lumra.
+param([string]$Exe = "$env:USERPROFILE\.config\lumra\lumra.exe", [string]$Dir = "$env:USERPROFILE\.config\lumra")
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\guard.ps1"; Real-Pixels
 Add-Type -Namespace TW -Name W -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);'
-$ids = @(Get-Process mac-shell -ErrorAction SilentlyContinue | Where-Object Path -eq $Exe).Id; if (-not $ids) { 'mac-shell is not running'; exit 2 }
+$ids = @(Get-Process lumra -ErrorAction SilentlyContinue | Where-Object Path -eq $Exe).Id; if (-not $ids) { 'Lumra is not running'; exit 2 }
 $script:bad = 0
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
 function Click { Assert-Ours $ids; [TW.W]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 40; [TW.W]::mouse_event(4, 0, 0, 0, 0) }

@@ -10,10 +10,10 @@ pub struct Cfg {
 }
 
 pub fn dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("MAC_SHELL_CONFIG") {
+    if let Some(d) = std::env::var_os("LUMRA_CONFIG") {
         return d.into();
     }
-    PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join(".config").join("mac-shell")
+    PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join(".config").join("lumra")
 }
 
 pub fn file() -> PathBuf {

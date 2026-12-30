@@ -1,4 +1,4 @@
-//! Everything Finder does to files goes through here: first a plan that can be checked without the disk, then Windows itself
+//! Everything Files does to files goes through here: first a plan that can be checked without the disk, then Windows itself
 //! carries it out (IFileOperation), with its own questions and progress. Nothing is ever deleted for good.
 use crate::{
     cfg::{self, Cfg},
@@ -449,8 +449,8 @@ fn perform(what: &What, acts: &[Act], owner: HWND, quiet: bool) -> Done {
 
 /// A copy with its own settings folder is a test. It may only work in the folder that its settings name.
 fn guard() -> Option<Option<PathBuf>> {
-    std::env::var_os("MAC_SHELL_CONFIG")?;
-    let only = Cfg::load().s("finder.only", "");
+    std::env::var_os("LUMRA_CONFIG")?;
+    let only = Cfg::load().s("files.only", "");
     Some((!only.is_empty()).then(|| PathBuf::from(only)))
 }
 
@@ -469,7 +469,7 @@ fn within(acts: &[Act], only: Option<&Path>) -> bool {
 /// Writes down what a test would have done.
 fn note(s: &str) {
     use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(cfg::dir().join("finder.txt")) {
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(cfg::dir().join("files.txt")) {
         let _ = writeln!(f, "{s}");
     }
 }
@@ -485,7 +485,7 @@ pub fn may_drag(paths: &[PathBuf]) -> bool {
 
 /// True in a copy under test, after writing down what it would have done.
 pub fn only_told(what: &str) -> bool {
-    let test = std::env::var_os("MAC_SHELL_CONFIG").is_some();
+    let test = std::env::var_os("LUMRA_CONFIG").is_some();
     if test {
         note(what);
     }
@@ -607,7 +607,7 @@ pub fn global(b: &[u8]) -> Result<HGLOBAL> {
 
 /// A test keeps its own clipboard in a file, so that it leaves the one of the user alone.
 fn own_clip() -> Option<PathBuf> {
-    std::env::var_os("MAC_SHELL_CONFIG").map(|_| cfg::dir().join("finder-clip.txt"))
+    std::env::var_os("LUMRA_CONFIG").map(|_| cfg::dir().join("files-clip.txt"))
 }
 
 /// Puts files on the clipboard, for Explorer too. Returns a number that changes with the next thing copied anywhere.

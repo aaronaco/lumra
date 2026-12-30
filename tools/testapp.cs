@@ -5,7 +5,7 @@ class TestApp : Form {
     TextBox box = new TextBox { Multiline = true, Dock = DockStyle.Fill, Font = new Font("Segoe UI", 14) };
     bool stay;
     TestApp(bool stay, string dir) {
-        this.stay = stay; Text = "mac-shell test program"; StartPosition = FormStartPosition.Manual; SetBounds(60, 60, 420, 160); TopMost = true; Controls.Add(box);
+        this.stay = stay; Text = "Lumra test program"; StartPosition = FormStartPosition.Manual; SetBounds(60, 60, 420, 160); TopMost = true; Controls.Add(box);
         box.TextChanged += delegate { File.WriteAllText(Path.Combine(dir, "typed.txt"), box.Text); };
         FormClosing += delegate(object s, FormClosingEventArgs e) {
             if (this.stay && e.CloseReason != CloseReason.WindowsShutDown) { e.Cancel = true; Hide(); }

@@ -11,7 +11,7 @@ mod names;
 mod overlay;
 mod provider;
 mod user;
-// The drawing comes from mac-shell, so this page and its lock screen always look the same.
+// The drawing comes from Lumra, so this page and its lock screen always look the same.
 #[allow(dead_code)]
 #[path = "../../src/dates.rs"]
 mod dates;
