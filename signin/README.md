@@ -1,4 +1,4 @@
-# mac-signin
+# Lumra Sign-in
 
 A page for signing in to Windows 11 and unlocking it that looks like the lock screen of a Mac, with the wallpaper, a glass clock, your
 picture, your name and a field for the PIN or the password.
@@ -12,7 +12,7 @@ your password, not only your PIN. There is no warranty.
 
 ## Putting it in, switching it off, taking it out
 
-Download `mac-signin-<version>-x64.zip` from [Releases](https://github.com/nylla8444/mac-shell/releases/latest) and extract it, or
+Download `lumra-signin-<version>-x64.zip` from [Releases](https://github.com/nylla8444/lumra/releases/latest) and extract it, or
 build it with `bash pack.sh`, which puts everything into `target/pack`. In that folder, in a terminal:
 
     signin install [pin | password] [--straight]
@@ -22,10 +22,10 @@ build it with `bash pack.sh`, which puts everything into `target/pack`. In that 
     signin remove
 
 Windows asks for administrator rights before each change. `--straight` takes away Windows' clock picture, so Win+L goes
-straight to the page. After installing there is also "Mac sign-in" in the Start menu, which switches the page on or off,
+straight to the page. After installing there is also "Lumra Sign-in" in the Start menu, which switches the page on or off,
 and in Settings > Apps, which removes it.
 
-What it changes: the folder `C:\Program Files\mac-signin`, the two registry keys of a credential provider, the Start menu
+What it changes: the folder `C:\Program Files\lumra-signin`, the two registry keys of a credential provider, the Start menu
 entry, the entry in Settings > Apps, `ShowStatus` in `HKEY_USERS\.DEFAULT\Software\Microsoft\CTF\LangBar`, and with
 `--straight` the policy `NoLockScreen`. `off` takes back the registry keys, the policy and `ShowStatus`, `remove` takes
 back everything. A file that is in use goes to `C:\Windows\Temp` and is deleted when the
@@ -43,7 +43,7 @@ layout with Windows+Space still works.
    Windows' own sign-in. Then switch it off in the Start menu. (If the page was only there for unlocking, the restart
    shows it once more, and a second restart does it.)
 4. If even that does not work: hold Shift while you click Restart on the sign-in screen, then Troubleshoot, Advanced
-   options, Command Prompt, and `ren "C:\Program Files\mac-signin" off`. Without its folder the page does not exist for
+   options, Command Prompt, and `ren "C:\Program Files\lumra-signin" off`. Without its folder the page does not exist for
    Windows. (The disk can have another letter there, and Windows may want the BitLocker key.)
 
 ## How it works

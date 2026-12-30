@@ -2,7 +2,7 @@
 
 `cargo test` runs the unit tests, and in the folder `signin` those of the sign-in page.
 
-The scripts in `tools` test the running program. Quit mac-shell before you run them. Many show windows on the screen for a while, and real clicks only happen while one of mac-shell's own windows is under the pointer (`guard.ps1`).
+The scripts in `tools` test the running program. Quit Lumra before you run them. Many show windows on the screen for a while, and real clicks only happen while one of Lumra's own windows is under the pointer (`guard.ps1`).
 
 - `test-taskbar`, `test-mouse`, `test-search`, `test-daily`, `test-full` (screen recording and full-screen apps), `test-center` (Notification Center, with made-up notifications), `test-drag` (moving dock icons), `test-stack` (folders in the dock and grey dots, with the real mouse; `-Folder` drags one of your own), `test-game` (game mode, with a made-up game that covers the screen for half a minute), `test-game-kinds` (how it finds out what is a game), `test-clips` (what was copied; it uses the real clipboard and puts back what was there) and `test-hide` (for both, `-Mouse` also uses the real mouse).
 - `test-switch` presses the real Alt+Tab on small windows of its own, so leave the keyboard alone for 20 seconds.
@@ -11,23 +11,23 @@ The scripts in `tools` test the running program. Quit mac-shell before you run t
 - `test-dock-side` moves the dock to all sides of the screen.
 - `test-twice` clicks the titles of the running menu bar twice with the real mouse.
 - `test-widgets` adds, moves and removes widgets.
-- `test-finder` works with files that it makes itself, and sends one of them through the Recycle Bin and back.
+- `test-files` works with files that it makes itself, and sends one of them through the Recycle Bin and back.
 - `test-preview` opens pictures and PDFs that it makes itself.
 - `test-tray` tries the icons of other programs and only runs in a virtual machine.
 - `test-banners` shows banners for made-up notifications, and its copy only writes down when it would hide Windows' own.
 - `test-hush` does that for real, next to real notifications, and `test-sound.sh` takes the sound card away and brings it back; both only run in a virtual machine.
 - `test-control` switches everything in Control Center and puts it back (run it in a normal terminal).
 - `test-settings` uses every kind of control in Desktop Settings.
-- `test-island` tries the Dynamic Island with a silent player of its own (`player.ps1`) and changes the volume by one step for a moment. It also runs timers, and mutes only its own copy when the alarm plays (`sound.ps1`).
+- `test-island` tries the Island with a silent player of its own (`player.ps1`) and changes the volume by one step for a moment. It also runs timers, and mutes only its own copy when the alarm plays (`sound.ps1`).
 - `test-click` clicks the island with the real mouse, after everything that brings another part to the front.
 - `test-motion` films a window that is minimised and an app that starts.
 - `test-apps` does that with six real programs, started with empty profiles and closed again.
 - `test-glass` checks that the dock shows the colours that are behind it now.
-- `test-ask` answers the question before a restart or shutdown, and the PC never really restarts: a copy with its own settings folder (`MAC_SHELL_CONFIG`) only writes down what it would have done.
+- `test-ask` answers the question before a restart or shutdown, and the PC never really restarts: a copy with its own settings folder (`LUMRA_CONFIG`) only writes down what it would have done.
 - `test-curtain` checks our lock screen without locking the PC. With `-Live` Windows starts it as a screen saver, without a password (run that in a normal terminal).
 - `test-lock` checks that Windows' lock screen follows the wallpaper, without changing either of them.
 - `lock-screen.ps1` turns the widgets and tips on the lock screen off or back on (`-Undo`), and as an administrator also the blur behind the password box (`-ClearSignIn`).
-- `startup.ps1` shows how long after signing in mac-shell was ready.
+- `startup.ps1` shows how long after signing in Lumra was ready.
 - `test-smooth` measures how evenly the dock follows the mouse, and `test-memory` what stays in memory after using the app grid.
 - `test-start-menu.ps1` checks the Start menu entry (run it in a normal terminal), `test-install.ps1` checks that uninstalling restores every setting, and `measure.ps1` measures memory and CPU.
 
@@ -35,6 +35,6 @@ The scripts that need a virtual machine use the one of the [sign-in page](../sig
 
 ## Measuring
 
-- `cargo test --release how_fast -- --ignored --nocapture` times mac-shell's file search on your drives.
+- `cargo test --release how_fast -- --ignored --nocapture` times Lumra's file search on your drives.
 - `tools/compare-search.ps1` times Windows' own search with the same words. Both print only numbers, no names of files.
-- `tools/measure.ps1` measures memory and processor time of a fresh copy. Quit mac-shell first.
+- `tools/measure.ps1` measures memory and processor time of a fresh copy. Quit Lumra first.
