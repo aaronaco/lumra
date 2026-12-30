@@ -4,7 +4,9 @@ A light, macOS style desktop for Windows 11: menu bar, Dock, Island, search, Ove
 
 **[Download](https://github.com/nylla8444/lumra/releases/latest)** · [Guide](docs/GUIDE.md) · [Changes](CHANGELOG.md)
 
-![The desktop in dark: Files, widgets, the menu bar with the Island, and the Dock](docs/dark.jpg)
+[![Lumra in 30 seconds: the Dock, the Island, search, Overview, Control Center and widgets, dark and light](docs/promo.webp)](https://github.com/nylla8444/lumra/releases/download/v0.2.0/lumra-video.mp4)
+
+<sub>[The same with sound](https://github.com/nylla8444/lumra/releases/download/v0.2.0/lumra-video.mp4) (mp4, 9 MB)</sub>
 
 - **Light.** 24 to 30 MB of memory and a 5.7 MB download. See [the numbers](#the-numbers).
 - **Native.** No browser engine, and no graphics card needed.
@@ -38,6 +40,12 @@ That was the name of this project until 0.1.0. Download the new version and run 
 ## Pictures
 
 They were taken on a real screen, with a copy that leaves out private things: the files, notifications, notes, songs and copied texts are made up, the drives have other names, and only ordinary Windows programs are listed. The dark wallpaper is drawn for these pictures and is not in the download.
+
+**The desktop, dark and light**
+
+![The desktop in dark: Files, widgets, the menu bar with the Island, and the Dock](docs/dark.jpg)
+
+![The same desktop in light](docs/light.jpg)
 
 **The menu, Control Center and Notification Center**
 
@@ -78,10 +86,6 @@ They were taken on a real screen, with a copy that leaves out private things: th
 **Desktop Settings**: four of the nine pages
 
 ![The pages Appearance, Dock, Island and Game Mode](docs/settings.jpg)
-
-**The same desktop in light**
-
-![The desktop in light](docs/light.jpg)
 
 ## The numbers
 
