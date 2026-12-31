@@ -470,12 +470,12 @@ fn app_items(name: &str) -> Vec<Item> {
             let mine = app().entry(h).map(|e| e.id);
             for o in apps::windows() {
                 if app().entry(o).map(|e| e.id) != mine {
-                    unsafe { let _ = ShowWindowAsync(o, SW_SHOWMINNOACTIVE); }
+                    apps::show(o, SW_SHOWMINNOACTIVE);
                 }
             }
         }),
         Item::line(),
-        Item::new(&format!("Close {name}"), move || unsafe { let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); }).detail("Alt+F4"),
+        Item::new(&format!("Close {name}"), move || apps::close(h)).detail("Alt+F4"),
     ]
 }
 
@@ -496,7 +496,7 @@ fn window_items() -> Vec<Item> {
     let half = move |left: Option<bool>| move || tile(h, left);
     vec![
         Item::new("Minimize", move || apps::minimise(h)),
-        Item::new("Zoom", move || unsafe { let _ = ShowWindowAsync(h, if IsZoomed(h).as_bool() { SW_RESTORE } else { SW_MAXIMIZE }); }),
+        Item::new("Zoom", move || apps::show(h, if unsafe { IsZoomed(h) }.as_bool() { SW_RESTORE } else { SW_MAXIMIZE })),
         Item::line(),
         Item::new("Fill", half(None)),
         Item::new("Left Half", half(Some(true))),

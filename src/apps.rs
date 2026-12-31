@@ -186,7 +186,7 @@ pub fn activate(h: HWND) {
 pub fn activate_now(h: HWND) {
     unsafe {
         if IsIconic(h).as_bool() {
-            let _ = ShowWindowAsync(h, SW_RESTORE);
+            show(h, SW_RESTORE);
         }
         let _ = SetForegroundWindow(h);
     }
@@ -202,7 +202,34 @@ pub fn minimise(h: HWND) {
 
 pub fn minimise_now(h: HWND) {
     if !crate::app::app().genie.get().is_some_and(|g| g.send(h)) {
-        let _ = unsafe { ShowWindowAsync(h, SW_MINIMIZE) };
+        show(h, SW_MINIMIZE);
+    }
+}
+
+/// Minimises, restores or zooms a window. Windows refuses that when its program has administrator rights, like Task Manager,
+/// but still takes what the buttons of its title bar send. Zooming is refused both ways.
+pub fn show(h: HWND, how: SHOW_WINDOW_CMD) {
+    if !unsafe { ShowWindowAsync(h, how) }.as_bool() {
+        if let Some(c) = button(how) {
+            let _ = unsafe { PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(c as usize), LPARAM(0)) };
+        }
+    }
+}
+
+fn button(how: SHOW_WINDOW_CMD) -> Option<u32> {
+    match how {
+        SW_MINIMIZE | SW_SHOWMINNOACTIVE => Some(SC_MINIMIZE),
+        SW_RESTORE => Some(SC_RESTORE),
+        _ => None,
+    }
+}
+
+/// Asks a window to close, also one with administrator rights.
+pub fn close(h: HWND) {
+    unsafe {
+        if PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)).is_err() {
+            let _ = PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0));
+        }
     }
 }
 
@@ -283,5 +310,18 @@ unsafe fn pixels(bmp: HBITMAP) -> Option<Pixels> {
 pub fn run(exe: &str, args: &str) {
     unsafe {
         ShellExecuteW(None, w!("open"), PCWSTR(wide(exe).as_ptr()), PCWSTR(wide(args).as_ptr()), None, SW_SHOWNORMAL);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_window_gets_the_buttons_of_its_title_bar() {
+        assert_eq!(button(SW_MINIMIZE), Some(SC_MINIMIZE));
+        assert_eq!(button(SW_SHOWMINNOACTIVE), Some(SC_MINIMIZE), "Hide Others");
+        assert_eq!(button(SW_RESTORE), Some(SC_RESTORE));
+        assert_eq!(button(SW_MAXIMIZE), None, "Windows refuses that one too");
     }
 }

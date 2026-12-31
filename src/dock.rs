@@ -1384,7 +1384,7 @@ impl Dock {
                 v.push(Item::line());
                 v.push(Item::new("Quit", move || {
                     for h in &w {
-                        unsafe { let _ = PostMessageW(Some(*h), WM_CLOSE, WPARAM(0), LPARAM(0)); }
+                        apps::close(*h);
                     }
                 }));
             } else if self.behind.has(&id) {

@@ -430,12 +430,8 @@ pub fn key(w: WPARAM, l: LPARAM) {
             s.go(s.sel.get());
         }
         Act::Cancel => s.cancel(),
-        Act::Quit => s.each(|h| {
-            let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
-        }),
-        Act::Hide => s.each(|h| {
-            let _ = unsafe { ShowWindowAsync(h, SW_MINIMIZE) };
-        }),
+        Act::Quit => s.each(apps::close),
+        Act::Hide => s.each(|h| apps::show(h, SW_MINIMIZE)),
         Act::Start | Act::View => {}
     }
 }

@@ -4,6 +4,7 @@
 //! picture no longer than the way takes. It needs no graphics device.
 use crate::{
     app::app,
+    apps,
     pace::Pace,
     side::Side,
     switcher, trace, win,
@@ -562,7 +563,7 @@ impl Genie {
         }
         unsafe {
             let _ = DwmFlush(); // so that the pieces are there before the window goes
-            let _ = ShowWindowAsync(h, SW_MINIMIZE);
+            apps::show(h, SW_MINIMIZE);
         }
         true
     }
@@ -656,7 +657,7 @@ impl Genie {
                     r.now.set(Now::Landed(now));
                     switcher::nudge();
                     unsafe {
-                        let _ = ShowWindowAsync(r.window, SW_RESTORE);
+                        apps::show(r.window, SW_RESTORE);
                         let _ = SetForegroundWindow(r.window);
                     }
                 }
@@ -674,7 +675,7 @@ impl Genie {
             let _ = unsafe { s.root.RemoveAllVisuals().and_then(|_| s.dev.Commit()) };
         }
         if r.back.get() && r.now.get() == Now::Moving && small(r.window) {
-            let _ = unsafe { ShowWindowAsync(r.window, SW_RESTORE) }; // the next window needs the pieces, so this one jumps
+            apps::show(r.window, SW_RESTORE); // the next window needs the pieces, so this one jumps
         }
         let (n, all, most) = r.count.get();
         *self.said.borrow_mut() = format!("last={}\npictures={n}\nms={all:.0}\nlongest={most:.0}\n", if r.back.get() { "back" } else { "in" });
