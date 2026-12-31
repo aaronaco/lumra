@@ -407,6 +407,11 @@ fn base(z: &Size, shown: f32, s: f32) -> f32 {
     z.gap - (1.0 - ease(shown)) * (z.plate() + z.gap + 48.0 * s)
 }
 
+/// Whether this spot, along the edge and up from it, is on a dock between these ends once it is all the way out.
+fn lands_on((x, up): (f32, f32), (l, r): (f32, f32), z: &Size) -> bool {
+    x >= l && x < r && up <= z.gap + z.plate()
+}
+
 /// How large the picture of the dock has to be when its glass is this `long` and `high` is the largest `Size::height`.
 /// Beside the icons it is as wide as the widest `name`.
 fn picture(side: Side, z: &Size, long: f32, high: f32, name: f32, room: (f32, f32), s: f32) -> (i32, i32) {
@@ -784,6 +789,16 @@ impl Dock {
                 self.came(x);
             }
         }
+    }
+
+    /// The dock still slides out, and the mouse is where it will be.
+    fn on_the_way(&self) -> bool {
+        if !self.linger.get() || !self.visible.get() || self.shown.get() == 1.0 || self.row.borrow().is_empty() {
+            return false; // or it has no icons yet, right after the start
+        }
+        let (z, mut p) = (self.size(), POINT::default());
+        let [_, _, l, r] = self.place(&z).1;
+        unsafe { GetCursorPos(&mut p) }.is_ok() && lands_on(self.floor.get().back(p.x as f32, p.y as f32), (l, r), &z)
     }
 
     pub fn left_alone(&self) {
@@ -1587,6 +1602,8 @@ impl Win for Dock {
                 }
                 self.look_behind();
             }
+            // A slow PC may need longer than that to bring the dock to the mouse, which waits there already. The timer goes on then.
+            WM_TIMER if w.0 == LINGER && self.on_the_way() => {}
             WM_TIMER if w.0 == LINGER => {
                 unsafe {
                     let _ = KillTimer(Some(h), LINGER);
@@ -1649,6 +1666,16 @@ mod tests {
 
     const SIZE: Size = Size { icon: 50.0, pad: 16.0, space: 12.5, mag: 1.5, gap: 7.5, label: 42.5 };
     const SCREEN: (f32, f32) = (0.0, 1920.0);
+
+    #[test]
+    fn a_dock_on_its_way_knows_the_mouse_that_waits_for_it() {
+        let (z, ends) = (SIZE, (600.0, 1300.0));
+        let top = z.gap + z.plate();
+        for (x, up, want) in [(960.0, 0.0, true), (960.0, top, true), (960.0, top + 1.0, false), (599.0, 20.0, false), (600.0, 20.0, true), (1300.0, 20.0, false)] {
+            assert_eq!(lands_on((x, up), ends, &z), want, "{x} along, {up} up");
+        }
+        assert!(base(&z, 0.4, 1.25) + z.plate() < top, "it is not there yet at that point");
+    }
 
     /// Moves the mouse over the whole dock in tiny steps. Every icon and both ends have to glide: never further
     /// than the mouse itself, and never back and forth, or the dock looks as if it shakes.
