@@ -52,6 +52,14 @@ try {
             [void][H.W]::SetCursorPos(1100, 1150); Start-Sleep -Milliseconds 600; if ($Shots) { & "$PSScriptRoot\shot.ps1" -X 300 -Y 1020 -W 1320 -H 180 -Out "$Shots\hide-hover.png" }
             [void][H.W]::SetCursorPos(960, 700); $ms = Wait { Shown } $false; Check 'moving the real mouse away hides it' (-not (Shown)) "after $ms ms"
             [void][H.W]::SetCursorPos(200, 1199); $ms = Wait { Shown } $true; Check 'the far left of the edge works too' (Shown) "after $ms ms"
+            [void][H.W]::SetCursorPos(960, 700); [void](Wait { Shown } $false); $left = 0
+            foreach ($i in 1..10) {
+                [void][H.W]::SetCursorPos(960, 1199); [void](Wait { Shown } $true)
+                foreach ($y in 1190, 1175, 1160, 1150) { [void][H.W]::SetCursorPos(1010, $y); Start-Sleep -Milliseconds 15 }
+                Start-Sleep -Milliseconds 900; if (-not (Shown)) { $left++ }
+                [void][H.W]::SetCursorPos(960, 700); [void](Wait { Shown } $false); Start-Sleep -Milliseconds 150
+            }
+            Check 'it stays under a quick mouse that stops on it' ($left -eq 0) "it left $left of 10 times"
             [void][H.W]::SetCursorPos($p.X, $p.Y); [void](Wait { Shown } $false)
         } else { 'SKIP  real mouse: the PC is in use' }
     }

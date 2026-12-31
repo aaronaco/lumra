@@ -525,7 +525,7 @@ impl Dock {
             behind: Default::default(),
             stack: Default::default(),
         });
-        d.glass.let_through()?; // its window is as long as the screen and as deep as the largest icon
+        let _ = d.glass.let_through(); // its window is as long as the screen and as deep as the largest icon
         attach(hwnd, d.clone());
         let _ = explorer::accept(hwnd, Rc::new(Landing(d.clone())));
         let _ = explorer::accept(d.edge.hwnd, Rc::new(Wake(d.clone())));
@@ -761,6 +761,29 @@ impl Dock {
         }
         let m = self.size().middle(s);
         Some(whole(self.floor.get().area((x, x + s), (m - s / 2.0, m + s / 2.0))))
+    }
+
+    /// The real mouse is on the dock.
+    fn came(&self, x: f32) {
+        if !self.inside.get() {
+            self.track();
+        }
+        self.real.set(true);
+        self.moved(x);
+    }
+
+    /// Windows says nothing when a hidden dock slides under a mouse that stands still, and the dock would leave again.
+    fn look_for_mouse(&self) {
+        if !self.autohide() || !self.visible.get() || self.inside.get() {
+            return;
+        }
+        let mut p = POINT::default();
+        if unsafe { GetCursorPos(&mut p).is_ok() && WindowFromPoint(p) == self.hwnd } {
+            let (x, up) = self.floor.get().back(p.x as f32, p.y as f32);
+            if up <= self.reach() {
+                self.came(x);
+            }
+        }
     }
 
     pub fn left_alone(&self) {
@@ -1065,6 +1088,7 @@ impl Dock {
         }
         let _ = self.render();
         self.appear();
+        self.look_for_mouse();
         if ended {
             let _ = self.reload(); // an app that never showed a window leaves again
         }
@@ -1535,11 +1559,7 @@ impl Win for Dock {
                     }
                     return Some(LRESULT(0));
                 }
-                if !self.inside.get() {
-                    self.track();
-                }
-                self.real.set(true);
-                self.moved(x);
+                self.came(x);
             }
             WM_MOUSELEAVE if self.holding() => {}
             WM_MOUSELEAVE => self.left_alone(),
